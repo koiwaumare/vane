@@ -33,8 +33,9 @@ pub use capture::{
     crop_captured_to_png_bytes, CapturedFrame,
 };
 pub use cws::{
-    parse_cws_extension_id, strip_crx_header_to_zip, CwsInstallEvent, CwsInstaller,
-    FeaturedExtension, CWS_FEATURED_EXTENSIONS, UBLOCK_LITE_CWS_ID,
+    parse_cws_extension_id, prompt_pick_extension_folder, read_cws_id_marker,
+    sanitize_unpacked_extension, strip_crx_header_to_zip, uninstall_extension_folder,
+    CwsInstallEvent, CwsInstaller, FeaturedExtension, CWS_FEATURED_EXTENSIONS, UBLOCK_LITE_CWS_ID,
 };
 pub use favicon::{FaviconImage, FaviconLoader};
 pub use fx::FxRatesFetcher;
@@ -44,7 +45,7 @@ pub use news::{
 };
 pub use pdf::{
     decode_base64, prompt_open_pdf_dialog, prompt_save_pdf_dialog, read_pdf_base64,
-    save_pdf_from_base64,
+    register_windows_pdf_context_menu, save_pdf_from_base64,
 };
 pub use suggest::{SearchSuggester, SuggestResult};
 pub use vault_store::{load_vault, save_vault};
@@ -1397,11 +1398,173 @@ const CONTEXT_MENU_JS: &str = r#"(function(){
   }, true);
 })();"#;
 
+/// Copies enabled extension folders into a fresh generation subdirectory under
+/// `base_staging_dir` so updating/removing extensions on Windows never fails with
+/// locked files held by an active WebView2 instance.
+pub fn sync_active_extensions_dir_versioned(
+    base_staging_dir: &Path,
+    extensions: &[LoadedExtension],
+) -> Result<(PathBuf, usize), String> {
+    let mut enabled: Vec<&LoadedExtension> = extensions
+        .iter()
+        .filter(|e| e.enabled && e.path.exists())
+        .collect();
+    enabled.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let stamp_path = base_staging_dir.with_extension("stamp");
+    let current_gen_path = base_staging_dir.join("current_gen.txt");
+    let mut stamp = String::new();
+    for ext in &enabled {
+        let mtime = fs::metadata(ext.path.join("manifest.json"))
+            .and_then(|m| m.modified())
+            .and_then(|t| {
+                t.duration_since(std::time::UNIX_EPOCH)
+                    .map(|d| d.as_secs())
+                    .map_err(|e| std::io::Error::new(std::io::ErrorKind::Other, e))
+            })
+            .unwrap_or(0);
+        stamp.push_str(&format!(
+            "{}|{}|{}|{}\n",
+            ext.id,
+            ext.manifest.version,
+            mtime,
+            ext.path.display()
+        ));
+    }
+
+    if let (Ok(existing_stamp), Ok(gen_name)) = (
+        fs::read_to_string(&stamp_path),
+        fs::read_to_string(&current_gen_path),
+    ) {
+        let gen_dir = base_staging_dir.join(gen_name.trim());
+        if existing_stamp == stamp && gen_dir.exists() {
+            return Ok((gen_dir, enabled.len()));
+        }
+    }
+
+    fs::create_dir_all(base_staging_dir)
+        .map_err(|e| format!("Failed to create active extensions staging dir: {e}"))?;
+    let epoch_ms = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let gen_name = format!("gen-{epoch_ms}");
+    let gen_dir = base_staging_dir.join(&gen_name);
+    fs::create_dir_all(&gen_dir)
+        .map_err(|e| format!("Failed to create extension generation dir: {e}"))?;
+
+    for ext in &enabled {
+        let dest = gen_dir.join(&ext.id);
+        copy_dir_recursive(&ext.path, &dest)?;
+        let _ = fs::remove_dir_all(dest.join("_metadata"));
+    }
+
+    if let Some(parent) = stamp_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&current_gen_path, &gen_name);
+    let _ = fs::write(&stamp_path, stamp);
+
+    // Best-effort cleanup of older unused generations (ignore locked dirs)
+    if let Ok(entries) = fs::read_dir(base_staging_dir) {
+        for entry in entries.flatten() {
+            let name = entry.file_name();
+            let s = name.to_string_lossy();
+            if s.starts_with("gen-") && s != gen_name {
+                let _ = fs::remove_dir_all(entry.path());
+            }
+        }
+    }
+
+    Ok((gen_dir, enabled.len()))
+}
+
+fn parse_cdp_target_frontend_url(port: u16, json_body: &str, page_url: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(json_body).ok()?;
+    let arr = val.as_array()?;
+    let mut best_match: Option<(usize, String)> = None;
+    let target_host = url::Url::parse(page_url)
+        .ok()
+        .and_then(|u| u.host_str().map(|h| h.to_ascii_lowercase()));
+
+    for item in arr {
+        if item.get("type").and_then(|v| v.as_str()) != Some("page") {
+            continue;
+        }
+        let u = item.get("url").and_then(|v| v.as_str()).unwrap_or("");
+        if u.starts_with("devtools://") || u.contains("/devtools/inspector.html") {
+            continue;
+        }
+        let Some(fe) = item
+            .get("devtoolsFrontendUrl")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+        else {
+            continue;
+        };
+        let score = if u == page_url {
+            100
+        } else if !u.is_empty() && page_url.starts_with(u) {
+            80
+        } else if let (Some(th), Some(uh)) = (
+            target_host.as_deref(),
+            url::Url::parse(u)
+                .ok()
+                .and_then(|pu| pu.host_str().map(|h| h.to_ascii_lowercase())),
+        ) {
+            if th == uh {
+                60
+            } else {
+                10
+            }
+        } else {
+            10
+        };
+        let full = if fe.starts_with("http://") || fe.starts_with("https://") {
+            fe.to_string()
+        } else if fe.starts_with('/') {
+            format!("http://127.0.0.1:{port}{fe}")
+        } else {
+            format!("http://127.0.0.1:{port}/{fe}")
+        };
+        if best_match.as_ref().is_none_or(|(s, _)| score > *s) {
+            best_match = Some((score, full));
+        }
+    }
+    best_match.map(|(_, url)| url)
+}
+
+fn query_cdp_devtools_frontend_url(port: u16, page_url: &str) -> Option<String> {
+    use std::io::{Read, Write};
+    use std::net::{SocketAddr, TcpStream};
+    use std::time::Duration;
+
+    let addr: SocketAddr = format!("127.0.0.1:{port}").parse().ok()?;
+    let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(220)).ok()?;
+    let _ = stream.set_read_timeout(Some(Duration::from_millis(320)));
+    let _ = stream.set_write_timeout(Some(Duration::from_millis(220)));
+    let req = format!(
+        "GET /json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
+    );
+    stream.write_all(req.as_bytes()).ok()?;
+    let mut raw = Vec::new();
+    let _ = stream.read_to_end(&mut raw);
+    let text = String::from_utf8_lossy(&raw);
+    let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(&text);
+    parse_cdp_target_frontend_url(port, body, page_url)
+}
+
 pub struct VaneEngine {
     context_with_ext: WebContext,
     context_plain: WebContext,
     context_private: WebContext,
     staging_dir: PathBuf,
+    active_staging_dir: PathBuf,
+    cdp_port: u16,
+    devtools_view: Option<WebView>,
+    devtools_target_url: String,
+    devtools_last_rect: Option<ContentRect>,
+    devtools_visible: bool,
     download_dir: Arc<Mutex<PathBuf>>,
     ask_download_location: Arc<AtomicBool>,
     next_download_id: Arc<AtomicU64>,
@@ -1573,12 +1736,17 @@ impl VaneEngine {
         let (tx, rx) = mpsc::channel();
         let data_dir = workspace_root.join("profiles").join("webview2");
         let staging_dir = workspace_root.join("profiles").join("active-extensions");
-        let mut chromium_args = String::from(
+        let cdp_port = std::net::TcpListener::bind("127.0.0.1:0")
+            .and_then(|l| l.local_addr())
+            .map(|a| a.port())
+            .unwrap_or(9229);
+        let mut chromium_args = format!(
             "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
 --enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication \
 --enable-gpu-rasterization --enable-zero-copy --enable-quic \
 --enable-accelerated-video-decode --disable-background-timer-throttling \
---autoplay-policy=no-user-gesture-required",
+--autoplay-policy=no-user-gesture-required \
+--remote-debugging-port={cdp_port} --remote-allow-origins=*"
         );
         if let Some(tpl) = dns_provider.doh_template() {
             chromium_args.push_str(&format!(
@@ -1596,7 +1764,13 @@ impl VaneEngine {
             context_with_ext: WebContext::new(Some(data_dir.join("ext"))),
             context_plain: WebContext::new(Some(data_dir.join("plain"))),
             context_private: WebContext::new(Some(data_dir.join("private"))),
+            active_staging_dir: staging_dir.clone(),
             staging_dir,
+            cdp_port,
+            devtools_view: None,
+            devtools_target_url: String::new(),
+            devtools_last_rect: None,
+            devtools_visible: false,
             download_dir: Arc::new(Mutex::new(PathBuf::new())),
             ask_download_location: Arc::new(AtomicBool::new(false)),
             next_download_id: Arc::new(AtomicU64::new(1)),
@@ -1616,13 +1790,22 @@ impl VaneEngine {
     }
 
     pub fn sync_extensions(&mut self, extensions: &[LoadedExtension]) {
-        if let Err(err) = sync_active_extensions_dir(&self.staging_dir, extensions) {
-            let _ = self.tx.send(EngineEvent::Notice {
-                message: err,
-                is_error: true,
-            });
-            (self.repaint)();
+        match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
+            Ok((gen_dir, _)) => {
+                self.active_staging_dir = gen_dir;
+            }
+            Err(err) => {
+                let _ = self.tx.send(EngineEvent::Notice {
+                    message: err,
+                    is_error: true,
+                });
+                (self.repaint)();
+            }
         }
+    }
+
+    pub fn needs_fresh_reload(&self, tab_id: u64) -> bool {
+        self.view_context_kind.get(&tab_id).copied() == Some(99)
     }
 
     /// Marks existing extension-enabled WebViews stale so the next reload recreates them
@@ -2046,7 +2229,7 @@ impl VaneEngine {
             if use_ext {
                 builder = builder
                     .with_browser_extensions_enabled(true)
-                    .with_extensions_path(&self.staging_dir);
+                    .with_extensions_path(&self.active_staging_dir);
             }
         }
 
@@ -2357,6 +2540,87 @@ impl VaneEngine {
         }
     }
 
+    pub fn hide_docked_devtools(&mut self) {
+        if self.devtools_visible {
+            if let Some(dv) = &self.devtools_view {
+                let _ = dv.set_visible(false);
+            }
+            self.devtools_visible = false;
+        }
+    }
+
+    /// Docks the real Chromium DevTools frontend (Elements/Styles/Console/Sources/Network/
+    /// Performance/Memory/Application) inside the given rect of the main window.
+    /// Returns `true` when the live Chromium DevTools view is active.
+    pub fn sync_docked_devtools<W: HasWindowHandle>(
+        &mut self,
+        parent: &W,
+        open: bool,
+        rect: ContentRect,
+        active_page_url: &str,
+        dark_mode: bool,
+    ) -> bool {
+        if !open
+            || active_page_url.is_empty()
+            || is_vane_url(active_page_url)
+            || active_page_url.starts_with("about:")
+        {
+            self.hide_docked_devtools();
+            return false;
+        }
+        let Some(frontend_url) = query_cdp_devtools_frontend_url(self.cdp_port, active_page_url) else {
+            self.hide_docked_devtools();
+            return false;
+        };
+
+        if let Some(dv) = &self.devtools_view {
+            if self.devtools_target_url != frontend_url {
+                let _ = dv.load_url(&frontend_url);
+                self.devtools_target_url = frontend_url;
+            }
+            if !self.devtools_visible {
+                let _ = dv.set_visible(true);
+                self.devtools_visible = true;
+            }
+            if self.devtools_last_rect != Some(rect) {
+                #[cfg(target_os = "windows")]
+                set_bounds_sync(dv, rect);
+                #[cfg(not(target_os = "windows"))]
+                let _ = dv.set_bounds(to_wry_rect(rect));
+                self.devtools_last_rect = Some(rect);
+            }
+            return true;
+        }
+
+        #[allow(unused_mut)]
+        let mut builder = WebViewBuilder::new_with_web_context(&mut self.context_plain)
+            .with_bounds(to_wry_rect(rect))
+            .with_url(&frontend_url)
+            .with_devtools(false);
+        #[cfg(target_os = "windows")]
+        {
+            builder = builder
+                .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
+                .with_theme(if dark_mode {
+                    Theme::Dark
+                } else {
+                    Theme::Light
+                });
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = dark_mode;
+
+        if let Ok(dv) = builder.build_as_child(parent) {
+            self.devtools_view = Some(dv);
+            self.devtools_target_url = frontend_url;
+            self.devtools_last_rect = Some(rect);
+            self.devtools_visible = true;
+            true
+        } else {
+            false
+        }
+    }
+
     pub fn set_zoom(&self, tab_id: u64, zoom: f64) {
         if let Some(view) = self.views.get(&tab_id) {
             let _ = view.zoom(zoom.clamp(0.5, 2.5));
@@ -2551,6 +2815,10 @@ impl VaneEngine {
     }
 
     pub fn shutdown(&mut self) {
+        self.devtools_view = None;
+        self.devtools_visible = false;
+        self.devtools_last_rect = None;
+        self.devtools_target_url.clear();
         for tid in self.private_tabs.drain().collect::<Vec<_>>() {
             if let Some(view) = self.views.remove(&tid) {
                 let _ = view.clear_all_browsing_data();
@@ -2562,6 +2830,27 @@ impl VaneEngine {
         self.last_rects.clear();
         self.last_visible.clear();
     }
+}
+
+#[cfg(windows)]
+pub fn is_vane_process_foreground() -> bool {
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetForegroundWindow, GetWindowThreadProcessId,
+    };
+    unsafe {
+        let hwnd = GetForegroundWindow();
+        if hwnd.is_null() {
+            return false;
+        }
+        let mut pid: u32 = 0;
+        GetWindowThreadProcessId(hwnd, &mut pid);
+        pid == std::process::id()
+    }
+}
+
+#[cfg(not(windows))]
+pub fn is_vane_process_foreground() -> bool {
+    true
 }
 
 #[cfg(test)]
@@ -2634,5 +2923,18 @@ mod tests {
         }
         #[cfg(not(windows))]
         let _ = stats;
+    }
+
+    #[test]
+    fn parses_cdp_devtools_target_and_skips_devtools_pages() {
+        let sample = r#"[
+          {"type":"page","url":"http://127.0.0.1:9229/devtools/inspector.html","devtoolsFrontendUrl":"/devtools/inspector.html?ws=1"},
+          {"type":"page","url":"https://example.com/app","devtoolsFrontendUrl":"/devtools/inspector.html?ws=127.0.0.1:9229/devtools/page/ABC"}
+        ]"#;
+        let out = parse_cdp_target_frontend_url(9229, sample, "https://example.com/app").unwrap();
+        assert_eq!(
+            out,
+            "http://127.0.0.1:9229/devtools/inspector.html?ws=127.0.0.1:9229/devtools/page/ABC"
+        );
     }
 }

@@ -233,3 +233,117 @@ pub fn apple_slider(
     ui.painter().circle_stroke(tc, thumb_rad, Stroke::new(1.0_f32, p.border));
     changed
 }
+
+/// Original Vane accent-driven pill button with subtle top specular highlight.
+pub fn vane_accent_pill_button(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    label: &str,
+    primary: bool,
+    p: theme::Palette,
+) -> Response {
+    let font = egui::FontId::proportional(12.0);
+    let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
+    let size = Vec2::new((tw + 26.0).max(70.0), 30.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ht = motion::snappy_hover_t(ctx, resp.id.with("vap_h"), resp.hovered());
+    if primary {
+        let base = lerp_color(p.accent, Color32::WHITE, ht * 0.12);
+        ui.painter().rect_filled(rect, 999.0, base);
+        ui.painter().rect_stroke(
+            rect.shrink(0.5),
+            999.0,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 62)),
+            egui::StrokeKind::Inside,
+        );
+        ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, p.accent_on);
+    } else {
+        let fill = lerp_color(p.accent_soft, p.accent.gamma_multiply(0.24), ht);
+        let border = lerp_color(p.border, p.accent.gamma_multiply(0.75), ht);
+        ui.painter().rect_filled(rect, 999.0, fill);
+        ui.painter().rect_stroke(rect, 999.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+        ui.painter().text(
+            rect.center(),
+            egui::Align2::CENTER_CENTER,
+            label,
+            font,
+            lerp_color(p.ink, p.accent, ht * 0.8),
+        );
+    }
+    resp
+}
+
+/// Compact accent-tinted chip button replacing plain egui `small_button` in floating pills.
+pub fn vane_chip_button(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    label: &str,
+    selected: bool,
+    p: theme::Palette,
+) -> Response {
+    let font = egui::FontId::proportional(11.0);
+    let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
+    let size = Vec2::new((tw + 16.0).max(26.0), 23.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ht = motion::snappy_hover_t(ctx, resp.id.with("vcb_h"), resp.hovered());
+    let fill = if selected {
+        lerp_color(p.accent, Color32::WHITE, ht * 0.12)
+    } else {
+        lerp_color(p.surface, p.accent_soft, ht)
+    };
+    let border = if selected {
+        p.accent
+    } else {
+        lerp_color(p.border, p.accent.gamma_multiply(0.7), ht)
+    };
+    let fg = if selected {
+        p.accent_on
+    } else {
+        lerp_color(p.ink, p.accent, ht * 0.7)
+    };
+    ui.painter().rect_filled(rect, 999.0, fill);
+    ui.painter().rect_stroke(rect, 999.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, fg);
+    resp
+}
+
+/// Original Vane collapsed-rail pill button with accent specular active state.
+pub fn vane_rail_pill_button(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    id: egui::Id,
+    size: f32,
+    active: bool,
+    p: theme::Palette,
+) -> (egui::Rect, Response, Color32) {
+    let (rect, resp) = ui.allocate_exact_size(Vec2::splat(size), Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ht = motion::snappy_hover_t(ctx, id, resp.hovered());
+    let radius = (size * 0.34).round();
+    let fill = if active {
+        lerp_color(p.accent, Color32::WHITE, ht * 0.12)
+    } else {
+        lerp_color(p.surface, p.accent_soft, ht)
+    };
+    let border = if active {
+        Color32::from_rgba_unmultiplied(255, 255, 255, 72)
+    } else {
+        lerp_color(p.border, p.accent.gamma_multiply(0.78), ht)
+    };
+    ui.painter().rect_filled(rect, radius, fill);
+    ui.painter().rect_stroke(rect, radius, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    let icon_col = if active {
+        p.accent_on
+    } else {
+        lerp_color(p.ink_muted, p.accent, ht)
+    };
+    (rect, resp, icon_col)
+}

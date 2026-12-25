@@ -428,16 +428,18 @@ html[data-theme="dark"] .newtab-wrap {{
   border-radius: 9999px;
   background: var(--accent);
   color: var(--accent-on);
-  border: none;
+  border: 1px solid rgba(255,255,255,0.22);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 12px var(--accent-soft);
   display: inline-flex;
   align-items: center;
   justify-content: center;
   cursor: pointer;
   flex-shrink: 0;
-  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), opacity 90ms ease;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), filter 110ms ease, box-shadow 120ms ease;
 }}
 .safari-go:hover {{
-  opacity: 0.90;
+  filter: brightness(1.07);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.34), 0 6px 16px var(--accent-soft);
 }}
 .safari-go:active {{
   transform: scale(0.95);
@@ -642,16 +644,18 @@ html[data-theme="dark"] .newtab-wrap {{
 .btn-primary {{
   background: var(--accent);
   color: var(--accent-on);
-  border: none;
+  border: 1px solid rgba(255,255,255,0.20);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 12px var(--accent-soft);
   border-radius: 9999px;
   padding: 9px 20px;
   font-size: 13.5px;
   font-weight: 600;
   cursor: pointer;
-  transition: opacity 90ms ease-out, transform 120ms cubic-bezier(0.2, 0, 0, 1);
+  transition: filter 110ms ease-out, box-shadow 120ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1);
 }}
 .btn-primary:hover {{
-  opacity: 0.90;
+  filter: brightness(1.07);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.34), 0 6px 16px var(--accent-soft);
 }}
 .btn-primary:active {{
   transform: scale(0.95);
@@ -810,9 +814,9 @@ html[data-theme="dark"] .sf-row {{
   transition: background 110ms ease, color 110ms ease;
 }}
 .sf-seg button.active {{
-  background: var(--nt-tile, var(--canvas));
-  color: var(--nt-ink, var(--ink));
-  box-shadow: 0 1px 2px rgba(0, 0, 0, 0.10);
+  background: var(--accent);
+  color: var(--accent-on);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.25), 0 2px 6px var(--accent-soft);
   font-weight: 600;
 }}
 .customize-btn {{
@@ -1351,6 +1355,7 @@ button.row:hover {{
   background: var(--accent);
   color: var(--accent-on);
   border-color: var(--accent);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), 0 3px 10px var(--accent-soft);
 }}
 .confirm-bar {{
   display: none;
@@ -1705,7 +1710,7 @@ button.row:hover {{
         sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
       }}
     }});
-    ntInput.addEventListener("focus", function() {{
+    ntInput.addEventListener("click", function() {{
       post("vane_nt_suggest:" + ntInput.value.trim());
     }});
     ntInput.addEventListener("keydown", function(ev) {{
@@ -1796,7 +1801,7 @@ button.row:hover {{
         sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
       }}
     }});
-    ntInput.addEventListener("focus", function() {{
+    ntInput.addEventListener("click", function() {{
       post("vane_nt_suggest:" + ntInput.value.trim());
     }});
     ntInput.addEventListener("keydown", function(ev) {{
@@ -1886,7 +1891,7 @@ button.row:hover {{
         sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
       }}
     }});
-    ntInput.addEventListener("focus", function() {{
+    ntInput.addEventListener("click", function() {{
       post("vane_nt_suggest:" + ntInput.value.trim());
     }});
     ntInput.addEventListener("keydown", function(ev) {{
@@ -2039,7 +2044,7 @@ button.row:hover {{
         sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
       }}
     }});
-    ntInput.addEventListener("focus", function() {{
+    ntInput.addEventListener("click", function() {{
       post("vane_nt_suggest:" + ntInput.value.trim());
     }});
     ntInput.addEventListener("keydown", function(ev) {{
@@ -2523,7 +2528,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
           </svg>
         </span>
-        <input id="vane-search-input" class="search-input" type="text" placeholder="{placeholder}" aria-label="{placeholder}" autofocus>
+        <input id="vane-search-input" class="search-input" type="text" placeholder="{placeholder}" aria-label="{placeholder}">
         <button type="submit" class="safari-go" aria-label="Search">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
             <path d="M5 12h14m-6-6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
@@ -2824,20 +2829,21 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
             } else {
                 r#"<span class="badge off">Disabled</span>"#
             };
-            let is_ubol = name.to_ascii_lowercase().contains("ublock")
-                || id.to_ascii_lowercase().contains("ublock");
-            let upd_btn = if is_ubol {
-                r#"<button type="button" class="btn-ghost" data-cmd="adblock_install_update">Update from Store</button>"#
-            } else {
-                ""
-            };
+            let upd_btn = format!(
+                r#"<button type="button" class="btn-ghost" data-cmd="ext_update:{}">Update</button>"#,
+                html_escape(id)
+            );
+            let rm_btn = format!(
+                r#"<button type="button" class="btn-ghost" style="color:var(--err);" data-cmd="ext_remove:{}">Remove</button>"#,
+                html_escape(id)
+            );
             let pat_text = if patterns.is_empty() {
                 "Chrome MV3/MV2 extension".to_string()
             } else {
                 format!("Matches: {}", html_escape(patterns))
             };
             rows_html.push_str(&format!(
-                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} · {}</p></div><div class="controls-row">{badge}{upd_btn}<button type="button" class="btn-ghost" data-cmd="ext_toggle:{}">{toggle_label}</button></div></div>"#,
+                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} · {}</p></div><div class="controls-row">{badge}{upd_btn}<button type="button" class="btn-ghost" data-cmd="ext_toggle:{}">{toggle_label}</button>{rm_btn}</div></div>"#,
                 html_escape(name),
                 html_escape(ver),
                 pat_text,
@@ -2880,6 +2886,8 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
       </div>
     </div>
     <div class="controls-row">
+      <button type="button" class="btn-primary" data-cmd="ext_load_unpacked">Load Unpacked...</button>
+      <button type="button" class="btn-ghost" data-cmd="ext_reload_tabs">Reload Tabs</button>
       <button type="button" class="btn-ghost" data-cmd="open_url:https://chromewebstore.google.com/">Browse Web Store</button>
       <button type="button" class="btn-ghost" data-cmd="ext_rescan">Rescan</button>
     </div>
@@ -3516,9 +3524,16 @@ html, body {{
   transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
 }}
 .tb:hover {{ background: var(--chrome-2); border-color: var(--border); }}
-.tb.active {{ background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }}
-.tb.primary {{ background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 600; }}
+.tb.active {{ background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,0.35); }}
+.tb.primary {{ background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 600; box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 3px 10px var(--accent-soft); }}
 .tb.primary:hover {{ filter: brightness(1.07); }}
+.inline-pdf-inp {{
+  position: absolute; z-index: 20; min-width: 170px; max-width: 280px;
+  background: #FFFFFF; color: #111827; border: 2px solid var(--accent);
+  border-radius: 8px; padding: 5px 8px; font-size: 13px;
+  box-shadow: 0 10px 26px rgba(10,14,24,0.22); outline: none;
+}}
+.stage.drag-over {{ outline: 3px dashed var(--accent); outline-offset: -10px; }}
 .tb svg {{ width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }}
 .page-pill {{
   font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
@@ -3632,6 +3647,7 @@ html, body {{
       <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
       Open
     </button>
+    <input id="pdf-file-fallback" type="file" accept="application/pdf,.pdf" style="display:none;">
     <button type="button" class="tb" id="btn-export" title="Export annotated PDF">
       <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
       Export PDF
@@ -3800,9 +3816,90 @@ html, body {{
   let savedSigs = [];
   let activeSigData = null;
   let drawing = null;
+  let panning = null;
   let statusEl = document.getElementById("status-msg");
   let stage = document.getElementById("stage");
   let thumbList = document.getElementById("thumb-list");
+
+  function closeInlineEditor() {{
+    document.querySelectorAll(".inline-pdf-inp").forEach(function(el) {{ el.remove(); }});
+  }}
+  function openInlineEditor(shell, idx, p, kind) {{
+    closeInlineEditor();
+    const inp = document.createElement("input");
+    inp.type = "text";
+    inp.className = "inline-pdf-inp";
+    inp.placeholder = kind === "note" ? "Type note & press Enter..." : "Type text & press Enter...";
+    const rect = shell.getBoundingClientRect();
+    const pg = pages[idx];
+    inp.style.left = Math.max(8, Math.min(rect.width - 190, p.x * (rect.width / pg.w))) + "px";
+    inp.style.top = Math.max(8, Math.min(rect.height - 40, p.y * (rect.height / pg.h) - 16)) + "px";
+    shell.appendChild(inp);
+    setTimeout(function() {{ inp.focus(); }}, 10);
+    let done = false;
+    function commit() {{
+      if (done) return;
+      done = true;
+      const txt = inp.value.trim();
+      inp.remove();
+      if (txt) {{
+        pg.ops.push({{ tool: kind, x: p.x, y: p.y, text: txt, color, size, opacity, font: fontFam }});
+        pg.redo = [];
+        renderPageOps(idx);
+        renderInspectorList();
+      }}
+    }}
+    inp.addEventListener("keydown", function(ev) {{
+      if (ev.key === "Enter") {{ ev.preventDefault(); commit(); }}
+      else if (ev.key === "Escape") {{ done = true; inp.remove(); }}
+    }});
+    inp.addEventListener("blur", commit);
+  }}
+  window.addEventListener("pointerup", function() {{
+    if (drawing) {{ drawing = null; renderInspectorList(); }}
+    if (panning) {{ panning = null; stage.style.cursor = ""; }}
+  }});
+  window.addEventListener("pointermove", function(ev) {{
+    if (!panning) return;
+    stage.scrollLeft = panning.sl - (ev.clientX - panning.x);
+    stage.scrollTop = panning.st - (ev.clientY - panning.y);
+  }});
+  stage.addEventListener("wheel", function(ev) {{
+    if (ev.ctrlKey) {{
+      ev.preventDefault();
+      zoom = Math.max(0.45, Math.min(2.4, zoom + (ev.deltaY < 0 ? 0.12 : -0.12)));
+      renderAll();
+    }}
+  }}, {{ passive: false }});
+  stage.addEventListener("dragover", function(ev) {{ ev.preventDefault(); stage.classList.add("drag-over"); }});
+  stage.addEventListener("dragleave", function() {{ stage.classList.remove("drag-over"); }});
+  stage.addEventListener("drop", function(ev) {{
+    ev.preventDefault();
+    stage.classList.remove("drag-over");
+    const f = ev.dataTransfer && ev.dataTransfer.files ? ev.dataTransfer.files[0] : null;
+    if (f && f.name.toLowerCase().endsWith(".pdf")) {{
+      const rd = new FileReader();
+      rd.onload = function() {{
+        const s = String(rd.result || "");
+        const b64 = s.includes(",") ? s.split(",")[1] : s;
+        window.__vaneLoadPdf(f.name, b64);
+      }};
+      rd.readAsDataURL(f);
+    }}
+  }});
+  const fileFb = document.getElementById("pdf-file-fallback");
+  if (fileFb) {{
+    fileFb.addEventListener("change", function() {{
+      const f = fileFb.files && fileFb.files[0];
+      if (!f) return;
+      const rd = new FileReader();
+      rd.onload = function() {{
+        const s = String(rd.result || "");
+        window.__vaneLoadPdf(f.name, s.includes(",") ? s.split(",")[1] : s);
+      }};
+      rd.readAsDataURL(f);
+    }});
+  }}
 
   function setStatus(s) {{ statusEl.textContent = s; }}
   function mkBlankPage(w, h) {{
@@ -3970,7 +4067,11 @@ html, body {{
     }}
     cv.addEventListener("pointerdown", function(ev) {{
       activePage = idx;
-      if (tool === "hand") return;
+      if (tool === "hand") {{
+        panning = {{ x: ev.clientX, y: ev.clientY, sl: stage.scrollLeft, st: stage.scrollTop }};
+        stage.style.cursor = "grabbing";
+        return;
+      }}
       const p = pt(ev);
       const pg = pages[idx];
       if (tool === "eraser") {{
@@ -3981,14 +4082,9 @@ html, body {{
         }});
         renderPageOps(idx); renderInspectorList(); return;
       }}
-      if (tool === "text") {{
-        const txt = prompt("Enter text:");
-        if (txt) {{ pg.ops.push({{ tool: "text", x: p.x, y: p.y, text: txt, color, size, opacity, font: fontFam }}); pg.redo = []; renderPageOps(idx); renderInspectorList(); }}
-        return;
-      }}
-      if (tool === "note") {{
-        const txt = prompt("Enter sticky note comment:");
-        if (txt) {{ pg.ops.push({{ tool: "note", x: p.x, y: p.y, text: txt, color, size, opacity }}); pg.redo = []; renderPageOps(idx); renderInspectorList(); }}
+      if (tool === "text" || tool === "note") {{
+        const shell = document.getElementById("pg-" + idx);
+        if (shell) openInlineEditor(shell, idx, p, tool);
         return;
       }}
       if (tool === "stamp") {{
@@ -4022,9 +4118,6 @@ html, body {{
         op.w = p.x - drawing.sx; op.h = p.y - drawing.sy;
       }}
       renderPageOps(idx);
-    }});
-    window.addEventListener("pointerup", function() {{
-      if (drawing) {{ drawing = null; renderInspectorList(); }}
     }});
   }}
 
@@ -4158,17 +4251,26 @@ html, body {{
     objs.push(""); // 1: Catalog
     objs.push(""); // 2: Pages
     pages.forEach(function(pg, idx) {{
+      const rot = (pg.rot || 0) % 360;
+      const swap = rot === 90 || rot === 270;
       const tmp = document.createElement("canvas");
-      tmp.width = pg.w; tmp.height = pg.h;
+      tmp.width = swap ? pg.h : pg.w;
+      tmp.height = swap ? pg.w : pg.h;
       const tctx = tmp.getContext("2d");
-      tctx.fillStyle = "#FFFFFF"; tctx.fillRect(0, 0, tmp.width, tmp.height);
-      if (pg.bg) tctx.drawImage(pg.bg, 0, 0, tmp.width, tmp.height);
+      tctx.fillStyle = "#FFFFFF";
+      tctx.fillRect(0, 0, tmp.width, tmp.height);
+      tctx.save();
+      if (rot === 90) {{ tctx.translate(tmp.width, 0); tctx.rotate(Math.PI / 2); }}
+      else if (rot === 180) {{ tctx.translate(tmp.width, tmp.height); tctx.rotate(Math.PI); }}
+      else if (rot === 270) {{ tctx.translate(0, tmp.height); tctx.rotate(-Math.PI / 2); }}
+      if (pg.bg) tctx.drawImage(pg.bg, 0, 0, pg.w, pg.h);
       pg.ops.forEach(function(op) {{ drawOp(tctx, op); }});
+      tctx.restore();
       const jpg = atob(tmp.toDataURL("image/jpeg", 0.90).split(",")[1]);
       const imgNum = objs.length + 1;
       objs.push(imgNum + " 0 obj << /Type /XObject /Subtype /Image /Width " + tmp.width + " /Height " + tmp.height + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg.length + " >> stream\n" + jpg + "\nendstream endobj\n");
       const ctNum = objs.length + 1;
-      const ptW = 612, ptH = Math.round(612 * (pg.h / pg.w));
+      const ptW = 612, ptH = Math.round(612 * (tmp.height / tmp.width));
       const cmd = "q " + ptW + " 0 0 " + ptH + " 0 0 cm /Im0 Do Q\n";
       objs.push(ctNum + " 0 obj << /Length " + cmd.length + " >> stream\n" + cmd + "endstream endobj\n");
       const pgNum = objs.length + 1;
@@ -4185,8 +4287,15 @@ html, body {{
     for (let i = 1; i <= objs.length; i++) pdf += String(offs[i]).padStart(10, "0") + " 00000 n \n";
     pdf += "trailer << /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF";
     const fname = (document.getElementById("doc-name").value || "document.pdf").trim();
+    const outBytes = new Uint8Array(pdf.length);
+    for (let i = 0; i < pdf.length; i++) outBytes[i] = pdf.charCodeAt(i) & 0xff;
+    let binStr = "";
+    const CHUNK = 32768;
+    for (let i = 0; i < outBytes.length; i += CHUNK) {{
+      binStr += String.fromCharCode.apply(null, outBytes.subarray(i, i + CHUNK));
+    }}
     if (window.ipc && window.ipc.postMessage) {{
-      window.ipc.postMessage("vane_save_pdf:" + fname + "|" + btoa(pdf));
+      window.ipc.postMessage("vane_save_pdf:" + fname + "|" + btoa(binStr));
       setStatus("Exported " + pages.length + "-page PDF: " + fname);
     }}
   }});
@@ -4200,8 +4309,7 @@ html, body {{
       const bytes = new Uint8Array(bin.length);
       for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
       if (window.pdfjsLib) {{
-        window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
-        const pdfDoc = await window.pdfjsLib.getDocument({{ data: bytes }}).promise;
+        const pdfDoc = await window.pdfjsLib.getDocument({{ data: bytes, disableWorker: true }}).promise;
         pages = [];
         for (let n = 1; n <= pdfDoc.numPages; n++) {{
           const page = await pdfDoc.getPage(n);
@@ -4221,7 +4329,13 @@ html, body {{
         renderAll();
         setStatus("Loaded " + name + " (" + pdfDoc.numPages + " page" + (pdfDoc.numPages > 1 ? "s" : "") + ") — ready to edit.");
       }} else {{
-        setStatus("PDF.js offline — loaded blank studio canvas for " + name);
+        const blobUrl = URL.createObjectURL(new Blob([bytes], {{ type: "application/pdf" }}));
+        stage.innerHTML = "";
+        const ifr = document.createElement("iframe");
+        ifr.src = blobUrl;
+        ifr.style.cssText = "width:100%;height:100%;min-height:82vh;border:0;border-radius:8px;background:#fff;box-shadow:var(--shadow);";
+        stage.appendChild(ifr);
+        setStatus("Opened " + name + " in native PDF viewer (offline mode — connect to enable multi-layer markup).");
       }}
     }} catch(err) {{
       setStatus("Could not render PDF: " + err);

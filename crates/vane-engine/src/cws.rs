@@ -209,13 +209,35 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
         message: msg,
     };
 
-    let crx_url = format!(
-        "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromiumcrx&prodchannel=unknown&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion=134.0.6998.89&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
-        req.extension_id
-    );
-    let bytes = match download_https_with_redirects(&crx_url, 6, 48 * 1024 * 1024) {
-        Ok(b) => b,
-        Err(e) => return fail(format!("{} download failed: {e}", req.display_name)),
+    let crx_urls = [
+        format!(
+            "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromecrx&prodchannel=stable&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion=134.0.6998.89&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
+            req.extension_id
+        ),
+        format!(
+            "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromiumcrx&prodchannel=unknown&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion=134.0.6998.89&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
+            req.extension_id
+        ),
+    ];
+    let mut last_err = String::from("Unknown download error");
+    let mut downloaded = None;
+    for url in &crx_urls {
+        match download_https_with_redirects(url, 6, 48 * 1024 * 1024) {
+            Ok(b) if !b.is_empty() => {
+                downloaded = Some(b);
+                break;
+            }
+            Ok(_) => {
+                last_err = "Chrome Web Store returned an empty package (HTTP 204).".to_string();
+            }
+            Err(e) => {
+                last_err = e;
+            }
+        }
+    }
+    let bytes = match downloaded {
+        Some(b) => b,
+        None => return fail(format!("{} download failed: {last_err}", req.display_name)),
     };
 
     let zip_slice = match strip_crx_header_to_zip(&bytes) {
@@ -274,7 +296,8 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
         .map(|s| s.to_string())
         .unwrap_or_else(|| req.display_name.clone());
 
-    strip_crx_metadata(&extract_dir);
+    sanitize_unpacked_extension(&extract_dir);
+    let _ = fs::write(extract_dir.join(".vane_cws_id"), &req.extension_id);
     let folder_name = req
         .target_dir_name
         .clone()
@@ -308,6 +331,32 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
     }
 }
 
+/// Removes `_metadata` and strips Web Store-only manifest keys (`update_url`,
+/// `differential_fingerprint`) so Chromium/WebView2 unpacked extension loaders
+/// accept the package cleanly without verification errors.
+pub fn sanitize_unpacked_extension(ext_dir: &Path) {
+    strip_crx_metadata(ext_dir);
+    let manifest_path = ext_dir.join("manifest.json");
+    if let Ok(raw) = fs::read_to_string(&manifest_path) {
+        if let Ok(mut val) = serde_json::from_str::<serde_json::Value>(&raw) {
+            if let Some(obj) = val.as_object_mut() {
+                let mut changed = false;
+                if obj.remove("update_url").is_some() {
+                    changed = true;
+                }
+                if obj.remove("differential_fingerprint").is_some() {
+                    changed = true;
+                }
+                if changed {
+                    if let Ok(out) = serde_json::to_string_pretty(&val) {
+                        let _ = fs::write(&manifest_path, out);
+                    }
+                }
+            }
+        }
+    }
+}
+
 /// Removes `_metadata` emitted by Chrome Web Store CRX archives so Chromium/WebView2
 /// unpacked extension loaders accept the package cleanly without verification errors.
 pub fn strip_crx_metadata(ext_dir: &Path) {
@@ -315,6 +364,62 @@ pub fn strip_crx_metadata(ext_dir: &Path) {
     if meta_dir.exists() {
         let _ = fs::remove_dir_all(&meta_dir);
     }
+}
+
+/// Reads the `.vane_cws_id` marker written by Vane when installing from Chrome Web Store.
+pub fn read_cws_id_marker(ext_dir: &Path) -> Option<String> {
+    let raw = fs::read_to_string(ext_dir.join(".vane_cws_id")).ok()?;
+    let trimmed = raw.trim().to_ascii_lowercase();
+    if is_valid_cws_id(&trimmed) {
+        Some(trimmed)
+    } else {
+        None
+    }
+}
+
+/// Safely removes an installed extension folder inside `extensions_dir`.
+pub fn uninstall_extension_folder(extensions_dir: &Path, folder_id: &str) -> Result<(), String> {
+    let clean = folder_id.trim();
+    if clean.is_empty()
+        || clean.contains("..")
+        || clean.contains('/')
+        || clean.contains('\\')
+        || clean.contains(':')
+    {
+        return Err("Invalid extension identifier.".to_string());
+    }
+    let target = extensions_dir.join(clean);
+    if !target.exists() {
+        return Err("Extension folder not found.".to_string());
+    }
+    fs::remove_dir_all(&target).map_err(|e| format!("Could not remove extension: {e}"))
+}
+
+#[cfg(windows)]
+pub fn prompt_pick_extension_folder() -> Option<PathBuf> {
+    use std::os::windows::process::CommandExt;
+    use std::process::Command;
+    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+    let script = "Add-Type -AssemblyName System.Windows.Forms; $d = New-Object System.Windows.Forms.FolderBrowserDialog; $d.Description = 'Select Unpacked Extension Folder (containing manifest.json)'; $d.ShowNewFolderButton = $false; if ($d.ShowDialog() -eq [System.Windows.Forms.DialogResult]::OK) { Write-Output $d.SelectedPath }";
+    let output = Command::new("powershell")
+        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-STA", "-Command", script])
+        .creation_flags(CREATE_NO_WINDOW)
+        .output()
+        .ok()?;
+    if !output.status.success() {
+        return None;
+    }
+    let chosen = String::from_utf8_lossy(&output.stdout).trim().to_string();
+    if chosen.is_empty() {
+        None
+    } else {
+        Some(PathBuf::from(chosen))
+    }
+}
+
+#[cfg(not(windows))]
+pub fn prompt_pick_extension_folder() -> Option<PathBuf> {
+    None
 }
 
 fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
@@ -522,7 +627,13 @@ fn download_https_with_redirects(
             }
             continue;
         }
-        if status_code == 200 && !body.is_empty() {
+        if status_code == 204 {
+            return Err("Chrome Web Store returned HTTP 204 (no package for this ID/channel).".to_string());
+        }
+        if status_code == 200 {
+            if body.is_empty() {
+                return Err("Chrome Web Store returned an empty response.".to_string());
+            }
             return Ok(body);
         }
         return Err(format!("Server returned HTTP {status_code}"));
@@ -595,10 +706,19 @@ mod tests {
         let _ = fs::remove_dir_all(&root);
         fs::create_dir_all(&meta).unwrap();
         fs::write(meta.join("verified_contents.json"), "{}").unwrap();
-        fs::write(root.join("manifest.json"), "{}").unwrap();
-        strip_crx_metadata(&root);
+        fs::write(
+            root.join("manifest.json"),
+            r#"{"name":"Demo","version":"1.2.3","update_url":"https://clients2.google.com/service/update2/crx","differential_fingerprint":"abc"}"#,
+        )
+        .unwrap();
+        sanitize_unpacked_extension(&root);
         assert!(!meta.exists());
-        assert!(root.join("manifest.json").exists());
+        let cleaned: serde_json::Value =
+            serde_json::from_str(&fs::read_to_string(root.join("manifest.json")).unwrap()).unwrap();
+        assert!(cleaned.get("update_url").is_none());
+        assert!(cleaned.get("differential_fingerprint").is_none());
+        assert_eq!(cleaned.get("name").and_then(|v| v.as_str()), Some("Demo"));
+        assert_eq!(cleaned.get("version").and_then(|v| v.as_str()), Some("1.2.3"));
         let _ = fs::remove_dir_all(&root);
     }
 }

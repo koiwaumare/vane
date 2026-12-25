@@ -108,6 +108,96 @@ pub fn save_pdf_from_base64(path: &Path, b64: &str) -> Result<usize, String> {
     Ok(bytes.len())
 }
 
+/// Registers "Open with Vane PDF Studio" in Windows Explorer's `.pdf` context menu
+/// and "Open with" list under `HKCU\Software\Classes` (no admin rights required).
+#[cfg(windows)]
+pub fn register_windows_pdf_context_menu(exe_path: &Path) -> Result<(), String> {
+    use core::ptr;
+    use windows_sys::Win32::System::Registry::{
+        RegCloseKey, RegCreateKeyExW, RegSetValueExW, HKEY, HKEY_CURRENT_USER, KEY_WRITE,
+        REG_OPTION_NON_VOLATILE, REG_SZ,
+    };
+    use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+
+    fn to_wide(s: &str) -> Vec<u16> {
+        s.encode_utf16().chain(core::iter::once(0)).collect()
+    }
+    fn set_sz(subkey: &str, name: Option<&str>, value: &str) -> Result<(), String> {
+        let sk_w = to_wide(subkey);
+        let mut hkey: HKEY = ptr::null_mut();
+        let rc = unsafe {
+            RegCreateKeyExW(
+                HKEY_CURRENT_USER,
+                sk_w.as_ptr(),
+                0,
+                ptr::null(),
+                REG_OPTION_NON_VOLATILE,
+                KEY_WRITE,
+                ptr::null(),
+                &mut hkey,
+                ptr::null_mut(),
+            )
+        };
+        if rc != 0 {
+            return Err(format!("RegCreateKeyExW failed ({rc}) for {subkey}"));
+        }
+        let val_w = to_wide(value);
+        let name_w = name.map(to_wide);
+        let name_ptr = name_w.as_ref().map_or(ptr::null(), |w| w.as_ptr());
+        let rc2 = unsafe {
+            RegSetValueExW(
+                hkey,
+                name_ptr,
+                0,
+                REG_SZ,
+                val_w.as_ptr() as *const u8,
+                (val_w.len() * 2) as u32,
+            )
+        };
+        unsafe {
+            RegCloseKey(hkey);
+        }
+        if rc2 != 0 {
+            return Err(format!("RegSetValueExW failed ({rc2}) for {subkey}"));
+        }
+        Ok(())
+    }
+
+    let exe_str = exe_path.to_string_lossy();
+    let cmd = format!("\"{exe_str}\" \"%1\"");
+    let icon = format!("{exe_str},0");
+
+    set_sz(r"Software\Classes\Applications\Vane.exe", Some("FriendlyAppName"), "Vane Browser")?;
+    set_sz(r"Software\Classes\Applications\Vane.exe\SupportedTypes", Some(".pdf"), "")?;
+    set_sz(r"Software\Classes\Applications\Vane.exe\shell\open\command", None, &cmd)?;
+
+    set_sz(
+        r"Software\Classes\SystemFileAssociations\.pdf\shell\OpenWithVane",
+        Some("MUIVerb"),
+        "Open with Vane PDF Studio",
+    )?;
+    set_sz(
+        r"Software\Classes\SystemFileAssociations\.pdf\shell\OpenWithVane",
+        Some("Icon"),
+        &icon,
+    )?;
+    set_sz(
+        r"Software\Classes\SystemFileAssociations\.pdf\shell\OpenWithVane\command",
+        None,
+        &cmd,
+    )?;
+
+    unsafe {
+        SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, ptr::null(), ptr::null());
+    }
+    Ok(())
+}
+
+#[cfg(not(windows))]
+pub fn register_windows_pdf_context_menu(_exe_path: &Path) -> Result<(), String> {
+    Ok(())
+}
+
 pub fn decode_base64(input: &str) -> Option<Vec<u8>> {
     let mut vals = Vec::with_capacity(input.len());
     for b in input.bytes() {
