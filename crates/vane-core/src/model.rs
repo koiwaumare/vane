@@ -37,6 +37,18 @@ fn default_ai_panel_width() -> f32 {
     380.0
 }
 
+fn default_news_region() -> String {
+    "global".to_string()
+}
+
+fn default_news_category() -> String {
+    "all".to_string()
+}
+
+fn default_wallpaper_auto_switch() -> String {
+    "off".to_string()
+}
+
 fn default_quick_search_shortcuts() -> Vec<(String, String)> {
     vec![
         (
@@ -148,7 +160,7 @@ impl AudioSpatialMode {
     pub fn label(self) -> &'static str {
         match self {
             AudioSpatialMode::Off => "Off",
-            AudioSpatialMode::DolbyCinema => "Dolby 3D",
+            AudioSpatialMode::DolbyCinema => "Spatial 3D",
             AudioSpatialMode::StudioClarity => "Studio Clarity",
             AudioSpatialMode::BassBoost => "Bass Boost",
         }
@@ -157,7 +169,7 @@ impl AudioSpatialMode {
     pub fn short_label(self) -> &'static str {
         match self {
             AudioSpatialMode::Off => "Off",
-            AudioSpatialMode::DolbyCinema => "Dolby 3D",
+            AudioSpatialMode::DolbyCinema => "Spatial 3D",
             AudioSpatialMode::StudioClarity => "Clarity",
             AudioSpatialMode::BassBoost => "Bass",
         }
@@ -705,12 +717,26 @@ pub struct AppStateSnapshot {
     pub adblock_last_checked_secs: u64,
     #[serde(default)]
     pub newtab_wallpaper: String,
+    #[serde(default = "default_wallpaper_auto_switch")]
+    pub wallpaper_auto_switch: String,
+    #[serde(default = "default_news_region")]
+    pub news_region: String,
+    #[serde(default = "default_news_category")]
+    pub news_category: String,
+    #[serde(default = "default_true")]
+    pub auto_recover_tabs: bool,
     #[serde(default)]
     pub ai_panel_open: bool,
     #[serde(default = "default_ai_panel_width")]
     pub ai_panel_width: f32,
     #[serde(default)]
     pub custom_accent_hex: String,
+    #[serde(default)]
+    pub custom_sidebar_hex: String,
+    #[serde(default)]
+    pub custom_tab_hex: String,
+    #[serde(default)]
+    pub custom_handle_hex: String,
     #[serde(default = "default_split_ratio")]
     pub split_ratio: f32,
     #[serde(default = "default_sidebar_open")]
@@ -772,9 +798,16 @@ impl Default for AppStateSnapshot {
             adblock_auto_update: true,
             adblock_last_checked_secs: 0,
             newtab_wallpaper: String::new(),
+            wallpaper_auto_switch: "off".to_string(),
+            news_region: "global".to_string(),
+            news_category: "all".to_string(),
+            auto_recover_tabs: true,
             ai_panel_open: false,
             ai_panel_width: 380.0,
             custom_accent_hex: String::new(),
+            custom_sidebar_hex: String::new(),
+            custom_tab_hex: String::new(),
+            custom_handle_hex: String::new(),
             split_ratio: 0.5,
             sidebar_open: true,
             sidebar_width: 248.0,
@@ -980,9 +1013,16 @@ mod tests {
             "adblock_auto_update",
             "adblock_last_checked_secs",
             "newtab_wallpaper",
+            "wallpaper_auto_switch",
+            "news_region",
+            "news_category",
+            "auto_recover_tabs",
             "ai_panel_open",
             "ai_panel_width",
             "custom_accent_hex",
+            "custom_sidebar_hex",
+            "custom_tab_hex",
+            "custom_handle_hex",
         ] {
             obj.remove(k);
         }
@@ -999,8 +1039,17 @@ mod tests {
         assert!(parsed.adblock_auto_update);
         assert_eq!(parsed.adblock_last_checked_secs, 0);
         assert!(parsed.newtab_wallpaper.is_empty());
+        assert_eq!(parsed.wallpaper_auto_switch, "off");
+        assert_eq!(parsed.news_region, "global");
+        assert_eq!(parsed.news_category, "all");
+        assert!(parsed.auto_recover_tabs);
         assert!(!parsed.ai_panel_open);
         assert!((parsed.ai_panel_width - 380.0).abs() < f32::EPSILON);
         assert!(parsed.custom_accent_hex.is_empty());
+        assert!(parsed.custom_sidebar_hex.is_empty());
+        assert!(parsed.custom_tab_hex.is_empty());
+        assert!(parsed.custom_handle_hex.is_empty());
+        assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Spatial 3D");
+        assert_eq!(AudioSpatialMode::DolbyCinema.short_label(), "Spatial 3D");
     }
 }

@@ -16,6 +16,8 @@ pub struct Palette {
     pub accent: Color32,
     pub accent_soft: Color32,
     pub accent_on: Color32,
+    pub tab_active_bg: Color32,
+    pub handle_col: Color32,
     pub shield_green: Color32,
     pub warning: Color32,
     pub error: Color32,
@@ -75,6 +77,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0x3B, 0x6C, 0xF5),
             accent_soft: Color32::from_rgba_unmultiplied(0x3B, 0x6C, 0xF5, 36),
             accent_on: Color32::WHITE,
+            tab_active_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            handle_col: Color32::from_rgb(0x42, 0x55, 0x73),
             shield_green: Color32::from_rgb(0x15, 0x80, 0x52),
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
@@ -94,6 +98,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0xD9, 0x4E, 0x7A),
             accent_soft: Color32::from_rgba_unmultiplied(0xD9, 0x4E, 0x7A, 34),
             accent_on: Color32::WHITE,
+            tab_active_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            handle_col: Color32::from_rgb(0x42, 0x55, 0x73),
             shield_green: Color32::from_rgb(0x15, 0x80, 0x52),
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
@@ -113,6 +119,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0x22, 0x8B, 0x65),
             accent_soft: Color32::from_rgba_unmultiplied(0x22, 0x8B, 0x65, 34),
             accent_on: Color32::WHITE,
+            tab_active_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            handle_col: Color32::from_rgb(0x42, 0x55, 0x73),
             shield_green: Color32::from_rgb(0x15, 0x80, 0x52),
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
@@ -132,6 +140,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0x6D, 0x56, 0xD6),
             accent_soft: Color32::from_rgba_unmultiplied(0x6D, 0x56, 0xD6, 36),
             accent_on: Color32::WHITE,
+            tab_active_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            handle_col: Color32::from_rgb(0x42, 0x55, 0x73),
             shield_green: Color32::from_rgb(0x15, 0x80, 0x52),
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
@@ -151,6 +161,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0x2E, 0x35, 0x44),
             accent_soft: Color32::from_rgba_unmultiplied(0x2E, 0x35, 0x44, 28),
             accent_on: Color32::WHITE,
+            tab_active_bg: Color32::from_rgb(0xFF, 0xFF, 0xFF),
+            handle_col: Color32::from_rgb(0x42, 0x55, 0x73),
             shield_green: Color32::from_rgb(0x15, 0x80, 0x52),
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
@@ -171,6 +183,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0x66, 0x99, 0xFF),
             accent_soft: Color32::from_rgba_unmultiplied(0x66, 0x99, 0xFF, 44),
             accent_on: Color32::from_rgb(0x0D, 0x15, 0x24),
+            tab_active_bg: Color32::from_rgb(0x2A, 0x3B, 0x58),
+            handle_col: Color32::from_rgb(0x98, 0xAB, 0xC9),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -190,6 +204,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0xF2, 0x79, 0x9F),
             accent_soft: Color32::from_rgba_unmultiplied(0xF2, 0x79, 0x9F, 44),
             accent_on: Color32::from_rgb(0x26, 0x0E, 0x17),
+            tab_active_bg: Color32::from_rgb(0x4D, 0x2B, 0x3B),
+            handle_col: Color32::from_rgb(0xC9, 0x9A, 0xAD),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -209,6 +225,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0x47, 0xC4, 0x96),
             accent_soft: Color32::from_rgba_unmultiplied(0x47, 0xC4, 0x96, 44),
             accent_on: Color32::from_rgb(0x0A, 0x1F, 0x17),
+            tab_active_bg: Color32::from_rgb(0x29, 0x47, 0x3B),
+            handle_col: Color32::from_rgb(0x94, 0xBF, 0xAE),
             shield_green: Color32::from_rgb(0x47, 0xC4, 0x96),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -228,6 +246,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0x9A, 0x86, 0xF2),
             accent_soft: Color32::from_rgba_unmultiplied(0x9A, 0x86, 0xF2, 44),
             accent_on: Color32::from_rgb(0x16, 0x10, 0x2C),
+            tab_active_bg: Color32::from_rgb(0x3A, 0x32, 0x5B),
+            handle_col: Color32::from_rgb(0xAB, 0xA0, 0xCC),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -247,6 +267,8 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             accent: Color32::from_rgb(0xD5, 0xDB, 0xE6),
             accent_soft: Color32::from_rgba_unmultiplied(0xD5, 0xDB, 0xE6, 36),
             accent_on: Color32::from_rgb(0x14, 0x17, 0x1D),
+            tab_active_bg: Color32::from_rgb(0x36, 0x3B, 0x48),
+            handle_col: Color32::from_rgb(0xA1, 0xA8, 0xB6),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -298,6 +320,8 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
                 accent: accent_ui,
                 accent_soft: Color32::from_rgba_unmultiplied(accent_ui.r(), accent_ui.g(), accent_ui.b(), 36),
                 accent_on,
+                tab_active_bg: Color32::WHITE,
+                handle_col: lerp_color(Color32::from_rgb(0x4E, 0x56, 0x66), custom, 0.18),
                 shield_green: Color32::from_rgb(0x15, 0x80, 0x52),
                 warning: Color32::from_rgb(0xB4, 0x69, 0x05),
                 error: Color32::from_rgb(0xC8, 0x28, 0x36),
@@ -333,6 +357,8 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
                 accent: accent_ui,
                 accent_soft: Color32::from_rgba_unmultiplied(accent_ui.r(), accent_ui.g(), accent_ui.b(), 46),
                 accent_on: on_ink,
+                tab_active_bg: lerp_color(Color32::from_rgb(0x2E, 0x34, 0x42), custom, 0.26),
+                handle_col: lerp_color(Color32::from_rgb(0x9E, 0xA6, 0xB8), custom, 0.18),
                 shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
                 warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
                 error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -340,6 +366,54 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
             }
         }
     }
+}
+
+pub fn palette_with_custom_parts(
+    mode: ThemeMode,
+    accent: AccentTheme,
+    accent_hex: &str,
+    sidebar_hex: &str,
+    tab_hex: &str,
+    handle_hex: &str,
+) -> Palette {
+    let mut p = palette_with_custom(mode, accent, accent_hex);
+    if let Some([r, g, b]) = parse_hex_rgb(sidebar_hex) {
+        let sb = Color32::from_rgb(r, g, b);
+        p.frame_bg = sb;
+        let is_dark = matches!(mode, ThemeMode::Ink);
+        p.surface = if is_dark {
+            lerp_color(sb, Color32::WHITE, 0.08)
+        } else {
+            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.06)
+        };
+        p.surface_hover = if is_dark {
+            lerp_color(sb, Color32::WHITE, 0.14)
+        } else {
+            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.10)
+        };
+        p.border = if is_dark {
+            lerp_color(sb, Color32::WHITE, 0.20)
+        } else {
+            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.16)
+        };
+        p.hairline = if is_dark {
+            lerp_color(sb, Color32::WHITE, 0.14)
+        } else {
+            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.11)
+        };
+    }
+    if let Some([r, g, b]) = parse_hex_rgb(tab_hex) {
+        p.tab_active_bg = Color32::from_rgb(r, g, b);
+        p.surface_active = p.tab_active_bg;
+    } else {
+        p.tab_active_bg = p.surface_active;
+    }
+    if let Some([r, g, b]) = parse_hex_rgb(handle_hex) {
+        p.handle_col = Color32::from_rgb(r, g, b);
+    } else {
+        p.handle_col = p.ink_muted;
+    }
+    p
 }
 
 pub fn border_rgb_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) -> [u8; 3] {

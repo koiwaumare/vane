@@ -65,6 +65,15 @@ pub struct InternalPageData {
     pub adblock_update_status: String,
     pub adblock_update_url: String,
     pub adblock_update_available: bool,
+    pub news_region: String,
+    pub news_category: String,
+    /// `(id, title, photo_url)` real scenic wallpapers for Start Page Customize
+    pub wallpaper_photos: Vec<(String, String, String)>,
+    pub wallpaper_auto_switch: String,
+    pub auto_recover_tabs: bool,
+    pub custom_sidebar_hex: String,
+    pub custom_tab_hex: String,
+    pub custom_handle_hex: String,
 }
 
 fn html_escape(input: &str) -> String {
@@ -804,6 +813,172 @@ html[data-theme="dark"] .sf-row {{
 .wp-chip.active {{
   border-color: var(--accent);
 }}
+.wp-photo-btn {{
+  position: relative;
+  height: 46px;
+  border-radius: 9px;
+  border: 2px solid var(--border);
+  overflow: hidden;
+  padding: 0;
+  cursor: pointer;
+  background: var(--surface-alt);
+}}
+.wp-photo-btn.active {{
+  border-color: var(--accent);
+}}
+.wp-photo-btn img {{
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}}
+.news-mag-top {{
+  display: grid;
+  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  gap: 12px;
+  margin-bottom: 12px;
+}}
+@media (max-width: 720px) {{
+  .news-mag-top {{
+    grid-template-columns: 1fr;
+  }}
+}}
+.news-carousel {{
+  position: relative;
+  border-radius: 16px;
+  overflow: hidden;
+  background: #141821;
+  min-height: 240px;
+  border: 1px solid var(--border);
+}}
+.nc-slide {{
+  position: absolute;
+  inset: 0;
+  opacity: 0;
+  pointer-events: none;
+  transition: opacity 260ms ease;
+  cursor: pointer;
+  border: 0;
+  padding: 0;
+  width: 100%;
+  height: 100%;
+  text-align: left;
+  background: #141821;
+}}
+.nc-slide.active {{
+  opacity: 1;
+  pointer-events: auto;
+}}
+.nc-slide img {{
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}}
+.nc-scrim {{
+  position: absolute;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10,14,22,0.05) 30%, rgba(10,14,22,0.86) 100%);
+  display: flex;
+  flex-direction: column;
+  justify-content: flex-end;
+  padding: 16px 18px 28px;
+}}
+.nc-badge {{
+  display: inline-block;
+  align-self: flex-start;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: rgba(37,99,235,0.88);
+  border-radius: 999px;
+  padding: 2px 8px;
+  margin-bottom: 6px;
+}}
+.nc-title {{
+  color: #FFFFFF;
+  font-size: 17px;
+  font-weight: 700;
+  line-height: 1.28;
+  margin: 0 0 4px;
+  text-shadow: 0 1px 4px rgba(0,0,0,0.45);
+}}
+.nc-meta {{
+  color: rgba(255,255,255,0.84);
+  font-size: 11.5px;
+}}
+.nc-arrow {{
+  position: absolute;
+  top: 50%;
+  transform: translateY(-50%);
+  width: 30px;
+  height: 30px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,255,255,0.28);
+  background: rgba(15,20,30,0.68);
+  color: #FFFFFF;
+  font-size: 15px;
+  cursor: pointer;
+  z-index: 3;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}}
+.nc-arrow.prev {{ left: 10px; }}
+.nc-arrow.next {{ right: 10px; }}
+.nc-dots {{
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 10px;
+  display: flex;
+  justify-content: center;
+  gap: 6px;
+  z-index: 3;
+}}
+.nc-dot {{
+  width: 7px;
+  height: 7px;
+  border-radius: 999px;
+  border: 0;
+  background: rgba(255,255,255,0.42);
+  padding: 0;
+  cursor: pointer;
+}}
+.nc-dot.active {{
+  width: 18px;
+  background: #FFFFFF;
+}}
+.news-side-stack {{
+  display: flex;
+  flex-direction: column;
+  gap: 10px;
+}}
+.news-region-sel {{
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 5px 10px;
+  font-size: 12px;
+  cursor: pointer;
+}}
+.cws-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(250px, 1fr));
+  gap: 10px;
+  margin-top: 12px;
+}}
+.cws-card {{
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 10px;
+}}
 .newtab-wrap.has-wp {{
   background-size: cover;
   background-position: center;
@@ -1448,21 +1623,63 @@ button.row:hover {{
   document.addEventListener("click", function(ev) {{
     const catBtn = ev.target.closest("[data-news-cat]");
     if (catBtn) {{
-      const cat = (catBtn.getAttribute("data-news-cat") || "all").toLowerCase();
-      document.querySelectorAll("[data-news-cat]").forEach(function(b) {{
-        b.classList.toggle("active", b === catBtn);
-      }});
-      document.querySelectorAll("[data-news-item-cat]").forEach(function(card) {{
-        const c = (card.getAttribute("data-news-item-cat") || "").toLowerCase();
-        card.style.display = (cat === "all" || c === cat) ? "" : "none";
-      }});
+      const cat = catBtn.getAttribute("data-news-cat") || "all";
+      post("vane_cmd:news_category:" + cat);
+      return;
     }}
   }});
+  const regSel = document.getElementById("vane-news-region");
+  if (regSel) {{
+    regSel.addEventListener("change", function() {{
+      post("vane_cmd:news_region:" + regSel.value);
+    }});
+  }}
+  const cwsForm = document.getElementById("vane-cws-form");
+  if (cwsForm) {{
+    cwsForm.addEventListener("submit", function(ev) {{
+      ev.preventDefault();
+      const inp = document.getElementById("vane-cws-input");
+      const val = inp ? inp.value.trim() : "";
+      if (val) post("vane_cmd:cws_install:" + val);
+    }});
+  }}
   const colorPick = document.getElementById("vane-custom-color");
   if (colorPick) {{
     colorPick.addEventListener("change", function() {{
       post("vane_cmd:custom_color:" + colorPick.value);
     }});
+  }}
+  document.querySelectorAll("[data-color-part]").forEach(function(inp) {{
+    inp.addEventListener("change", function() {{
+      const part = inp.getAttribute("data-color-part");
+      post("vane_cmd:custom_color_part:" + part + ":" + inp.value);
+    }});
+  }});
+  // Interactive Featured News Carousel
+  const carousel = document.getElementById("vane-news-carousel");
+  if (carousel) {{
+    const slides = Array.from(carousel.querySelectorAll(".nc-slide"));
+    const dots = Array.from(carousel.querySelectorAll(".nc-dot"));
+    let idx = 0;
+    let paused = false;
+    function showSlide(next) {{
+      if (slides.length === 0) return;
+      idx = (next + slides.length) % slides.length;
+      slides.forEach(function(s, i) {{ s.classList.toggle("active", i === idx); }});
+      dots.forEach(function(d, i) {{ d.classList.toggle("active", i === idx); }});
+    }}
+    const prevBtn = carousel.querySelector(".nc-arrow.prev");
+    const nextBtn = carousel.querySelector(".nc-arrow.next");
+    if (prevBtn) prevBtn.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(idx - 1); }});
+    if (nextBtn) nextBtn.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(idx + 1); }});
+    dots.forEach(function(d, i) {{
+      d.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(i); }});
+    }});
+    carousel.addEventListener("mouseenter", function() {{ paused = true; }});
+    carousel.addEventListener("mouseleave", function() {{ paused = false; }});
+    if (slides.length > 1) {{
+      setInterval(function() {{ if (!paused) showSlide(idx + 1); }}, 7000);
+    }}
   }}
   applyHistoryGrouping();
   applyDownloadFilter();
@@ -1624,11 +1841,26 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             r#"<div class="sf-seg" role="group" aria-label="Media Insights display"><button type="button" class="{mode_off}" data-cmd="news_mode:off">Off</button><button type="button" class="{mode_part}" data-cmd="news_mode:partial">Partial</button><button type="button" class="{mode_full}" data-cmd="news_mode:full">Full</button></div>"#
         );
 
+        let reg_opts: String = crate::news::NEWS_REGIONS
+            .iter()
+            .map(|(code, label)| {
+                let sel = if data.news_region.eq_ignore_ascii_case(code) {
+                    " selected"
+                } else {
+                    ""
+                };
+                format!(r#"<option value="{code}"{sel}>{label}</option>"#)
+            })
+            .collect();
+        let region_select = format!(
+            r#"<select id="vane-news-region" class="news-region-sel" aria-label="News region">{reg_opts}</select>"#
+        );
+
         let body_cards = if data.news_items.is_empty() {
-            r#"<div class="recent-list"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Loading curated stories (Tech, World &amp; Culture) — zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
+            r#"<div class="recent-list"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Fetching curated stories for your region &amp; category — zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
         } else if data.news_feed_mode_id == "partial" {
             let mut rows = String::from(r#"<div class="recent-list">"#);
-            for (title, url, source, category, published, image_url) in data.news_items.iter().take(3) {
+            for (title, url, source, category, published, image_url) in data.news_items.iter().take(4) {
                 let meta = if published.is_empty() {
                     format!("{source} · {category}")
                 } else {
@@ -1652,16 +1884,88 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             rows.push_str("</div>");
             rows
         } else {
-            let mut grid = String::from(
-                r#"<div class="controls-row" style="margin-bottom:12px;">
-                  <button type="button" class="seg-btn active" data-news-cat="all">All</button>
-                  <button type="button" class="seg-btn" data-news-cat="Tech">Tech</button>
-                  <button type="button" class="seg-btn" data-news-cat="World">World</button>
-                  <button type="button" class="seg-btn" data-news-cat="Entertainment">Entertainment</button>
-                  <button type="button" class="seg-btn" data-cmd="news_refresh">Refresh</button>
-                </div><div class="news-grid">"#,
+            let mut cat_bar = String::from(r#"<div class="controls-row" style="margin-bottom:12px;">"#);
+            for (cid, clabel) in crate::news::NEWS_CATEGORIES {
+                let active_cls = if data.news_category.eq_ignore_ascii_case(cid) {
+                    "seg-btn active"
+                } else {
+                    "seg-btn"
+                };
+                cat_bar.push_str(&format!(
+                    r#"<button type="button" class="{active_cls}" data-news-cat="{cid}">{clabel}</button>"#
+                ));
+            }
+            cat_bar.push_str(&format!(
+                r#"{region_select}<button type="button" class="seg-btn" data-cmd="news_refresh">Refresh</button></div>"#
+            ));
+
+            // Featured interactive photo carousel (top 5 stories)
+            let hero_count = data.news_items.len().min(5);
+            let mut slides_html = String::new();
+            let mut dots_html = String::new();
+            for (i, (title, url, source, category, published, image_url)) in
+                data.news_items.iter().take(hero_count).enumerate()
+            {
+                let act = if i == 0 { " active" } else { "" };
+                let meta = if published.is_empty() {
+                    html_escape(source)
+                } else {
+                    format!("{} · {}", html_escape(source), html_escape(published))
+                };
+                let img = if !image_url.trim().is_empty() {
+                    format!(
+                        r#"<img src="{}" alt="" onerror="this.style.display='none';">"#,
+                        html_escape(image_url)
+                    )
+                } else {
+                    String::new()
+                };
+                slides_html.push_str(&format!(
+                    r#"<button type="button" class="nc-slide{act}" data-nav="{}">{img}<div class="nc-scrim"><span class="nc-badge">{}</span><p class="nc-title">{}</p><span class="nc-meta">{meta}</span></div></button>"#,
+                    html_escape(url),
+                    html_escape(category),
+                    html_escape(title)
+                ));
+                dots_html.push_str(&format!(
+                    r#"<button type="button" class="nc-dot{act}" aria-label="Story {}"></button>"#,
+                    i + 1
+                ));
+            }
+            let carousel_html = format!(
+                r#"<div id="vane-news-carousel" class="news-carousel">{slides_html}<button type="button" class="nc-arrow prev" aria-label="Previous story">&#8249;</button><button type="button" class="nc-arrow next" aria-label="Next story">&#8250;</button><div class="nc-dots">{dots_html}</div></div>"#
             );
-            for (title, url, source, category, published, image_url) in data.news_items.iter().take(12) {
+
+            // Side highlight stack (2 compact photo cards beside carousel)
+            let mut side_html = String::from(r#"<div class="news-side-stack">"#);
+            for (title, url, source, category, published, image_url) in
+                data.news_items.iter().skip(hero_count).take(2)
+            {
+                let dt = if published.is_empty() {
+                    html_escape(source)
+                } else {
+                    format!("{} · {}", html_escape(source), html_escape(published))
+                };
+                let hero = if !image_url.trim().is_empty() {
+                    format!(
+                        r#"<img class="news-hero" style="height:82px;" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
+                        html_escape(image_url)
+                    )
+                } else {
+                    String::new()
+                };
+                side_html.push_str(&format!(
+                    r#"<button type="button" class="news-card" data-nav="{}"><div>{hero}<p class="news-title" style="font-size:13px;">{}</p></div><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></button>"#,
+                    html_escape(url),
+                    html_escape(title),
+                    html_escape(category),
+                ));
+            }
+            side_html.push_str("</div>");
+
+            let mut grid = format!(r#"{cat_bar}<div class="news-mag-top">{carousel_html}{side_html}</div><div class="news-grid">"#);
+            for (title, url, source, category, published, image_url) in
+                data.news_items.iter().skip(hero_count + 2).take(10)
+            {
                 let dt = if published.is_empty() {
                     html_escape(source)
                 } else {
@@ -1676,8 +1980,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                     String::new()
                 };
                 grid.push_str(&format!(
-                    r#"<button type="button" class="news-card" data-news-item-cat="{}" data-nav="{}"><div>{hero}<p class="news-title">{}</p></div><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></button>"#,
-                    html_escape(category),
+                    r#"<button type="button" class="news-card" data-nav="{}"><div>{hero}<p class="news-title">{}</p></div><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></button>"#,
                     html_escape(url),
                     html_escape(title),
                     html_escape(category),
@@ -1741,6 +2044,22 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let mf = if data.news_feed_mode_id == "full" { "active" } else { "" };
         let wp_id = data.newtab_wallpaper_id.as_str();
         let wp_act = |id: &str| if wp_id == id { " active" } else { "" };
+        let auto_off = if data.wallpaper_auto_switch == "off" { "active" } else { "" };
+        let auto_tab = if data.wallpaper_auto_switch == "every_tab" { "active" } else { "" };
+        let auto_day = if data.wallpaper_auto_switch == "daily" { "active" } else { "" };
+        let mut photo_grid = String::from(
+            r#"<button type="button" class="wp-chip light-txt" style="height:46px;background:#F5F5F7;border-color:#CBD5E1;" data-cmd="wallpaper:none">None</button>"#,
+        );
+        for (pid, ptitle, purl) in data.wallpaper_photos.iter().take(5) {
+            let active_cls = if wp_id == purl || wp_id == pid { " active" } else { "" };
+            photo_grid.push_str(&format!(
+                r#"<button type="button" class="wp-photo-btn{active_cls}" title="{}" data-cmd="wallpaper:url:{}"><img src="{}" alt="{}" loading="lazy"></button>"#,
+                html_escape(ptitle),
+                html_escape(purl),
+                html_escape(purl),
+                html_escape(ptitle),
+            ));
+        }
         format!(
             r##"<button type="button" id="customize-toggle" class="customize-btn" aria-label="Customize Start Page">
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="12" r="2.2" fill="currentColor"/><circle cx="11" cy="17" r="2.2" fill="currentColor"/></svg>
@@ -1758,24 +2077,22 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     </div>
   </div>
   <div class="cust-row" style="flex-direction:column;align-items:flex-start;gap:6px;">
-    <span>Wallpaper</span>
-    <div class="wp-grid">
-      <button type="button" class="wp-chip light-txt{}" style="background:#F5F5F7;border-color:#CBD5E1;" data-cmd="wallpaper:none">None</button>
-      <button type="button" class="wp-chip light-txt{}" style="background:linear-gradient(135deg,#DDE8F8,#EEF3FA);" data-cmd="wallpaper:preset:nordic_mist">Mist</button>
-      <button type="button" class="wp-chip{}" style="background:linear-gradient(135deg,#2563EB,#1E3A8A);" data-cmd="wallpaper:preset:cobalt_wave">Cobalt</button>
-      <button type="button" class="wp-chip{}" style="background:linear-gradient(135deg,#334155,#6366F1);" data-cmd="wallpaper:preset:alpine_dusk">Dusk</button>
-      <button type="button" class="wp-chip light-txt{}" style="background:linear-gradient(135deg,#FDE68A,#FCA5A5);" data-cmd="wallpaper:preset:warm_sand">Sand</button>
-      <button type="button" class="wp-chip{}" style="background:linear-gradient(135deg,#0F172A,#0D9488);" data-cmd="wallpaper:preset:midnight_aurora">Aurora</button>
+    <span>Wallpaper Photos</span>
+    <div class="wp-grid">{photo_grid}</div>
+    <span style="font-size:11px;color:var(--muted);margin-top:2px;">Auto-switch wallpaper</span>
+    <div class="sf-seg">
+      <button type="button" class="{auto_off}" data-cmd="wallpaper_auto:off">Off</button>
+      <button type="button" class="{auto_tab}" data-cmd="wallpaper_auto:every_tab">Every Tab</button>
+      <button type="button" class="{auto_day}" data-cmd="wallpaper_auto:daily">Daily</button>
     </div>
-    <button type="button" class="btn-ghost" style="width:100%;margin-top:4px;" data-cmd="wallpaper_pick">Choose Image...</button>
+    <div class="controls-row" style="width:100%;margin-top:2px;">
+      <button type="button" class="btn-ghost" style="flex:1;" data-cmd="wallpaper_refresh">New Photos</button>
+      <button type="button" class="btn-ghost" style="flex:1;" data-cmd="wallpaper_pick">Upload...</button>
+    </div>
+    <div style="display:none;">{}</div>
   </div>
 </div>"##,
             wp_act(""),
-            wp_act("preset:nordic_mist"),
-            wp_act("preset:cobalt_wave"),
-            wp_act("preset:alpine_dusk"),
-            wp_act("preset:warm_sand"),
-            wp_act("preset:midnight_aurora"),
         )
     };
 
@@ -2073,7 +2390,7 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
     let mut rows_html = String::new();
     if data.extensions.is_empty() {
         rows_html.push_str(
-            r#"<div class="empty">No unpacked extensions found. Add folders with manifest.json inside extensions/ and click Rescan.</div>"#,
+            r#"<div class="empty">No extensions installed yet. Install directly from the Chrome Web Store below or drop an unpacked folder into extensions/.</div>"#,
         );
     } else {
         for (id, name, ver, enabled, patterns) in &data.extensions {
@@ -2083,13 +2400,20 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
             } else {
                 r#"<span class="badge off">Disabled</span>"#
             };
+            let is_ubol = name.to_ascii_lowercase().contains("ublock")
+                || id.to_ascii_lowercase().contains("ublock");
+            let upd_btn = if is_ubol {
+                r#"<button type="button" class="btn-ghost" data-cmd="adblock_install_update">Update from Store</button>"#
+            } else {
+                ""
+            };
             let pat_text = if patterns.is_empty() {
-                "No URL match patterns declared".to_string()
+                "Chrome MV3/MV2 extension".to_string()
             } else {
                 format!("Matches: {}", html_escape(patterns))
             };
             rows_html.push_str(&format!(
-                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} | {}</p></div><div class="controls-row">{badge}<button type="button" class="btn-ghost" data-cmd="ext_toggle:{}">{toggle_label}</button></div></div>"#,
+                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} · {}</p></div><div class="controls-row">{badge}{upd_btn}<button type="button" class="btn-ghost" data-cmd="ext_toggle:{}">{toggle_label}</button></div></div>"#,
                 html_escape(name),
                 html_escape(ver),
                 pat_text,
@@ -2098,6 +2422,29 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
         }
     }
 
+    let mut catalog_html = String::from(r#"<div class="cws-grid">"#);
+    for feat in crate::cws::CWS_FEATURED_EXTENSIONS {
+        let installed = data.extensions.iter().any(|(id, name, _, _, _)| {
+            id.eq_ignore_ascii_case(feat.folder_name)
+                || id.eq_ignore_ascii_case(feat.id)
+                || name.eq_ignore_ascii_case(feat.name)
+        });
+        let official_badge = if feat.is_official {
+            r#"<span class="badge on">Official</span>"#
+        } else {
+            r#"<span class="badge">Store</span>"#
+        };
+        let btn_lbl = if installed { "Update" } else { "Install" };
+        catalog_html.push_str(&format!(
+            r#"<div class="cws-card"><div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;"><strong style="font-size:13.5px;">{}</strong>{official_badge}</div><p class="row-sub" style="margin:0;">{}</p></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="font-size:11px;color:var(--muted);">{}</span><button type="button" class="btn-primary" data-cmd="cws_install:{}">{btn_lbl}</button></div></div>"#,
+            html_escape(feat.name),
+            html_escape(feat.summary),
+            html_escape(feat.category),
+            feat.id
+        ));
+    }
+    catalog_html.push_str("</div>");
+
     let body = format!(
         r#"<main class="page-wrap">
   <div class="page-head">
@@ -2105,13 +2452,33 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Extensions</h1>
-        <p class="page-sub">Unpacked Chromium MV2 / MV3 extensions</p>
+        <p class="page-sub">Chrome Web Store catalog &amp; unpacked MV3 extensions</p>
       </div>
     </div>
-    <button type="button" class="btn-ghost" data-cmd="ext_rescan">Rescan</button>
+    <div class="controls-row">
+      <button type="button" class="btn-ghost" data-cmd="open_url:https://chromewebstore.google.com/">Browse Web Store</button>
+      <button type="button" class="btn-ghost" data-cmd="ext_rescan">Rescan</button>
+    </div>
   </div>
   {}
-  {rows_html}
+  <section class="group">
+    <h2 class="group-title">Install Any Chrome Web Store Extension</h2>
+    <div class="sf-card" style="padding:14px 16px;">
+      <p class="row-sub" style="margin:0 0 10px;">Paste a Chrome Web Store URL or 32-character extension ID to download, unpack, and enable it directly inside Vane.</p>
+      <form id="vane-cws-form" class="inline-form">
+        <input id="vane-cws-input" class="text-input" type="text" placeholder="https://chromewebstore.google.com/detail/... or extension ID" aria-label="Chrome Web Store URL or ID">
+        <button type="submit" class="btn-primary">Install</button>
+      </form>
+    </div>
+  </section>
+  <section class="group">
+    <h2 class="group-title">Installed Extensions</h2>
+    {rows_html}
+  </section>
+  <section class="group">
+    <h2 class="group-title">Popular Chrome Web Store Catalog</h2>
+    {catalog_html}
+  </section>
 </main>"#,
         vane_logo_svg(34),
         page_nav("vane://extensions")
@@ -2293,7 +2660,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
     let mut spatial_html = String::from(r#"<div class="controls-row">"#);
     for (lbl, id) in [
         ("Off", "off"),
-        ("Dolby 3D", "dolby_cinema"),
+        ("Spatial 3D", "dolby_cinema"),
         ("Studio Clarity", "studio_clarity"),
         ("Bass Boost", "bass_boost"),
     ] {
@@ -2331,7 +2698,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.1 on vEngine (Chromium {})</p>
+        <p class="page-sub">Vane 1.2 on vEngine (Chromium {})</p>
       </div>
     </div>
   </div>
@@ -2342,7 +2709,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       <div class="sf-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
         <div><p class="row-title">vEngine Backend</p><p class="row-sub">{}</p></div>
         <div class="controls-row">
-          <button type="button" class="{wv2_cls}" data-cmd="engine_backend:webview2">WebView2 (Chromium)</button>
+          <button type="button" class="{wv2_cls}" data-cmd="engine_backend:webview2">Integrated Chromium</button>
           <button type="button" class="{cef_cls}" data-cmd="engine_backend:cef">Standalone Chromium (CEF)</button>
           <button type="button" class="btn-ghost" data-cmd="open_cef_dir">Open CEF Folder</button>
         </div>
@@ -2483,7 +2850,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         {boost_html}
       </div>
       <div class="sf-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
-        <div><p class="row-title">3D &amp; Dolby Audio Enhancement</p><p class="row-sub">Spatial stereo crossfeed &amp; dynamic EQ tuned for movies, music, and voice</p></div>
+        <div><p class="row-title">3D Audio Enhancement</p><p class="row-sub">Mid-Side stereo widener, Haas spatial crossfeed &amp; 4-band EQ</p></div>
         {spatial_html}
       </div>
       <div class="sf-row">
@@ -2565,10 +2932,10 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     }
 
     let libs = [
-        ("vane-app", "1.0.0", "Desktop shell, windowing, UI chrome, shortcuts, state orchestration"),
-        ("vane-engine", "1.0.0", "Dual-backend vEngine (WebView2 + CEF seam), audio DSP, news & update workers"),
-        ("vane-core", "1.0.0", "Tab groups, atomic state store, URL normalization, MV3 manifest parser"),
-        ("wry", "0.58.2", "Cross-platform WebView2 Chromium embedding layer"),
+        ("vane-app", "1.2.0", "Desktop shell, windowing, UI chrome, shortcuts, state orchestration"),
+        ("vane-engine", "1.2.0", "Dual-backend vEngine, CWS CRX3 installer, screen capture, audio DSP, news & FX workers"),
+        ("vane-core", "1.2.0", "Vane Command evaluator, tab groups, atomic state store, URL normalization, MV3 manifest parser"),
+        ("wry", "0.58.2", "Cross-platform Chromium embedding layer"),
         ("eframe / egui / egui_glow", "0.31.1", "Immediate-mode GPU UI renderer (OpenGL)"),
         ("winit / glutin", "0.30.13 / 0.32.3", "Native OS event loop and WGL context management"),
         ("windows-sys", "0.59.0", "Direct Win32 DWM, Shell AppUserModelID, Save-As dialogs, ToolHelp, WinHTTP"),
@@ -2586,7 +2953,7 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         ));
     }
     lib_rows.push_str(&format!(
-        r#"<div class="row"><div style="min-width:0;"><p class="row-title">Microsoft Edge WebView2 (Chromium)</p><p class="row-sub">Blink, V8, Skia, BoringSSL, QUIC/HTTP3, Widevine/PlayReady DRM</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">{}</span></div>"#,
+        r#"<div class="row"><div style="min-width:0;"><p class="row-title">vEngine Chromium Runtime</p><p class="row-sub">Blink, V8, Skia, BoringSSL, QUIC/HTTP3, Widevine/PlayReady DRM</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">{}</span></div>"#,
         html_escape(&data.webview2_version)
     ));
 
@@ -2764,8 +3131,20 @@ mod tests {
             quick_search_show_history: true,
             quick_search_site_default: true,
             adblock_update_status: "Up to date (v2026.1201.0)".to_string(),
-            adblock_update_url: "https://github.com/uBlockOrigin/uBOL-home/releases/latest".to_string(),
+            adblock_update_url: "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh".to_string(),
             adblock_update_available: false,
+            news_region: "global".to_string(),
+            news_category: "all".to_string(),
+            wallpaper_photos: vec![(
+                "bing-1".to_string(),
+                "Alpine Lake".to_string(),
+                "https://www.bing.com/th?id=OHR.Alpine_1920x1080.jpg".to_string(),
+            )],
+            wallpaper_auto_switch: "off".to_string(),
+            auto_recover_tabs: true,
+            custom_sidebar_hex: String::new(),
+            custom_tab_hex: String::new(),
+            custom_handle_hex: String::new(),
         }
     }
 

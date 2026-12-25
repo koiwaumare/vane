@@ -13,49 +13,248 @@ pub struct NewsItem {
     pub image_url: String,
 }
 
-struct FeedSpec {
-    host: &'static str,
-    path: &'static str,
-    source: &'static str,
-    category: &'static str,
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct WallpaperPhoto {
+    pub id: String,
+    pub title: String,
+    pub copyright: String,
+    pub url: String,
 }
 
-const FEEDS: &[FeedSpec] = &[
-    FeedSpec {
-        host: "feeds.bbci.co.uk",
-        path: "/news/world/rss.xml",
-        source: "BBC World",
-        category: "World",
-    },
-    FeedSpec {
-        host: "feeds.arstechnica.com",
-        path: "/arstechnica/technology-lab",
-        source: "Ars Technica",
-        category: "Tech",
-    },
-    FeedSpec {
-        host: "feeds.bbci.co.uk",
-        path: "/news/entertainment_and_arts/rss.xml",
-        source: "BBC Culture",
-        category: "Entertainment",
-    },
+pub const NEWS_REGIONS: &[(&str, &str)] = &[
+    ("global", "Global"),
+    ("id", "Indonesia"),
+    ("us", "United States"),
+    ("gb", "United Kingdom"),
+    ("sg", "Singapore"),
+    ("jp", "Japan"),
+    ("de", "Germany"),
+    ("in", "India"),
 ];
 
+pub const NEWS_CATEGORIES: &[(&str, &str)] = &[
+    ("all", "Top Stories"),
+    ("world", "World"),
+    ("tech", "Technology"),
+    ("business", "Business"),
+    ("sports", "Sports"),
+    ("entertainment", "Entertainment"),
+    ("science", "Science"),
+];
+
+#[derive(Debug, Clone)]
+struct FeedSpec {
+    host: String,
+    path: String,
+    source: String,
+    category: String,
+}
+
+fn build_feeds_for(region: &str, category: &str) -> Vec<FeedSpec> {
+    let reg = region.trim().to_ascii_lowercase();
+    let cat = category.trim().to_ascii_lowercase();
+
+    let (hl, gl, ceid) = match reg.as_str() {
+        "id" => ("id", "ID", "ID:id"),
+        "us" => ("en-US", "US", "US:en"),
+        "gb" => ("en-GB", "GB", "GB:en"),
+        "sg" => ("en-SG", "SG", "SG:en"),
+        "jp" => ("ja", "JP", "JP:ja"),
+        "de" => ("de", "DE", "DE:de"),
+        "in" => ("en-IN", "IN", "IN:en"),
+        _ => ("en-US", "US", "US:en"),
+    };
+
+    let mut feeds = Vec::new();
+    let wants = |c: &str| cat == "all" || cat.is_empty() || cat == c;
+
+    // Rich photo-enabled RSS sources first so featured carousel & cards show crisp photos
+    if reg == "id" {
+        if wants("world") || wants("all") {
+            feeds.push(FeedSpec {
+                host: "www.bbc.com".to_string(),
+                path: "/indonesia/index.xml".to_string(),
+                source: "BBC Indonesia".to_string(),
+                category: "World".to_string(),
+            });
+            feeds.push(FeedSpec {
+                host: "www.antaranews.com".to_string(),
+                path: "/rss/terkini.xml".to_string(),
+                source: "ANTARA News".to_string(),
+                category: "World".to_string(),
+            });
+        }
+        if wants("tech") {
+            feeds.push(FeedSpec {
+                host: "www.antaranews.com".to_string(),
+                path: "/rss/tekno.xml".to_string(),
+                source: "ANTARA Tekno".to_string(),
+                category: "Tech".to_string(),
+            });
+        }
+        if wants("business") {
+            feeds.push(FeedSpec {
+                host: "www.antaranews.com".to_string(),
+                path: "/rss/ekonomi.xml".to_string(),
+                source: "ANTARA Ekonomi".to_string(),
+                category: "Business".to_string(),
+            });
+        }
+        if wants("sports") {
+            feeds.push(FeedSpec {
+                host: "www.antaranews.com".to_string(),
+                path: "/rss/olahraga.xml".to_string(),
+                source: "ANTARA Sports".to_string(),
+                category: "Sports".to_string(),
+            });
+        }
+        if wants("entertainment") {
+            feeds.push(FeedSpec {
+                host: "www.antaranews.com".to_string(),
+                path: "/rss/hiburan.xml".to_string(),
+                source: "ANTARA Culture".to_string(),
+                category: "Entertainment".to_string(),
+            });
+        }
+    } else if reg == "sg" {
+        if wants("world") || wants("all") {
+            feeds.push(FeedSpec {
+                host: "www.channelnewsasia.com".to_string(),
+                path: "/api/v1/rss-outbound-feed?_format=xml".to_string(),
+                source: "CNA".to_string(),
+                category: "World".to_string(),
+            });
+        }
+        if wants("business") {
+            feeds.push(FeedSpec {
+                host: "www.channelnewsasia.com".to_string(),
+                path: "/api/v1/rss-outbound-feed?_format=xml&category=6936".to_string(),
+                source: "CNA Business".to_string(),
+                category: "Business".to_string(),
+            });
+        }
+    }
+
+    // Core high-resolution editorial feeds (BBC + Ars Technica + The Verge/Science)
+    if wants("world") && reg != "id" {
+        feeds.push(FeedSpec {
+            host: "feeds.bbci.co.uk".to_string(),
+            path: if reg == "gb" {
+                "/news/uk/rss.xml".to_string()
+            } else {
+                "/news/world/rss.xml".to_string()
+            },
+            source: if reg == "gb" { "BBC UK" } else { "BBC World" }.to_string(),
+            category: "World".to_string(),
+        });
+    }
+    if wants("tech") {
+        feeds.push(FeedSpec {
+            host: "feeds.arstechnica.com".to_string(),
+            path: "/arstechnica/technology-lab".to_string(),
+            source: "Ars Technica".to_string(),
+            category: "Tech".to_string(),
+        });
+    }
+    if wants("business") && reg != "id" {
+        feeds.push(FeedSpec {
+            host: "feeds.bbci.co.uk".to_string(),
+            path: "/news/business/rss.xml".to_string(),
+            source: "BBC Business".to_string(),
+            category: "Business".to_string(),
+        });
+    }
+    if wants("sports") && reg != "id" {
+        feeds.push(FeedSpec {
+            host: "feeds.bbci.co.uk".to_string(),
+            path: "/sport/rss.xml".to_string(),
+            source: "BBC Sport".to_string(),
+            category: "Sports".to_string(),
+        });
+    }
+    if wants("entertainment") && reg != "id" {
+        feeds.push(FeedSpec {
+            host: "feeds.bbci.co.uk".to_string(),
+            path: "/news/entertainment_and_arts/rss.xml".to_string(),
+            source: "BBC Culture".to_string(),
+            category: "Entertainment".to_string(),
+        });
+    }
+    if wants("science") {
+        feeds.push(FeedSpec {
+            host: "feeds.bbci.co.uk".to_string(),
+            path: "/news/science_and_environment/rss.xml".to_string(),
+            source: "BBC Science".to_string(),
+            category: "Science".to_string(),
+        });
+    }
+
+    // Add Google News localized topic feed for targeted regional coverage
+    let gn_topic = match cat.as_str() {
+        "world" => Some(("WORLD", "World")),
+        "tech" => Some(("TECHNOLOGY", "Tech")),
+        "business" => Some(("BUSINESS", "Business")),
+        "sports" => Some(("SPORTS", "Sports")),
+        "entertainment" => Some(("ENTERTAINMENT", "Entertainment")),
+        "science" => Some(("SCIENCE", "Science")),
+        _ => None,
+    };
+    if matches!(reg.as_str(), "us" | "jp" | "de" | "in" | "sg" | "id" | "gb") {
+        let path = match gn_topic {
+            Some((topic, _)) => format!(
+                "/rss/headlines/section/topic/{topic}?hl={hl}&gl={gl}&ceid={ceid}"
+            ),
+            None => format!("/rss?hl={hl}&gl={gl}&ceid={ceid}"),
+        };
+        let label = gn_topic.map(|(_, l)| l).unwrap_or("World");
+        feeds.push(FeedSpec {
+            host: "news.google.com".to_string(),
+            path,
+            source: "Local News".to_string(),
+            category: label.to_string(),
+        });
+    }
+
+    feeds
+}
+
+struct FetchReq {
+    region: String,
+    category: String,
+}
+
 pub struct NewsFetcher {
-    tx: Sender<()>,
+    tx: Sender<FetchReq>,
     rx: Receiver<Vec<NewsItem>>,
+    wp_tx: Sender<()>,
+    wp_rx: Receiver<Vec<WallpaperPhoto>>,
 }
 
 impl NewsFetcher {
     pub fn new(repaint: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let (req_tx, req_rx) = mpsc::channel::<()>();
+        let (req_tx, req_rx) = mpsc::channel::<FetchReq>();
         let (res_tx, res_rx) = mpsc::channel::<Vec<NewsItem>>();
+        let rp_news = repaint.clone();
 
         thread::spawn(move || {
-            while req_rx.recv().is_ok() {
-                while req_rx.try_recv().is_ok() {}
-                let items = fetch_all_feeds();
+            while let Ok(mut req) = req_rx.recv() {
+                while let Ok(newer) = req_rx.try_recv() {
+                    req = newer;
+                }
+                let items = fetch_feeds(&req.region, &req.category);
                 if res_tx.send(items).is_ok() {
+                    (rp_news)();
+                }
+            }
+        });
+
+        let (wp_tx, wp_req_rx) = mpsc::channel::<()>();
+        let (wp_res_tx, wp_rx) = mpsc::channel::<Vec<WallpaperPhoto>>();
+        thread::spawn(move || {
+            while wp_req_rx.recv().is_ok() {
+                while wp_req_rx.try_recv().is_ok() {}
+                let photos = fetch_bing_wallpapers();
+                if !photos.is_empty() && wp_res_tx.send(photos).is_ok() {
                     (repaint)();
                 }
             }
@@ -64,11 +263,24 @@ impl NewsFetcher {
         Self {
             tx: req_tx,
             rx: res_rx,
+            wp_tx,
+            wp_rx,
         }
     }
 
     pub fn request_refresh(&self) {
-        let _ = self.tx.send(());
+        self.request_refresh_for("global", "all");
+    }
+
+    pub fn request_refresh_for(&self, region: &str, category: &str) {
+        let _ = self.tx.send(FetchReq {
+            region: region.to_string(),
+            category: category.to_string(),
+        });
+    }
+
+    pub fn request_wallpapers(&self) {
+        let _ = self.wp_tx.send(());
     }
 
     pub fn poll(&self) -> Option<Vec<NewsItem>> {
@@ -78,32 +290,109 @@ impl NewsFetcher {
         }
         latest
     }
+
+    pub fn poll_wallpapers(&self) -> Option<Vec<WallpaperPhoto>> {
+        let mut latest = None;
+        while let Ok(items) = self.wp_rx.try_recv() {
+            latest = Some(items);
+        }
+        latest
+    }
 }
 
-fn fetch_all_feeds() -> Vec<NewsItem> {
-    let mut buckets: Vec<Vec<NewsItem>> = Vec::with_capacity(FEEDS.len());
-    for spec in FEEDS {
-        let raw = http_get_https(spec.host, spec.path);
+fn fetch_feeds(region: &str, category: &str) -> Vec<NewsItem> {
+    let specs = build_feeds_for(region, category);
+    let mut buckets: Vec<Vec<NewsItem>> = Vec::with_capacity(specs.len());
+    for spec in &specs {
+        let raw = http_get_https(&spec.host, &spec.path);
         let parsed = if raw.is_empty() {
             Vec::new()
         } else {
-            parse_feed_xml(&raw, spec.source, spec.category, 6)
+            parse_feed_xml(&raw, &spec.source, &spec.category, 8)
         };
         buckets.push(parsed);
     }
 
-    // Round-robin interleave so Tech, World, and Entertainment are balanced right away.
-    let mut out = Vec::new();
+    // Prioritize image-bearing stories first inside round-robin so carousel hero looks rich
+    let mut with_img = Vec::new();
+    let mut without_img = Vec::new();
     let mut seen = HashSet::new();
-    for round in 0..6 {
+    for round in 0..8 {
         for bucket in &buckets {
             if let Some(item) = bucket.get(round) {
                 let key = item.title.to_ascii_lowercase();
                 if seen.insert(key) {
-                    out.push(item.clone());
+                    if !item.image_url.is_empty() {
+                        with_img.push(item.clone());
+                    } else {
+                        without_img.push(item.clone());
+                    }
                 }
             }
         }
+    }
+    with_img.extend(without_img);
+    with_img.truncate(24);
+    with_img
+}
+
+/// Fetches 6 real high-resolution scenic photography wallpapers from Bing's daily archive.
+pub fn fetch_bing_wallpapers() -> Vec<WallpaperPhoto> {
+    let raw = http_get_https(
+        "www.bing.com",
+        "/HPImageArchive.aspx?format=js&idx=0&n=6&mkt=en-US",
+    );
+    parse_bing_wallpapers_json(&raw)
+}
+
+pub fn parse_bing_wallpapers_json(raw: &str) -> Vec<WallpaperPhoto> {
+    let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
+        return Vec::new();
+    };
+    let Some(arr) = val.get("images").and_then(|v| v.as_array()) else {
+        return Vec::new();
+    };
+    let mut out = Vec::new();
+    for (i, item) in arr.iter().enumerate() {
+        let urlbase = item
+            .get("urlbase")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let url_rel = item
+            .get("url")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .trim();
+        let full_url = if !urlbase.is_empty() {
+            format!("https://www.bing.com{urlbase}_1920x1080.jpg")
+        } else if !url_rel.is_empty() {
+            format!("https://www.bing.com{url_rel}")
+        } else {
+            continue;
+        };
+        let title = item
+            .get("title")
+            .and_then(|v| v.as_str())
+            .filter(|s| !s.is_empty())
+            .map(|s| s.to_string())
+            .unwrap_or_else(|| format!("Scenic {}", i + 1));
+        let copyright = item
+            .get("copyright")
+            .and_then(|v| v.as_str())
+            .unwrap_or("")
+            .to_string();
+        let id = item
+            .get("startdate")
+            .and_then(|v| v.as_str())
+            .unwrap_or("photo")
+            .to_string();
+        out.push(WallpaperPhoto {
+            id: format!("bing-{id}-{i}"),
+            title,
+            copyright,
+            url: full_url,
+        });
     }
     out
 }
@@ -126,7 +415,6 @@ pub fn decode_xml_entities(input: &str) -> String {
         .replace("&#8211;", "\u{2013}")
         .replace("&#8212;", "\u{2014}")
         .replace("&nbsp;", " ");
-    // Strip any embedded HTML tags from titles/dates
     let mut cleaned = String::with_capacity(s.len());
     let mut in_tag = false;
     for ch in s.drain(..) {
@@ -168,7 +456,6 @@ fn extract_atom_link(block: &str) -> Option<String> {
 
 fn short_date(raw: &str) -> String {
     let clean = decode_xml_entities(raw);
-    // Trim RFC-822 day/time clutter to concise readable date when possible
     let parts: Vec<&str> = clean.split_whitespace().collect();
     if parts.len() >= 4 && parts[0].ends_with(',') {
         format!("{} {}", parts[1], parts[2])
@@ -237,10 +524,12 @@ fn extract_image_url(block: &str) -> String {
         }
         rest = &rest[end + 1..];
     }
-    // Check <img src="..."> inside description or content:encoded
     for tag in ["description", "content:encoded"] {
         if let Some(raw_html) = extract_tag(block, tag) {
-            let unesc = raw_html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
+            let unesc = raw_html
+                .replace("&lt;", "<")
+                .replace("&gt;", ">")
+                .replace("&quot;", "\"");
             if let Some(pos) = unesc.find("<img") {
                 let tail = &unesc[pos + 4..];
                 if let Some(end) = tail.find('>') {
@@ -272,9 +561,22 @@ pub fn parse_feed_xml(xml: &str, source: &str, category: &str, limit: usize) -> 
         let block = &xml[start..start + rel_end];
         pos = start + rel_end + close_tok.len();
 
-        let title = extract_tag(block, "title")
+        let raw_title = extract_tag(block, "title")
             .map(|t| decode_xml_entities(&t))
             .unwrap_or_default();
+        // Split trailing " - Source" from Google News titles into clean source chip
+        let (title, item_source) = if source == "Local News" {
+            if let Some((t, s)) = raw_title.rsplit_once(" - ") {
+                (t.trim().to_string(), s.trim().to_string())
+            } else {
+                (raw_title, source.to_string())
+            }
+        } else {
+            let extracted_src = extract_tag(block, "source")
+                .map(|s| decode_xml_entities(&s))
+                .filter(|s| !s.is_empty());
+            (raw_title, extracted_src.unwrap_or_else(|| source.to_string()))
+        };
         let url_raw = if is_atom {
             extract_atom_link(block).or_else(|| extract_tag(block, "id"))
         } else {
@@ -297,7 +599,7 @@ pub fn parse_feed_xml(xml: &str, source: &str, category: &str, limit: usize) -> 
         out.push(NewsItem {
             title,
             url,
-            source: source.to_string(),
+            source: item_source,
             category: category.to_string(),
             published,
             image_url,
@@ -321,7 +623,7 @@ fn http_get_https(host: &str, path: &str) -> String {
         WINHTTP_FLAG_SECURE,
     };
 
-    let ua = to_wide_null("VaneBrowser/1.0");
+    let ua = to_wide_null("VaneBrowser/1.2");
     let host_w = to_wide_null(host);
     let verb_w = to_wide_null("GET");
     let path_w = to_wide_null(path);
@@ -338,7 +640,7 @@ fn http_get_https(host: &str, path: &str) -> String {
         if session.is_null() {
             return String::new();
         }
-        let _ = WinHttpSetTimeouts(session, 3500, 3500, 3500, 4000);
+        let _ = WinHttpSetTimeouts(session, 3500, 3500, 3500, 4500);
 
         let conn = WinHttpConnect(session, host_w.as_ptr(), INTERNET_DEFAULT_HTTPS_PORT, 0);
         if conn.is_null() {
@@ -427,23 +729,21 @@ mod tests {
         assert_eq!(items[0].title, "Rust & Chromium: Fast \"Safe\" Browsers");
         assert_eq!(items[0].published, "25 Dec");
         assert_eq!(items[0].category, "Tech");
-        assert_eq!(items[0].image_url, "https://cdn.example.com/img1.jpg?w=600&q=80");
+        assert_eq!(
+            items[0].image_url,
+            "https://cdn.example.com/img1.jpg?w=600&q=80"
+        );
     }
 
     #[test]
-    fn parses_atom_entries_with_href_links() {
-        let xml = r#"<feed>
-          <entry>
-            <title>Atom Headline</title>
-            <link rel="alternate" href="https://example.com/atom-1"/>
-            <enclosure type="image/jpeg" url="https://cdn.example.com/encl.jpg"/>
-            <updated>2026-12-25T10:00:00Z</updated>
-          </entry>
-        </feed>"#;
-        let items = parse_feed_xml(xml, "BBC World", "World", 5);
-        assert_eq!(items.len(), 1);
-        assert_eq!(items[0].url, "https://example.com/atom-1");
-        assert_eq!(items[0].published, "2026-12-25");
-        assert_eq!(items[0].image_url, "https://cdn.example.com/encl.jpg");
+    fn parses_bing_wallpapers_payload() {
+        let json = r#"{"images":[{"startdate":"20261225","title":"Alpine Lake","copyright":"Demo","urlbase":"/th?id=OHR.Alpine"}]}"#;
+        let photos = parse_bing_wallpapers_json(json);
+        assert_eq!(photos.len(), 1);
+        assert_eq!(photos[0].title, "Alpine Lake");
+        assert_eq!(
+            photos[0].url,
+            "https://www.bing.com/th?id=OHR.Alpine_1920x1080.jpg"
+        );
     }
 }

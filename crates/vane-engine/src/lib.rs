@@ -1,5 +1,8 @@
 pub mod adblock_update;
+pub mod capture;
+pub mod cws;
 pub mod favicon;
+pub mod fx;
 pub mod internal_pages;
 pub mod news;
 pub mod suggest;
@@ -23,9 +26,20 @@ use wry::{
 use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 
 pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
+pub use capture::{
+    capture_window_rect, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
+    CapturedFrame,
+};
+pub use cws::{
+    parse_cws_extension_id, strip_crx_header_to_zip, CwsInstallEvent, CwsInstaller,
+    FeaturedExtension, CWS_FEATURED_EXTENSIONS, UBLOCK_LITE_CWS_ID,
+};
 pub use favicon::{FaviconImage, FaviconLoader};
+pub use fx::FxRatesFetcher;
 pub use internal_pages::{build_internal_page_html, InternalPageData};
-pub use news::{NewsFetcher, NewsItem};
+pub use news::{
+    NewsFetcher, NewsItem, WallpaperPhoto, NEWS_CATEGORIES, NEWS_REGIONS,
+};
 pub use suggest::{SearchSuggester, SuggestResult};
 pub use vengine::{default_cef_runtime_dir, detect_vengine_status, VEngineHost, VEngineStatus};
 
@@ -90,6 +104,8 @@ pub enum EngineEvent {
     MediaStateChanged { tab_id: u64, media: MediaInfo },
     ContextMenuRequested { tab_id: u64, info: ContextMenuInfo },
     FullScreenChanged { tab_id: u64, active: bool },
+    TabHeartbeat { tab_id: u64 },
+    PageContextExtracted { tab_id: u64, title: String, url: String, snippet: String },
     Notice { message: String, is_error: bool },
 }
 
@@ -833,59 +849,106 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     } catch(_){}
   };
 
-  // Entertainment Audio Suite: Web Audio API Volume Boost (100%-300%) + Dolby 3D / EQ + Soft Limiter
+  // Vane Audio Suite: Web Audio API Volume Boost (100%-300%) + Mid-Side Spatial 3D + 4-band EQ + Soft Limiter
   let vaneAudioCtx = null;
   let vaneAudioCfg = { boost: 100, mode: 'off' };
   const vaneNodeMap = new WeakMap();
+  function resumeAudioCtx(){
+    try {
+      if(vaneAudioCtx && vaneAudioCtx.state === 'suspended'){
+        vaneAudioCtx.resume().catch(()=>{});
+      }
+    } catch(_){}
+  }
+  ['pointerdown','keydown','click','touchstart'].forEach(function(evt){
+    document.addEventListener(evt, resumeAudioCtx, { capture: true, passive: true });
+  });
   function ensureAudioChain(el){
     if(vaneNodeMap.has(el)) return vaneNodeMap.get(el);
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if(!AC) return null;
       if(!vaneAudioCtx) vaneAudioCtx = new AC();
-      if(vaneAudioCtx.state === 'suspended') vaneAudioCtx.resume().catch(()=>{});
+      resumeAudioCtx();
       const src = vaneAudioCtx.createMediaElementSource(el);
       const gain = vaneAudioCtx.createGain();
-      const low = vaneAudioCtx.createBiquadFilter();
-      low.type = 'lowshelf'; low.frequency.value = 95;
+      const sub = vaneAudioCtx.createBiquadFilter();
+      sub.type = 'lowshelf'; sub.frequency.value = 85;
+      const lowMid = vaneAudioCtx.createBiquadFilter();
+      lowMid.type = 'peaking'; lowMid.frequency.value = 320; lowMid.Q.value = 1.2;
       const mid = vaneAudioCtx.createBiquadFilter();
-      mid.type = 'peaking'; mid.frequency.value = 2600; mid.Q.value = 1.05;
+      mid.type = 'peaking'; mid.frequency.value = 3200; mid.Q.value = 0.9;
       const high = vaneAudioCtx.createBiquadFilter();
       high.type = 'highshelf'; high.frequency.value = 9500;
-      const limiter = vaneAudioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -3;
-      limiter.knee.value = 12;
-      limiter.ratio.value = 12;
-      limiter.attack.value = 0.003;
-      limiter.release.value = 0.14;
+      const makeup = vaneAudioCtx.createGain();
+      makeup.gain.value = 1.0;
 
-      // Subtle Dolby-style stereo Haas spatial widener branch
-      const splitter = vaneAudioCtx.createChannelSplitter(2);
-      const merger = vaneAudioCtx.createChannelMerger(2);
+      const limiter = vaneAudioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -4;
+      limiter.knee.value = 10;
+      limiter.ratio.value = 10;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.12;
+
+      // True Mid-Side stereo widener matrix + subtle Haas crossfeed
+      const split = vaneAudioCtx.createChannelSplitter(2);
+      const merge = vaneAudioCtx.createChannelMerger(2);
+      const midL = vaneAudioCtx.createGain(); midL.gain.value = 0.5;
+      const midR = vaneAudioCtx.createGain(); midR.gain.value = 0.5;
+      const sideL = vaneAudioCtx.createGain(); sideL.gain.value = 0.5;
+      const sideR = vaneAudioCtx.createGain(); sideR.gain.value = -0.5;
+      const midBus = vaneAudioCtx.createGain(); midBus.gain.value = 1.0;
+      const sideBus = vaneAudioCtx.createGain(); sideBus.gain.value = 1.0;
+      const invSide = vaneAudioCtx.createGain(); invSide.gain.value = -1.0;
+
       const delayL = vaneAudioCtx.createDelay(0.05);
       const delayR = vaneAudioCtx.createDelay(0.05);
-      delayL.delayTime.value = 0.011;
-      delayR.delayTime.value = 0.014;
-      const spatialWet = vaneAudioCtx.createGain();
-      spatialWet.gain.value = 0.0;
+      delayL.delayTime.value = 0.009;
+      delayR.delayTime.value = 0.013;
+      const haasWet = vaneAudioCtx.createGain();
+      haasWet.gain.value = 0.0;
 
       src.connect(gain);
-      gain.connect(low);
-      low.connect(mid);
+      gain.connect(sub);
+      sub.connect(lowMid);
+      lowMid.connect(mid);
       mid.connect(high);
-      high.connect(limiter);
+      high.connect(split);
+
+      // Mid = 0.5*L + 0.5*R
+      split.connect(midL, 0);
+      split.connect(midR, 1);
+      midL.connect(midBus);
+      midR.connect(midBus);
+
+      // Side = 0.5*L - 0.5*R
+      split.connect(sideL, 0);
+      split.connect(sideR, 1);
+      sideL.connect(sideBus);
+      sideR.connect(sideBus);
+      sideBus.connect(invSide);
+
+      // Reconstruct L = Mid + Side, R = Mid - Side
+      midBus.connect(merge, 0, 0);
+      midBus.connect(merge, 0, 1);
+      sideBus.connect(merge, 0, 0);
+      invSide.connect(merge, 0, 1);
+
+      merge.connect(makeup);
+      makeup.connect(limiter);
+
+      // Parallel Haas width reflection for Spatial 3D
+      split.connect(delayL, 0);
+      split.connect(delayR, 1);
+      const haasMerge = vaneAudioCtx.createChannelMerger(2);
+      delayL.connect(haasMerge, 0, 1);
+      delayR.connect(haasMerge, 0, 0);
+      haasMerge.connect(haasWet);
+      haasWet.connect(limiter);
+
       limiter.connect(vaneAudioCtx.destination);
 
-      // Parallel spatial width path (Dolby 3D crossfeed)
-      high.connect(splitter);
-      splitter.connect(delayL, 0);
-      splitter.connect(delayR, 1);
-      delayL.connect(merger, 0, 1);
-      delayR.connect(merger, 0, 0);
-      merger.connect(spatialWet);
-      spatialWet.connect(limiter);
-
-      const chain = { gain, low, mid, high, spatialWet };
+      const chain = { gain, sub, lowMid, mid, high, sideBus, haasWet, makeup };
       vaneNodeMap.set(el, chain);
       return chain;
     } catch(_){
@@ -898,29 +961,53 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     if(boost === 100 && mode === 'off' && !vaneNodeMap.has(el)) return;
     const chain = ensureAudioChain(el);
     if(!chain || !vaneAudioCtx) return;
+    resumeAudioCtx();
     const now = vaneAudioCtx.currentTime;
-    chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.04);
-    let lowG = 0, midG = 0, highG = 0, wet = 0;
+    chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.03);
+    let subG = 0, lowMidG = 0, midG = 0, highG = 0, sideW = 1.0, wet = 0.0, mk = 1.0;
     if(mode === 'dolby_cinema'){
-      lowG = 4.5; midG = 2.8; highG = 4.0; wet = 0.24;
+      // Spatial 3D: Wide Mid-Side field + sculpted cinema lows & air + Haas reflections
+      subG = 6.5; lowMidG = -2.2; midG = 3.6; highG = 6.0; sideW = 1.85; wet = 0.28; mk = 1.18;
     } else if(mode === 'studio_clarity'){
-      lowG = -1.0; midG = 4.2; highG = 3.2; wet = 0.06;
+      // Vocal/Dialogue Focus: Cuts low mud, lifts crisp vocal presence & air
+      subG = -2.5; lowMidG = -3.0; midG = 6.5; highG = 4.5; sideW = 1.15; wet = 0.05; mk = 1.12;
     } else if(mode === 'bass_boost'){
-      lowG = 7.5; midG = -0.5; highG = 1.5; wet = 0.0;
+      // Deep Sub Punch: Heavy low shelf with gentle presence balance
+      subG = 11.5; lowMidG = 2.0; midG = -0.8; highG = 1.8; sideW = 1.05; wet = 0.0; mk = 1.08;
     }
-    chain.low.gain.setTargetAtTime(lowG, now, 0.05);
-    chain.mid.gain.setTargetAtTime(midG, now, 0.05);
-    chain.high.gain.setTargetAtTime(highG, now, 0.05);
-    chain.spatialWet.gain.setTargetAtTime(wet, now, 0.05);
+    chain.sub.gain.setTargetAtTime(subG, now, 0.04);
+    chain.lowMid.gain.setTargetAtTime(lowMidG, now, 0.04);
+    chain.mid.gain.setTargetAtTime(midG, now, 0.04);
+    chain.high.gain.setTargetAtTime(highG, now, 0.04);
+    chain.sideBus.gain.setTargetAtTime(sideW, now, 0.05);
+    chain.haasWet.gain.setTargetAtTime(wet, now, 0.05);
+    chain.makeup.gain.setTargetAtTime(mk, now, 0.04);
   }
   window.__vaneSetAudioEnhance = function(boostPct, mode){
     vaneAudioCfg = { boost: Number(boostPct) || 100, mode: String(mode || 'off') };
+    resumeAudioCtx();
     document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
   };
   document.addEventListener('play', function(ev){
     const t = ev.target;
     if(t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) applyAudioEnhanceToEl(t);
   }, true);
+  window.__vaneExtractPageContext = function(){
+    try {
+      const sel = window.getSelection ? String(window.getSelection()).trim() : '';
+      const rawText = (document.body && document.body.innerText) ? document.body.innerText : '';
+      const compact = rawText.replace(/\s+/g, ' ').trim();
+      const snippet = (sel ? ('Selected: ' + sel + '\n\n') : '') + compact.slice(0, 2600);
+      const payload = {
+        title: String(document.title || '').slice(0, 160),
+        url: String(location.href || '').slice(0, 400),
+        snippet: snippet.slice(0, 3000)
+      };
+      if(window.ipc && window.ipc.postMessage){
+        window.ipc.postMessage('vane_page_ctx:' + JSON.stringify(payload));
+      }
+    } catch(_){}
+  };
   window.__vaneMediaSeek = function(ratio){
     const m = getMedia();
     if(m && isFinite(m.duration) && m.duration > 0){
@@ -952,6 +1039,13 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   document.addEventListener('mozfullscreenchange', reportFs, true);
   setInterval(reportFs, 250);
   setInterval(report, 1000);
+  setInterval(function(){
+    try {
+      if(window.ipc && window.ipc.postMessage){
+        window.ipc.postMessage('vane_hb:1');
+      }
+    } catch(_){}
+  }, 4000);
 })();"#;
 
 const CONTEXT_MENU_JS: &str = r#"(function(){
@@ -1580,6 +1674,30 @@ impl VaneEngine {
                     let active = fs_str.trim() == "1";
                     let _ = tx_ipc.send(EngineEvent::FullScreenChanged { tab_id, active });
                     rp_ipc();
+                } else if body.starts_with("vane_hb:") {
+                    let _ = tx_ipc.send(EngineEvent::TabHeartbeat { tab_id });
+                } else if let Some(json_str) = body.strip_prefix("vane_page_ctx:") {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        let _ = tx_ipc.send(EngineEvent::PageContextExtracted {
+                            tab_id,
+                            title: val
+                                .get("title")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            url: val
+                                .get("url")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            snippet: val
+                                .get("snippet")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        });
+                        rp_ipc();
+                    }
                 } else if let Some(cmd) = body.strip_prefix("vane_cmd:") {
                     let trimmed = cmd.trim();
                     if !trimmed.is_empty() {
@@ -1912,6 +2030,14 @@ impl VaneEngine {
                     let _ = view.controller().NotifyParentWindowPositionChanged();
                 }
             }
+        }
+    }
+
+    pub fn request_page_context(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script(
+                "if(window.__vaneExtractPageContext)window.__vaneExtractPageContext();",
+            );
         }
     }
 

@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod color_wheel;
 mod icons;
 mod motion;
 mod theme;
@@ -21,21 +22,23 @@ use std::time::{Duration, Instant};
 use theme::{css_hex, lerp_color, paint_elevated_pill, swatch_color, tab_group_color};
 use vane_core::model::now_secs;
 use vane_core::{
-    extract_host, is_vane_url, load_state, normalize_input_url_with_engine,
+    evaluate_command, extract_host, is_vane_url, load_state, normalize_input_url_with_engine,
     resolve_quick_search_url, save_state_atomic, scan_extensions_dir, site_search_label,
     suspend_idle_tabs, AccentTheme, AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark,
-    BookmarkFolder, DnsProvider, DownloadEntry, DownloadStatus, ExtensionError, HistoryEntry,
-    LoadedExtension, NewsFeedMode, PaneFocus, SearchEngine, ShieldConfig, StartupMode, Tab,
-    TabGroup, TabGroupColor, ThemeMode, VEngineBackend,
+    BookmarkFolder, CommandKind, DnsProvider, DownloadEntry, DownloadStatus, ExtensionError,
+    HistoryEntry, LoadedExtension, NewsFeedMode, PaneFocus, SearchEngine, ShieldConfig,
+    StartupMode, Tab, TabGroup, TabGroupColor, ThemeMode, VEngineBackend,
 };
 use vane_engine::{
-    collect_runtime_process_stats, configure_child_popup_frame, configure_fullscreen_window_frame,
-    configure_native_window_frame, default_cef_runtime_dir, detect_vengine_status,
-    encode_image_as_data_uri, focus_native_window, init_windows_app_identity,
-    prompt_open_image_file_dialog, start_native_window_drag, start_native_window_resize,
-    webview2_runtime_version, AdblockUpdateChecker, AdblockUpdateStatus, ContentRect,
-    ContextMenuInfo, EngineEvent, FaviconLoader, InternalPageData, MediaInfo, NewsFetcher,
-    NewsItem, ResizeEdge, SearchSuggester, VaneEngine,
+    capture_window_rect, collect_runtime_process_stats, configure_child_popup_frame,
+    configure_fullscreen_window_frame, configure_native_window_frame,
+    copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes, default_cef_runtime_dir,
+    detect_vengine_status, encode_image_as_data_uri, focus_native_window,
+    init_windows_app_identity, prompt_open_image_file_dialog, start_native_window_drag,
+    start_native_window_resize, webview2_runtime_version, AdblockUpdateChecker,
+    AdblockUpdateStatus, CapturedFrame, ContentRect, ContextMenuInfo, CwsInstaller, EngineEvent,
+    FaviconLoader, FxRatesFetcher, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
+    SearchSuggester, VaneEngine, WallpaperPhoto,
 };
 
 const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
@@ -185,6 +188,7 @@ struct VaneApp {
     last_root_inner_rect: Option<egui::Rect>,
     last_suspend_check: Instant,
     notice: Option<(String, bool)>,
+    notice_shown_at: Option<Instant>,
     download_toast: Option<(u64, Instant)>,
     new_block_host: String,
     proxy_input: String,
@@ -215,8 +219,25 @@ struct VaneApp {
     pre_fullscreen_maximized: bool,
     news_fetcher: NewsFetcher,
     news_items: Vec<NewsItem>,
+    wallpaper_photos: Vec<WallpaperPhoto>,
+    wallpaper_cycle_idx: usize,
+    cws_installer: CwsInstaller,
+    cws_install_input: String,
+    fx_fetcher: FxRatesFetcher,
+    fx_rates_usd: Vec<(String, f64)>,
     adblock_checker: AdblockUpdateChecker,
     adblock_status: AdblockUpdateStatus,
+    ai_island_open: bool,
+    ai_island_ctx_title: String,
+    ai_island_ctx_url: String,
+    ai_island_ctx_snippet: String,
+    circle_search_frame: Option<CapturedFrame>,
+    circle_search_tex: Option<egui::TextureHandle>,
+    circle_search_points: Vec<egui::Pos2>,
+    circle_search_selection: Option<(egui::Rect, Vec<u8>, Vec<u8>, u32, u32)>,
+    color_target_part: usize,
+    tab_last_heartbeat: HashMap<u64, Instant>,
+    tab_last_recover: HashMap<u64, Instant>,
 }
 
 fn resolve_app_root() -> PathBuf {
@@ -409,8 +430,12 @@ impl VaneApp {
         );
         let news_fetcher = NewsFetcher::new(repaint_arc.clone());
         if state.news_feed_mode != NewsFeedMode::Off {
-            news_fetcher.request_refresh();
+            news_fetcher.request_refresh_for(&state.news_region, &state.news_category);
         }
+        news_fetcher.request_wallpapers();
+        let cws_installer = CwsInstaller::new(extensions_dir.clone(), repaint_arc.clone());
+        let fx_fetcher = FxRatesFetcher::new(repaint_arc.clone());
+        fx_fetcher.request_refresh();
         let adblock_checker = AdblockUpdateChecker::new(repaint_arc);
         let ubol_ver_boot = extensions
             .iter()
@@ -525,6 +550,7 @@ impl VaneApp {
             last_root_inner_rect: None,
             last_suspend_check: Instant::now(),
             notice,
+            notice_shown_at: None,
             download_toast: None,
             new_block_host: String::new(),
             proxy_input,
@@ -555,14 +581,87 @@ impl VaneApp {
             pre_fullscreen_maximized: false,
             news_fetcher,
             news_items: Vec::new(),
+            wallpaper_photos: Vec::new(),
+            wallpaper_cycle_idx: 0,
+            cws_installer,
+            cws_install_input: String::new(),
+            fx_fetcher,
+            fx_rates_usd: Vec::new(),
             adblock_checker,
             adblock_status: AdblockUpdateStatus::default(),
+            ai_island_open: false,
+            ai_island_ctx_title: String::new(),
+            ai_island_ctx_url: String::new(),
+            ai_island_ctx_snippet: String::new(),
+            circle_search_frame: None,
+            circle_search_tex: None,
+            circle_search_points: Vec::new(),
+            circle_search_selection: None,
+            color_target_part: 0,
+            tab_last_heartbeat: HashMap::new(),
+            tab_last_recover: HashMap::new(),
         }
     }
 
     fn persist(&mut self) {
         if let Err(err) = save_state_atomic(&self.state_path, &self.state) {
-            self.notice = Some((err, true));
+            self.set_notice(err, true);
+        }
+    }
+
+    fn set_notice(&mut self, msg: impl Into<String>, is_error: bool) {
+        self.notice = Some((msg.into(), is_error));
+        self.notice_shown_at = Some(Instant::now());
+    }
+
+    fn set_custom_part_color(&mut self, ctx: &egui::Context, part: &str, hex: &str) {
+        let is_reset = hex.eq_ignore_ascii_case("reset") || hex.trim().is_empty();
+        let cleaned = if is_reset {
+            String::new()
+        } else if let Some(rgb) = theme::parse_hex_rgb(hex) {
+            if part == "accent" {
+                self.custom_color_rgb = rgb;
+            }
+            format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2])
+        } else {
+            return;
+        };
+        match part {
+            "accent" => self.state.custom_accent_hex = cleaned,
+            "sidebar" => self.state.custom_sidebar_hex = cleaned,
+            "tab" => self.state.custom_tab_hex = cleaned,
+            "handle" => self.state.custom_handle_hex = cleaned,
+            _ => return,
+        }
+        theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
+        self.applied_theme = Some((self.state.theme, self.state.accent));
+        self.window_frame_theme = None;
+        self.refresh_open_internal_tabs();
+        self.persist();
+    }
+
+    fn start_circle_to_search(&mut self, frame: &eframe::Frame, ctx: &egui::Context) {
+        self.ai_island_open = false;
+        self.close_transient_overlays();
+        match capture_window_rect(frame, self.last_pane_rect) {
+            Ok(captured) => {
+                let img = egui::ColorImage::from_rgba_unmultiplied(
+                    [captured.width as usize, captured.height as usize],
+                    &captured.rgba,
+                );
+                let tex = ctx.load_texture(
+                    "vane_circle_search_snapshot",
+                    img,
+                    egui::TextureOptions::LINEAR,
+                );
+                self.circle_search_tex = Some(tex);
+                self.circle_search_frame = Some(captured);
+                self.circle_search_points.clear();
+                self.circle_search_selection = None;
+            }
+            Err(e) => {
+                self.set_notice(format!("Circle to Search capture failed: {e}"), true);
+            }
         }
     }
 
@@ -1064,10 +1163,13 @@ impl VaneApp {
     }
 
     fn build_internal_data_for(&self, is_private: bool) -> InternalPageData {
-        let p = theme::palette_with_custom(
+        let p = theme::palette_with_custom_parts(
             self.state.theme,
             self.state.accent,
             &self.state.custom_accent_hex,
+            &self.state.custom_sidebar_hex,
+            &self.state.custom_tab_hex,
+            &self.state.custom_handle_hex,
         );
         let accent_soft_hex = format!(
             "rgba({},{},{},{:.2})",
@@ -1209,6 +1311,18 @@ impl VaneApp {
             adblock_update_status: self.adblock_status.message.clone(),
             adblock_update_url: self.adblock_status.release_url.clone(),
             adblock_update_available: self.adblock_status.update_available,
+            news_region: self.state.news_region.clone(),
+            news_category: self.state.news_category.clone(),
+            wallpaper_photos: self
+                .wallpaper_photos
+                .iter()
+                .map(|w| (w.id.clone(), w.title.clone(), w.url.clone()))
+                .collect(),
+            wallpaper_auto_switch: self.state.wallpaper_auto_switch.clone(),
+            auto_recover_tabs: self.state.auto_recover_tabs,
+            custom_sidebar_hex: self.state.custom_sidebar_hex.clone(),
+            custom_tab_hex: self.state.custom_tab_hex.clone(),
+            custom_handle_hex: self.state.custom_handle_hex.clone(),
         }
     }
 
@@ -1319,6 +1433,16 @@ impl VaneApp {
 
     fn open_new_tab_with_privacy(&mut self, raw_url: &str, focus: bool, is_private: bool) -> u64 {
         let url = normalize_input_url_with_engine(raw_url, self.state.search_engine);
+        if url == "vane://newtab"
+            && !is_private
+            && self.state.wallpaper_auto_switch == "every_tab"
+            && !self.wallpaper_photos.is_empty()
+        {
+            self.wallpaper_cycle_idx =
+                (self.wallpaper_cycle_idx + 1) % self.wallpaper_photos.len();
+            self.state.newtab_wallpaper =
+                self.wallpaper_photos[self.wallpaper_cycle_idx].url.clone();
+        }
         let id = self.state.next_tab_id;
         self.state.next_tab_id += 1;
         let tab = if is_private {
@@ -1955,8 +2079,37 @@ impl VaneApp {
                 self.persist();
             }
         } else if cmd == "news_refresh" {
-            self.news_fetcher.request_refresh();
-            self.notice = Some(("Refreshing curated Media Insights feeds...".to_string(), false));
+            self.news_fetcher
+                .request_refresh_for(&self.state.news_region, &self.state.news_category);
+            self.set_notice("Refreshing Media Insights...", false);
+        } else if let Some(reg) = cmd.strip_prefix("news_region:") {
+            self.state.news_region = reg.trim().to_ascii_lowercase();
+            self.news_fetcher
+                .request_refresh_for(&self.state.news_region, &self.state.news_category);
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if let Some(cat) = cmd.strip_prefix("news_category:") {
+            self.state.news_category = cat.trim().to_ascii_lowercase();
+            self.news_fetcher
+                .request_refresh_for(&self.state.news_region, &self.state.news_category);
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if let Some(auto_mode) = cmd.strip_prefix("wallpaper_auto:") {
+            self.state.wallpaper_auto_switch = auto_mode.trim().to_ascii_lowercase();
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "wallpaper_refresh" {
+            self.news_fetcher.request_wallpapers();
+            self.set_notice("Fetching fresh scenic wallpapers...", false);
+        } else if let Some(cws_input) = cmd.strip_prefix("cws_install:") {
+            match self.cws_installer.install(cws_input, None) {
+                Ok(_) => self.set_notice("Downloading extension from Chrome Web Store...", false),
+                Err(e) => self.set_notice(e, true),
+            }
+        } else if let Some(rest) = cmd.strip_prefix("custom_color_part:") {
+            if let Some((part, hex)) = rest.split_once(':') {
+                self.set_custom_part_color(ctx, part, hex);
+            }
         } else if let Some(back_id) = cmd.strip_prefix("engine_backend:") {
             if let Some(backend) = VEngineBackend::from_id(back_id) {
                 self.state.engine_backend = backend;
@@ -2006,28 +2159,27 @@ impl VaneApp {
             self.refresh_open_internal_tabs();
             self.persist();
         } else if cmd == "adblock_check_update" {
-            let ver = self
-                .ublock_extension_index()
-                .map(|i| self.extensions[i].manifest.version.clone())
-                .unwrap_or_default();
-            self.adblock_status.message = "Checking GitHub for updates...".to_string();
-            self.adblock_checker.check_with_auto(ver, false, self.extensions_dir.clone());
+            self.adblock_status.message = "Checking Chrome Web Store...".to_string();
+            self.cws_installer.update_ublock_lite();
+            self.set_notice("Updating uBlock Origin Lite from Chrome Web Store...", false);
             self.refresh_open_internal_tabs();
         } else if cmd == "adblock_auto_toggle" {
             self.state.adblock_auto_update = !self.state.adblock_auto_update;
             self.refresh_open_internal_tabs();
             self.persist();
         } else if cmd == "adblock_install_update" {
-            if let (Some(dl), Some(latest)) = (
-                self.adblock_status.download_url.clone(),
-                self.adblock_status.latest_version.clone(),
-            ) {
-                self.adblock_status.message = format!("Downloading uBlock Origin Lite v{latest}...");
-                self.adblock_checker.install_now(dl, latest, self.extensions_dir.clone());
-                self.refresh_open_internal_tabs();
-            }
+            self.adblock_status.message = "Downloading from Chrome Web Store...".to_string();
+            self.cws_installer.update_ublock_lite();
+            self.set_notice("Installing latest uBlock Origin Lite...", false);
+            self.refresh_open_internal_tabs();
         } else if let Some(wp) = cmd.strip_prefix("wallpaper:") {
-            let clean = if wp == "none" { "" } else { wp };
+            let clean = if wp == "none" {
+                ""
+            } else if let Some(u) = wp.strip_prefix("url:") {
+                u
+            } else {
+                wp
+            };
             self.state.newtab_wallpaper = clean.to_string();
             self.cached_wallpaper_data_uri = None;
             self.refresh_open_internal_tabs();
@@ -2469,8 +2621,22 @@ impl VaneApp {
                 EngineEvent::TrackerBlocked { tab_id, rule } => {
                     self.record_blocked(tab_id, rule);
                 }
+                EngineEvent::TabHeartbeat { tab_id } => {
+                    self.tab_last_heartbeat.insert(tab_id, Instant::now());
+                }
+                EngineEvent::PageContextExtracted {
+                    tab_id: _,
+                    title,
+                    url,
+                    snippet,
+                } => {
+                    self.ai_island_ctx_title = title;
+                    self.ai_island_ctx_url = url;
+                    self.ai_island_ctx_snippet = snippet;
+                    self.set_notice("Captured active tab context for Gemini.", false);
+                }
                 EngineEvent::Notice { message, is_error } => {
-                    self.notice = Some((message, is_error));
+                    self.set_notice(message, is_error);
                 }
             }
         }
@@ -2865,10 +3031,13 @@ impl VaneApp {
 
 impl eframe::App for VaneApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::palette_with_custom(
+        theme::palette_with_custom_parts(
             self.state.theme,
             self.state.accent,
             &self.state.custom_accent_hex,
+            &self.state.custom_sidebar_hex,
+            &self.state.custom_tab_hex,
+            &self.state.custom_handle_hex,
         )
         .frame_bg
         .to_normalized_gamma_f32()
@@ -3031,6 +3200,38 @@ impl eframe::App for VaneApp {
                 self.refresh_open_internal_tabs();
             }
         }
+        if let Some(photos) = self.news_fetcher.poll_wallpapers() {
+            if !photos.is_empty() {
+                self.wallpaper_photos = photos;
+                if self.state.wallpaper_auto_switch == "daily" && self.state.newtab_wallpaper.is_empty() {
+                    self.state.newtab_wallpaper = self.wallpaper_photos[0].url.clone();
+                }
+                self.refresh_open_internal_tabs();
+            }
+        }
+        if let Some(rates) = self.fx_fetcher.poll() {
+            self.fx_rates_usd = rates;
+        }
+        for ev in self.cws_installer.poll() {
+            if ev.success {
+                self.rescan_extensions();
+                self.extensions_dirty = true;
+                if ev.extension_id == vane_engine::UBLOCK_LITE_CWS_ID {
+                    self.adblock_status.update_available = false;
+                    self.adblock_status.message = format!(
+                        "Up to date via Chrome Web Store (v{})",
+                        ev.version.unwrap_or_default()
+                    );
+                }
+                self.set_notice(ev.message, false);
+            } else {
+                if ev.extension_id == vane_engine::UBLOCK_LITE_CWS_ID {
+                    self.adblock_status.message = ev.message.clone();
+                }
+                self.set_notice(ev.message, true);
+            }
+            self.refresh_open_internal_tabs();
+        }
         if let Some(st) = self.adblock_checker.poll() {
             let msg = st.message.clone();
             let installed_now = st.installed_now;
@@ -3040,8 +3241,31 @@ impl eframe::App for VaneApp {
                 self.rescan_extensions();
                 self.extensions_dirty = true;
             }
-            self.notice = Some((msg, false));
+            self.set_notice(msg, false);
             self.refresh_open_internal_tabs();
+        }
+        // Lightweight tab heartbeat watchdog: auto-reload hung/crashed active web tabs
+        if self.state.auto_recover_tabs {
+            let active_id = self.focused_tab_id();
+            let active_url = self
+                .tab_index(active_id)
+                .map(|i| self.state.tabs[i].url.clone())
+                .unwrap_or_default();
+            if !is_vane_url(&active_url) && !active_url.is_empty() && self.engine.has_tab(active_id) {
+                if let Some(&last_hb) = self.tab_last_heartbeat.get(&active_id) {
+                    let cooled = self
+                        .tab_last_recover
+                        .get(&active_id)
+                        .is_none_or(|t| t.elapsed() >= Duration::from_secs(30));
+                    if last_hb.elapsed() >= Duration::from_secs(18) && cooled {
+                        self.tab_last_recover.insert(active_id, Instant::now());
+                        self.tab_last_heartbeat.insert(active_id, Instant::now());
+                        let data = self.build_internal_data();
+                        self.engine.reload(active_id, &active_url, &data);
+                        self.set_notice("Recovered unresponsive tab automatically.", false);
+                    }
+                }
+            }
         }
 
         if self.resizing_ai_panel {
@@ -3139,10 +3363,13 @@ impl eframe::App for VaneApp {
             self.run_idle_suspension(false);
         }
 
-        let p = theme::palette_with_custom(
+        let p = theme::palette_with_custom_parts(
             self.state.theme,
             self.state.accent,
             &self.state.custom_accent_hex,
+            &self.state.custom_sidebar_hex,
+            &self.state.custom_tab_hex,
+            &self.state.custom_handle_hex,
         );
         let focused_id = self.focused_tab_id();
         let (can_back, can_fwd, current_url) = self
@@ -3766,33 +3993,6 @@ impl eframe::App for VaneApp {
                 bottom: margin_bottom,
             }))
             .show(ctx, |ui| {
-                if let Some((msg, is_err)) = self.notice.clone() {
-                    let accent = if is_err { p.error } else { p.warning };
-                    let nr = egui::Rect::from_min_size(
-                        ui.cursor().min,
-                        egui::vec2(ui.available_width(), 28.0),
-                    );
-                    paint_elevated_pill(
-                        ui.painter(),
-                        nr,
-                        8.0,
-                        p.surface_elevated,
-                        accent.gamma_multiply(0.55),
-                        0.4,
-                    );
-                    ui.horizontal(|ui| {
-                        ui.add_space(10.0);
-                        ui.label(egui::RichText::new(msg).size(12.0).color(accent));
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.add_space(8.0);
-                            if ui.small_button("Dismiss").clicked() {
-                                self.notice = None;
-                            }
-                        });
-                    });
-                    ui.add_space(6.0);
-                }
-
                 let avail_full = ui.available_rect_before_wrap();
                 let ppp = ctx.pixels_per_point();
 
@@ -4276,6 +4476,15 @@ impl eframe::App for VaneApp {
         // Floating Download Notification Bar (bottom-right of webpage viewport)
         self.render_download_toast_viewport(ctx, p, frame);
 
+        // Floating sleek pill Notice Toast (top-right of webpage viewport)
+        self.render_notice_toast_viewport(ctx, p, frame);
+
+        // Floating Dynamic Island AI Pill (top-right of webpage viewport)
+        self.render_ai_island_viewport(ctx, p, frame, focused_id);
+
+        // True Android-style Circle to Search lasso overlay
+        self.render_circle_to_search_viewport(ctx, p, frame);
+
         // Proper Chrome/Edge/Safari-grade dedicated Settings Window
         if self.settings_window_open {
             self.render_settings_window_viewport(ctx, p, frame, focused_id);
@@ -4295,7 +4504,7 @@ impl eframe::App for VaneApp {
                 egui::pos2(cx, screen.min.y + 4.5),
                 egui::vec2(hw, 3.2),
             );
-            fg_painter.rect_filled(handle, 2.0, lerp_color(p.border, p.accent, handle_t));
+            fg_painter.rect_filled(handle, 2.0, lerp_color(p.handle_col, p.accent, handle_t));
         }
 
         // Bottom-left compact pill showing active webpage loading state
@@ -4908,14 +5117,14 @@ impl VaneApp {
         };
         let media_h = if active_media.is_some() {
             if self.audio_panel_open {
-                222.0_f32
+                206.0_f32
             } else {
-                108.0_f32
+                104.0_f32
             }
         } else {
             0.0
         };
-        let dock_h = 42.0_f32;
+        let dock_h = 40.0_f32;
         let middle_h = (ui.available_height() - dock_h - media_h - 10.0).max(68.0);
 
         let mut nav_to: Option<String> = None;
@@ -6283,17 +6492,35 @@ impl VaneApp {
                         ui.horizontal(|ui| {
                             ui.label(
                                 egui::RichText::new(format!("Boost {}%", self.state.audio_boost_pct))
-                                    .size(10.8)
-                                    .color(p.ink),
+                                    .size(11.0)
+                                    .strong()
+                                    .color(if fx_active { p.accent } else { p.ink }),
                             );
+                            if fx_active {
+                                let badge_r = egui::Rect::from_min_size(
+                                    ui.cursor().min + egui::vec2(2.0, 1.0),
+                                    egui::vec2(44.0, 15.0),
+                                );
+                                ui.painter().rect_filled(badge_r, 7.0, p.accent_soft);
+                                ui.painter().text(
+                                    badge_r.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    "DSP ON",
+                                    egui::FontId::proportional(8.8),
+                                    p.accent,
+                                );
+                                ui.add_space(46.0);
+                            }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let mut ap = self.state.auto_pip_on_switch;
-                                if ui.checkbox(&mut ap, egui::RichText::new("Auto-PiP").size(10.4)).changed() {
+                                if ui.checkbox(&mut ap, egui::RichText::new("Auto-PiP").size(10.2)).changed() {
                                     self.state.auto_pip_on_switch = ap;
                                     self.persist();
                                 }
                             });
                         });
+                        ui.add_space(3.0);
+                        ui.style_mut().spacing.slider_width = (inner_w - 28.0).max(120.0);
                         let mut bf = self.state.audio_boost_pct as f32;
                         if ui
                             .add(egui::Slider::new(&mut bf, 100.0..=300.0).step_by(25.0).show_value(false))
@@ -6302,6 +6529,22 @@ impl VaneApp {
                             self.state.audio_boost_pct = bf.round() as u16;
                             changed = true;
                         }
+                        ui.add_space(3.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 3.0;
+                            for pct in [100u16, 150, 200, 300] {
+                                if ui
+                                    .selectable_label(
+                                        self.state.audio_boost_pct == pct,
+                                        egui::RichText::new(format!("{pct}%")).size(9.8),
+                                    )
+                                    .clicked()
+                                {
+                                    self.state.audio_boost_pct = pct;
+                                    changed = true;
+                                }
+                            }
+                        });
                         ui.add_space(3.0);
                         ui.horizontal_wrapped(|ui| {
                             ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
@@ -6351,17 +6594,16 @@ impl VaneApp {
             egui::vec2(inner_w, 30.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.spacing_mut().item_spacing.x = 6.0;
+                ui.spacing_mut().item_spacing.x = 4.0;
                 if draw_vane_logo(ui, 22.0, p)
                     .on_hover_text("Vane New Tab")
                     .clicked()
                 {
                     self.open_or_focus_internal_tab("vane://newtab", frame);
                 }
-                ui.label(egui::RichText::new("Vane").size(12.5).strong().color(p.ink));
 
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                    ui.spacing_mut().item_spacing.x = 1.0;
+                    ui.spacing_mut().item_spacing.x = 3.0;
                     if draw_dock_icon_btn(
                         ui,
                         DockIcon::Gear,
@@ -6417,13 +6659,13 @@ impl VaneApp {
                     if draw_dock_icon_btn(
                         ui,
                         DockIcon::Ai,
-                        self.state.ai_panel_open,
+                        self.ai_island_open || self.state.ai_panel_open,
                         p,
-                        Some("Gemini AI & Google Lens"),
+                        Some("Vane AI Island & Circle to Search"),
                     )
                     .clicked()
                     {
-                        self.toggle_ai_panel();
+                        self.ai_island_open = !self.ai_island_open;
                     }
                     if draw_dock_icon_btn(
                         ui,
@@ -7257,6 +7499,7 @@ impl VaneApp {
                             self.suggest_selected,
                             p,
                             &mut None,
+                            &mut None,
                         ) {
                             chosen_action = Some(act);
                         }
@@ -7378,6 +7621,7 @@ impl VaneApp {
                         &suggestions,
                         self.suggest_selected,
                         p,
+                        &mut None,
                         &mut None,
                     ) {
                         chosen = Some(act);
@@ -8364,11 +8608,26 @@ impl VaneApp {
                     }
                 });
 
-            // Right content pane (always clean vertical layout!)
+            // Right content pane (macOS / Safari System Preferences grouped inset canvas)
+            let sf_bg = if dark {
+                egui::Color32::from_rgb(0x1C, 0x1C, 0x1E)
+            } else {
+                egui::Color32::from_rgb(0xF5, 0xF5, 0xF7)
+            };
+            let sf_card_bg = if dark {
+                egui::Color32::from_rgb(0x28, 0x28, 0x2B)
+            } else {
+                egui::Color32::WHITE
+            };
+            let sf_card_border = if dark {
+                egui::Color32::from_rgb(0x3A, 0x3A, 0x3E)
+            } else {
+                egui::Color32::from_rgb(0xE2, 0xE2, 0xE7)
+            };
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::new()
-                        .fill(p.surface_elevated)
+                        .fill(sf_bg)
                         .inner_margin(egui::Margin::same(24)),
                 )
                 .show(win_ctx, |ui| {
@@ -8385,9 +8644,9 @@ impl VaneApp {
 
                     let card = |ui: &mut egui::Ui, body: &mut dyn FnMut(&mut egui::Ui)| {
                         egui::Frame::new()
-                            .fill(p.surface)
-                            .stroke(egui::Stroke::new(1.0_f32, p.border))
-                            .corner_radius(egui::CornerRadius::same(11))
+                            .fill(sf_card_bg)
+                            .stroke(egui::Stroke::new(1.0_f32, sf_card_border))
+                            .corner_radius(egui::CornerRadius::same(12))
                             .inner_margin(egui::Margin::symmetric(16, 13))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
@@ -8588,69 +8847,171 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("Arc Accent Frame").strong());
+                                    ui.label(egui::RichText::new("Browser Colors & Themes").strong());
                                     ui.label(
                                         egui::RichText::new(
-                                            "Colors the sidebar frame and active controls.",
+                                            "Customize Accent, Sidebar, Tabs, and Handles independently or apply a curated theme.",
                                         )
                                         .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(10.0);
+                                    ui.add_space(8.0);
+                                    ui.label(egui::RichText::new("Recommended Themes").size(11.5).color(p.ink_muted));
+                                    ui.add_space(4.0);
                                     ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
-                                        for accent in AccentTheme::ALL {
-                                            let selected = self.state.accent == accent;
+                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                        for preset in color_wheel::RECOMMENDED_THEMES {
+                                            let sw_rgb = theme::parse_hex_rgb(preset.accent).unwrap_or([0x25, 0x63, 0xEB]);
+                                            let sw_col = egui::Color32::from_rgb(sw_rgb[0], sw_rgb[1], sw_rgb[2]);
+                                            let is_cur = self.state.custom_accent_hex.eq_ignore_ascii_case(preset.accent);
                                             let (sr, sresp) = ui.allocate_exact_size(
-                                                egui::vec2(98.0, 36.0),
+                                                egui::vec2(88.0, 28.0),
                                                 egui::Sense::click(),
                                             );
-                                            paint_elevated_pill(
-                                                ui.painter(),
+                                            if sresp.hovered() {
+                                                win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            }
+                                            ui.painter().rect_filled(
                                                 sr,
-                                                9.0,
-                                                if selected {
-                                                    p.surface_active
-                                                } else {
-                                                    p.canvas
-                                                },
-                                                if selected { p.accent } else { p.border },
-                                                if selected { 0.4 } else { 0.0 },
+                                                14.0,
+                                                if is_cur { p.accent_soft } else { p.surface },
+                                            );
+                                            ui.painter().rect_stroke(
+                                                sr,
+                                                14.0,
+                                                egui::Stroke::new(1.0_f32, if is_cur { p.accent } else { p.border }),
+                                                egui::StrokeKind::Inside,
                                             );
                                             ui.painter().circle_filled(
-                                                egui::pos2(sr.min.x + 16.0, sr.center().y),
-                                                7.0,
-                                                swatch_color(accent, self.dark_mode()),
+                                                egui::pos2(sr.min.x + 13.0, sr.center().y),
+                                                6.5,
+                                                sw_col,
                                             );
                                             ui.painter().text(
-                                                egui::pos2(sr.min.x + 30.0, sr.center().y),
+                                                egui::pos2(sr.min.x + 25.0, sr.center().y),
                                                 egui::Align2::LEFT_CENTER,
-                                                accent.label(),
-                                                egui::FontId::proportional(12.5),
+                                                preset.name,
+                                                egui::FontId::proportional(11.5),
                                                 p.ink,
                                             );
                                             if sresp.clicked() {
-                                                set_accent = Some(accent);
+                                                self.state.custom_accent_hex = preset.accent.to_string();
+                                                self.state.custom_sidebar_hex = preset.sidebar.to_string();
+                                                self.state.custom_tab_hex = preset.tab.to_string();
+                                                self.state.custom_handle_hex = preset.handle.to_string();
+                                                self.custom_color_rgb = sw_rgb;
+                                                theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
+                                                self.applied_theme = Some((self.state.theme, self.state.accent));
+                                                self.window_frame_theme = None;
+                                                self.refresh_open_internal_tabs();
+                                                self.persist();
                                             }
                                         }
                                     });
                                     ui.add_space(10.0);
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("Custom Color:").size(12.2).color(p.ink_muted));
-                                        let mut rgb = self.custom_color_rgb;
-                                        if ui.color_edit_button_srgb(&mut rgb).changed() {
-                                            let hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
-                                            self.set_custom_color_hex(ctx, &hex);
+                                        for (idx, lbl) in [(0usize, "Accent"), (1, "Sidebar"), (2, "Tabs"), (3, "Handle")] {
+                                            if ui.selectable_label(self.color_target_part == idx, lbl).clicked() {
+                                                self.color_target_part = idx;
+                                            }
                                         }
-                                        if !self.state.custom_accent_hex.is_empty()
-                                            && ui.small_button("Reset").clicked()
-                                        {
-                                            self.state.custom_accent_hex.clear();
-                                            theme::apply_with_custom(ctx, self.state.theme, self.state.accent, "");
-                                            self.applied_theme = Some((self.state.theme, self.state.accent));
-                                            self.window_frame_theme = None;
-                                            self.refresh_open_internal_tabs();
-                                            self.persist();
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if ui.small_button("Reset All").clicked() {
+                                                self.state.custom_accent_hex.clear();
+                                                self.state.custom_sidebar_hex.clear();
+                                                self.state.custom_tab_hex.clear();
+                                                self.state.custom_handle_hex.clear();
+                                                theme::apply_with_custom(ctx, self.state.theme, self.state.accent, "");
+                                                self.applied_theme = Some((self.state.theme, self.state.accent));
+                                                self.window_frame_theme = None;
+                                                self.refresh_open_internal_tabs();
+                                                self.persist();
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(8.0);
+                                    let (part_key, cur_col) = match self.color_target_part {
+                                        1 => ("sidebar", p.frame_bg),
+                                        2 => ("tab", p.tab_active_bg),
+                                        3 => ("handle", p.handle_col),
+                                        _ => ("accent", p.accent),
+                                    };
+                                    ui.horizontal(|ui| {
+                                        if let Some(hex) = color_wheel::show_hsv_color_wheel(
+                                            ui,
+                                            part_key,
+                                            cur_col,
+                                            p.border,
+                                        ) {
+                                            self.set_custom_part_color(ctx, part_key, &hex);
+                                        }
+                                        ui.add_space(14.0);
+                                        ui.vertical(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(format!(
+                                                    "Active target: {}",
+                                                    match self.color_target_part {
+                                                        1 => "Sidebar Frame",
+                                                        2 => "Active Tab Pill",
+                                                        3 => "Drag Handles",
+                                                        _ => "Primary Accent",
+                                                    }
+                                                ))
+                                                .size(12.5)
+                                                .strong()
+                                                .color(p.ink),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(color_wheel::color_to_hex(cur_col))
+                                                    .monospace()
+                                                    .size(12.0)
+                                                    .color(p.ink_muted),
+                                            );
+                                            ui.add_space(6.0);
+                                            if ui.small_button("Reset This Target").clicked() {
+                                                self.set_custom_part_color(ctx, part_key, "reset");
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(8.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                        for accent in AccentTheme::ALL {
+                                            let selected = self.state.accent == accent && self.state.custom_accent_hex.is_empty();
+                                            let (sr, sresp) = ui.allocate_exact_size(
+                                                egui::vec2(82.0, 28.0),
+                                                egui::Sense::click(),
+                                            );
+                                            ui.painter().rect_filled(
+                                                sr,
+                                                14.0,
+                                                if selected { p.surface_active } else { p.surface },
+                                            );
+                                            ui.painter().rect_stroke(
+                                                sr,
+                                                14.0,
+                                                egui::Stroke::new(1.0_f32, if selected { p.accent } else { p.border }),
+                                                egui::StrokeKind::Inside,
+                                            );
+                                            ui.painter().circle_filled(
+                                                egui::pos2(sr.min.x + 13.0, sr.center().y),
+                                                6.0,
+                                                swatch_color(accent, self.dark_mode()),
+                                            );
+                                            ui.painter().text(
+                                                egui::pos2(sr.min.x + 24.0, sr.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                accent.label(),
+                                                egui::FontId::proportional(11.5),
+                                                p.ink,
+                                            );
+                                            if sresp.clicked() {
+                                                self.state.custom_accent_hex.clear();
+                                                self.state.custom_sidebar_hex.clear();
+                                                self.state.custom_tab_hex.clear();
+                                                self.state.custom_handle_hex.clear();
+                                                set_accent = Some(accent);
+                                            }
                                         }
                                     });
                                 });
@@ -8791,38 +9152,23 @@ impl VaneApp {
                                         self.persist();
                                     }
                                     ui.horizontal_wrapped(|ui| {
-                                        if ui.small_button("Check for Updates").clicked() {
-                                            self.adblock_status.message = "Checking GitHub...".to_string();
-                                            self.adblock_checker.check_with_auto(
-                                                ext_ver.clone(),
-                                                false,
-                                                self.extensions_dir.clone(),
-                                            );
+                                        if ui.small_button("Update from Chrome Web Store").clicked() {
+                                            self.adblock_status.message =
+                                                "Downloading uBlock Origin Lite from Chrome Web Store..."
+                                                    .to_string();
+                                            self.cws_installer.update_ublock_lite();
                                         }
-                                        if self.adblock_status.update_available {
-                                            if let (Some(dl), Some(latest)) = (
-                                                self.adblock_status.download_url.clone(),
-                                                self.adblock_status.latest_version.clone(),
-                                            ) {
-                                                if ui.small_button("Install Update Now").clicked() {
-                                                    self.adblock_status.message =
-                                                        format!("Downloading v{latest}...");
-                                                    self.adblock_checker.install_now(
-                                                        dl,
-                                                        latest,
-                                                        self.extensions_dir.clone(),
-                                                    );
-                                                }
-                                            }
+                                        if ui.small_button("Check Store Listing").clicked() {
+                                            let id = self.open_new_tab(
+                                                "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
+                                                true,
+                                            );
+                                            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
                                         }
                                         ui.label(
                                             egui::RichText::new(&self.adblock_status.message)
                                                 .size(11.0)
-                                                .color(if self.adblock_status.update_available {
-                                                    p.warning
-                                                } else {
-                                                    p.ink_muted
-                                                }),
+                                                .color(p.ink_muted),
                                         );
                                     });
                                         ui.label(
@@ -9022,36 +9368,35 @@ impl VaneApp {
                                         egui::RichText::new("Sidebar Media & Auto-PiP").strong(),
                                     );
                                     ui.add_space(6.0);
-                                    let mut mp = self.state.show_media_pill;
-                                    if ui
-                                        .checkbox(
-                                            &mut mp,
-                                            "Show Arc-style mini-player at bottom of sidebar",
-                                        )
-                                        .changed()
-                                    {
-                                        toggle_media_pill = true;
-                                    }
-                                    let mut ap = self.state.auto_pip_on_switch;
-                                    if ui
-                                        .checkbox(
-                                            &mut ap,
-                                            "Auto-PiP playing video when switching tabs",
-                                        )
-                                        .changed()
-                                    {
-                                        self.state.auto_pip_on_switch = ap;
-                                        self.refresh_open_internal_tabs();
-                                        self.persist();
-                                    }
+                                    ui.horizontal(|ui| {
+                                        ui.label("Show sidebar media player");
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let mut mp = self.state.show_media_pill;
+                                            if safari_toggle(ui, win_ctx, egui::Id::new("tg_media_pill"), &mut mp, p) {
+                                                toggle_media_pill = true;
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label("Auto-PiP playing video when switching tabs");
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let mut ap = self.state.auto_pip_on_switch;
+                                            if safari_toggle(ui, win_ctx, egui::Id::new("tg_auto_pip"), &mut ap, p) {
+                                                self.state.auto_pip_on_switch = ap;
+                                                self.refresh_open_internal_tabs();
+                                                self.persist();
+                                            }
+                                        });
+                                    });
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(
-                                        egui::RichText::new("Volume Boost & 3D / Dolby Audio").strong(),
+                                        egui::RichText::new("Volume Boost & Spatial 3D Audio").strong(),
                                     );
                                     ui.label(
                                         egui::RichText::new(
-                                            "Web Audio API gain boost (up to 300%) with soft limiter & spatial crossfeed.",
+                                            "True Mid-Side stereo widener, 4-band sculpted EQ, Haas crossfeed & soft limiter (100%–300%).",
                                         )
                                         .size(11.5)
                                         .color(p.ink_muted),
@@ -9243,6 +9588,26 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new("Auto-recover unresponsive tabs").strong());
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let mut ar = self.state.auto_recover_tabs;
+                                            if safari_toggle(ui, win_ctx, egui::Id::new("tg_auto_recover"), &mut ar, p) {
+                                                self.state.auto_recover_tabs = ar;
+                                                self.refresh_open_internal_tabs();
+                                                self.persist();
+                                            }
+                                        });
+                                    });
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Automatically reloads the active tab if it stops responding or crashes.",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                });
+                                card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Split View").strong());
                                     ui.label(
                                         egui::RichText::new(format!(
@@ -9287,6 +9652,37 @@ impl VaneApp {
                                     );
                                 });
                                 ui.add_space(12.0);
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Install from Chrome Web Store").strong());
+                                    ui.label(
+                                        egui::RichText::new("Paste any Chrome Web Store URL or 32-letter extension ID.")
+                                            .size(11.5)
+                                            .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        let w = (ui.available_width() - 180.0).max(160.0);
+                                        ui.add_sized(
+                                            [w, 28.0],
+                                            egui::TextEdit::singleline(&mut self.cws_install_input)
+                                                .hint_text("https://chromewebstore.google.com/detail/..."),
+                                        );
+                                        if ui.button("Install").clicked() {
+                                            let q = self.cws_install_input.trim().to_string();
+                                            match self.cws_installer.install(&q, None) {
+                                                Ok(_) => {
+                                                    self.cws_install_input.clear();
+                                                    self.set_notice("Downloading extension from Chrome Web Store...", false);
+                                                }
+                                                Err(e) => self.set_notice(e, true),
+                                            }
+                                        }
+                                        if ui.button("Browse Store").clicked() {
+                                            let id = self.open_new_tab("https://chromewebstore.google.com/", true);
+                                            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                                        }
+                                    });
+                                });
                                 if self.extensions_dirty {
                                     if ui.button("Reload Active Tab to Apply").clicked() {
                                         do_reload = true;
@@ -9343,10 +9739,9 @@ impl VaneApp {
                                 );
                                 ui.add_space(12.0);
                                 card(ui, &mut |ui| {
-                                    ui.label("Version: 1.1.0");
+                                    ui.label("Version: 1.2.0");
                                     ui.label(format!(
-                                        "Engine: vEngine ({} · Chromium {})",
-                                        self.state.engine_backend.label(),
+                                        "Engine: vEngine Chromium Runtime ({})",
                                         self.webview2_version
                                     ));
                                     ui.label(format!(
@@ -9845,6 +10240,7 @@ fn render_suggestion_rows(
     selected: Option<usize>,
     p: theme::Palette,
     deleted_history_url: &mut Option<String>,
+    close_tab_id: &mut Option<u64>,
 ) -> Option<SuggestionAction> {
     let mut picked = None;
     let builder = egui::UiBuilder::new().max_rect(rect);
@@ -9856,11 +10252,13 @@ fn render_suggestion_rows(
                 egui::Sense::click(),
             );
             let is_hist = matches!(item.kind, SuggestionKind::History);
+            let is_open_tab = matches!(item.kind, SuggestionKind::OpenTab);
+            let can_dismiss = is_hist || is_open_tab;
             let del_r = egui::Rect::from_center_size(
                 egui::pos2(r.max.x - 16.0, r.center().y),
                 egui::vec2(20.0, 20.0),
             );
-            let del_resp = if is_hist {
+            let del_resp = if can_dismiss {
                 Some(ui.interact(
                     del_r,
                     ui.id().with(("sug_del", idx)),
@@ -9891,7 +10289,7 @@ fn render_suggestion_rows(
                     draw_search_icon(ui.painter(), ic, 4.9, ic_col);
                 }
             }
-            let right_pad = if is_hist && (row_hov || is_sel) { 30.0 } else { 10.0 };
+            let right_pad = if can_dismiss && (row_hov || is_sel) { 30.0 } else { 10.0 };
             let sub_w = ui
                 .painter()
                 .layout_no_wrap(
@@ -9916,11 +10314,7 @@ fn render_suggestion_rows(
                 egui::Align2::RIGHT_CENTER,
                 truncate_chars(&item.sublabel, 20),
                 egui::FontId::proportional(11.0),
-                if matches!(item.kind, SuggestionKind::OpenTab) {
-                    p.accent
-                } else {
-                    p.ink_muted
-                },
+                if is_open_tab { p.accent } else { p.ink_muted },
             );
             if let Some(dresp) = del_resp {
                 if row_hov || is_sel {
@@ -9934,9 +10328,20 @@ fn render_suggestion_rows(
                         if dresp.hovered() { p.error } else { p.ink_muted },
                     );
                 }
-                if dresp.on_hover_text("Remove from history (Shift+Del)").clicked() {
-                    if let SuggestionAction::Navigate(u) = &item.action {
-                        *deleted_history_url = Some(u.clone());
+                let tip = if is_open_tab {
+                    "Close open tab (Shift+Del)"
+                } else {
+                    "Remove from history (Shift+Del)"
+                };
+                if dresp.on_hover_text(tip).clicked() {
+                    match &item.action {
+                        SuggestionAction::SwitchTab(tid) if is_open_tab => {
+                            *close_tab_id = Some(*tid);
+                        }
+                        SuggestionAction::Navigate(u) if is_hist => {
+                            *deleted_history_url = Some(u.clone());
+                        }
+                        _ => {}
                     }
                     continue;
                 }
@@ -10651,13 +11056,15 @@ impl VaneApp {
 
         let row_h = 34.0_f32;
         let top_h = 46.0_f32;
+        let cmd_answer = evaluate_command(q_trim, &self.fx_rates_usd);
+        let cmd_h = if cmd_answer.is_some() { 64.0_f32 } else { 0.0 };
         let suggest_h = if suggestions.is_empty() {
             0.0
         } else {
             8.0 + (suggestions.len() as f32) * row_h + 6.0
         };
         let card_w = (root_rect.width() - 80.0).min(568.0).max(360.0).round();
-        let card_h = (top_h + suggest_h).round();
+        let card_h = (top_h + cmd_h + suggest_h).round();
         let pop_w = card_w;
         let pop_h = card_h;
         let pop_x = (root_rect.center().x - pop_w * 0.5).round();
@@ -10681,6 +11088,8 @@ impl VaneApp {
         let mut chosen_action: Option<SuggestionAction> = None;
         let mut toggle_scope = false;
         let mut deleted_history_url: Option<String> = None;
+        let mut close_tab_id: Option<u64> = None;
+        let mut copy_cmd_answer: Option<(String, String)> = None;
         let mut open_customize = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_quick_search_launcher");
@@ -10712,10 +11121,18 @@ impl VaneApp {
             if shift_del {
                 if let Some(sel) = self.quick_search_selected {
                     if let Some(item) = suggestions.get(sel) {
-                        if matches!(item.kind, SuggestionKind::History) {
-                            if let SuggestionAction::Navigate(u) = &item.action {
+                        match &item.action {
+                            SuggestionAction::SwitchTab(tid)
+                                if matches!(item.kind, SuggestionKind::OpenTab) =>
+                            {
+                                close_tab_id = Some(*tid);
+                            }
+                            SuggestionAction::Navigate(u)
+                                if matches!(item.kind, SuggestionKind::History) =>
+                            {
                                 deleted_history_url = Some(u.clone());
                             }
+                            _ => {}
                         }
                     }
                 }
@@ -10842,6 +11259,8 @@ impl VaneApp {
                                     } else {
                                         submit_qs = true;
                                     }
+                                } else if let Some(ans) = &cmd_answer {
+                                    copy_cmd_answer = Some((ans.result.clone(), ans.copy_value.clone()));
                                 } else {
                                     submit_qs = true;
                                 }
@@ -10900,7 +11319,7 @@ impl VaneApp {
                         });
                     });
 
-                    if !suggestions.is_empty() {
+                    if let Some(ans) = &cmd_answer {
                         ui.painter().line_segment(
                             [
                                 egui::pos2(card_rect.min.x + 14.0, card_rect.min.y + top_h),
@@ -10908,8 +11327,87 @@ impl VaneApp {
                             ],
                             egui::Stroke::new(1.0_f32, p.hairline),
                         );
+                        let ans_rect = egui::Rect::from_min_size(
+                            egui::pos2(card_rect.min.x + 10.0, card_rect.min.y + top_h + 6.0),
+                            egui::vec2((card_rect.width() - 20.0).max(160.0), cmd_h - 12.0),
+                        );
+                        let ans_resp = ui.interact(
+                            ans_rect,
+                            egui::Id::new("vane_cmd_answer_card"),
+                            egui::Sense::click(),
+                        );
+                        if ans_resp.hovered() {
+                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        ui.painter().rect_filled(
+                            ans_rect,
+                            10.0,
+                            if ans_resp.hovered() {
+                                lerp_color(p.accent_soft, p.surface_hover, 0.25)
+                            } else {
+                                p.accent_soft
+                            },
+                        );
+                        ui.painter().rect_stroke(
+                            ans_rect,
+                            10.0,
+                            egui::Stroke::new(1.0_f32, p.accent.gamma_multiply(0.35)),
+                            egui::StrokeKind::Inside,
+                        );
+                        let badge_label = match ans.kind {
+                            CommandKind::Math => "Calc",
+                            CommandKind::Unit => "Units",
+                            CommandKind::Currency => "FX",
+                        };
+                        let kb = egui::Rect::from_min_size(
+                            egui::pos2(ans_rect.min.x + 12.0, ans_rect.min.y + 8.0),
+                            egui::vec2(42.0, 16.0),
+                        );
+                        ui.painter().rect_filled(kb, 8.0, p.accent);
+                        ui.painter().text(
+                            kb.center(),
+                            egui::Align2::CENTER_CENTER,
+                            badge_label,
+                            egui::FontId::proportional(9.5),
+                            p.accent_on,
+                        );
+                        ui.painter().text(
+                            egui::pos2(ans_rect.min.x + 62.0, ans_rect.min.y + 16.0),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(&ans.result, 36),
+                            egui::FontId::proportional(17.5),
+                            p.ink,
+                        );
+                        ui.painter().text(
+                            egui::pos2(ans_rect.min.x + 12.0, ans_rect.max.y - 12.0),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(&ans.subtitle, 64),
+                            egui::FontId::proportional(11.0),
+                            p.ink_muted,
+                        );
+                        ui.painter().text(
+                            egui::pos2(ans_rect.max.x - 12.0, ans_rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "Copy · Enter",
+                            egui::FontId::proportional(10.5),
+                            p.accent,
+                        );
+                        if ans_resp.clicked() {
+                            copy_cmd_answer = Some((ans.result.clone(), ans.copy_value.clone()));
+                        }
+                    }
+
+                    if !suggestions.is_empty() {
+                        let list_top = card_rect.min.y + top_h + cmd_h;
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(card_rect.min.x + 14.0, list_top),
+                                egui::pos2(card_rect.max.x - 14.0, list_top),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.hairline),
+                        );
                         let list_rect = egui::Rect::from_min_max(
-                            egui::pos2(card_rect.min.x + 6.0, card_rect.min.y + top_h + 4.0),
+                            egui::pos2(card_rect.min.x + 6.0, list_top + 4.0),
                             egui::pos2(card_rect.max.x - 6.0, card_rect.max.y - 6.0),
                         );
                         if let Some(act) = render_suggestion_rows(
@@ -10920,6 +11418,7 @@ impl VaneApp {
                             self.quick_search_selected,
                             p,
                             &mut deleted_history_url,
+                            &mut close_tab_id,
                         ) {
                             chosen_action = Some(act);
                         }
@@ -10927,7 +11426,14 @@ impl VaneApp {
                 });
         });
 
-        if let Some(del_u) = deleted_history_url {
+        if let Some((display_res, raw_val)) = copy_cmd_answer {
+            ctx.copy_text(raw_val);
+            self.quick_search_open = false;
+            self.set_notice(format!("Copied {display_res}"), false);
+        } else if let Some(tid) = close_tab_id {
+            self.close_tab(tid);
+            self.quick_search_selected = None;
+        } else if let Some(del_u) = deleted_history_url {
             self.state.history.retain(|h| h.url != del_u);
             self.quick_search_selected = None;
             self.refresh_open_internal_tabs();
@@ -11356,6 +11862,665 @@ fn paint_real_favicon(
         }
     }
     draw_globe_icon(painter, center, size * 0.34, p.ink_muted);
+}
+
+/// Clean macOS / Safari-style animated pill toggle switch (38 x 22).
+fn safari_toggle(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    id: egui::Id,
+    on: &mut bool,
+    p: theme::Palette,
+) -> bool {
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), egui::Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let mut changed = false;
+    if resp.clicked() {
+        *on = !*on;
+        changed = true;
+    }
+    let t = motion::hover_t(ctx, id, *on);
+    let track_col = lerp_color(p.border, p.accent, t);
+    ui.painter().rect_filled(rect, 11.0, track_col);
+    let knob_x = rect.min.x + 11.0 + t * 16.0;
+    ui.painter().circle_filled(
+        egui::pos2(knob_x, rect.center().y),
+        8.5,
+        egui::Color32::WHITE,
+    );
+    changed
+}
+
+impl VaneApp {
+    /// Sleek floating rounded pill notice toast (replaces ugly full-width top banner).
+    fn render_notice_toast_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+    ) {
+        let Some((msg, is_err)) = self.notice.clone() else {
+            return;
+        };
+        let shown_at = self.notice_shown_at.unwrap_or_else(Instant::now);
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let vp_rect = self.last_viewport_logical_rect;
+        let est_w = ((msg.chars().count() as f32) * 6.8 + 56.0)
+            .clamp(220.0, 420.0)
+            .round();
+        let pop_h = 36.0_f32;
+        let pop_x = (root_origin.x + vp_rect.max.x - est_w - 14.0).round();
+        let pop_y = (root_origin.y + vp_rect.min.y + 12.0).round();
+        let accent_col = if is_err { p.error } else { p.accent };
+        let border_rgb = [accent_col.r(), accent_col.g(), accent_col.b()];
+        let dark = self.dark_mode();
+        let mut hovered = false;
+        let mut dismiss = false;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_notice_toast");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Notice")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(est_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Notice", dark, border_rgb);
+            hovered = pop_ctx.input(|i| i.pointer.hover_pos().is_some());
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let card = pop_ctx.screen_rect();
+                    ui.painter().circle_filled(
+                        egui::pos2(card.min.x + 16.0, card.center().y),
+                        4.0,
+                        accent_col,
+                    );
+                    let max_c = ((card.width() - 58.0) / 6.6).floor().max(12.0) as usize;
+                    ui.painter().text(
+                        egui::pos2(card.min.x + 28.0, card.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        truncate_chars(&msg, max_c),
+                        egui::FontId::proportional(11.8),
+                        p.ink,
+                    );
+                    let xr = egui::Rect::from_center_size(
+                        egui::pos2(card.max.x - 18.0, card.center().y),
+                        egui::vec2(20.0, 20.0),
+                    );
+                    let xresp = ui.interact(xr, egui::Id::new("notice_close_x"), egui::Sense::click());
+                    if xresp.hovered() {
+                        pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        ui.painter().rect_filled(xr, 10.0, p.surface_hover);
+                    }
+                    draw_close_x(
+                        ui.painter(),
+                        xr.center(),
+                        3.0,
+                        if xresp.hovered() { p.ink } else { p.ink_muted },
+                    );
+                    if xresp.clicked() {
+                        dismiss = true;
+                    }
+                });
+        });
+
+        let timeout = if is_err {
+            Duration::from_secs(6)
+        } else {
+            Duration::from_millis(4200)
+        };
+        if dismiss || (!hovered && shown_at.elapsed() >= timeout) {
+            self.notice = None;
+            self.notice_shown_at = None;
+        } else {
+            ctx.request_repaint_after(Duration::from_millis(400));
+        }
+    }
+
+    /// Floating Dynamic Island AI Pill (top-right of webpage viewport) + expandable Gemini Context Card.
+    fn render_ai_island_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+    ) {
+        if self.fullscreen_tab.is_some()
+            || self.quick_search_open
+            || self.settings_window_open
+            || self.circle_search_frame.is_some()
+        {
+            return;
+        }
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let vp_rect = self.last_viewport_logical_rect;
+        if vp_rect.width() < 320.0 || vp_rect.height() < 160.0 {
+            return;
+        }
+
+        let top_offset = if self.notice.is_some() { 54.0 } else { 12.0 };
+        let (pop_w, pop_h) = if self.ai_island_open {
+            (336.0_f32, 268.0_f32)
+        } else {
+            (116.0_f32, 30.0_f32)
+        };
+        let pop_x = (root_origin.x + vp_rect.max.x - pop_w - 14.0).round();
+        let pop_y = (root_origin.y + vp_rect.min.y + top_offset).round();
+        let dark = self.dark_mode();
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
+
+        let active_title = self
+            .tab_index(focused_id)
+            .map(|i| self.state.tabs[i].title.clone())
+            .unwrap_or_else(|| "Active Tab".to_string());
+        let active_url = self
+            .tab_index(focused_id)
+            .map(|i| self.state.tabs[i].url.clone())
+            .unwrap_or_default();
+        let open_tab_count = self.state.tabs.iter().filter(|t| !t.is_private).count();
+
+        let mut toggle_expand = false;
+        let mut do_circle_search = false;
+        let mut do_read_page = false;
+        let mut do_ask_tab = false;
+        let mut do_share_all_tabs = false;
+        let mut do_open_side = false;
+        let mut do_open_lens = false;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_ai_island");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane AI")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane AI", dark, border_rgb);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let card = pop_ctx.screen_rect();
+                    if !self.ai_island_open {
+                        // Compact Dynamic Island pill: [Sparkle Vane AI] | [Circle Lens]
+                        let main_r = egui::Rect::from_min_max(
+                            card.min,
+                            egui::pos2(card.max.x - 34.0, card.max.y),
+                        );
+                        let lens_r = egui::Rect::from_min_max(
+                            egui::pos2(card.max.x - 34.0, card.min.y),
+                            card.max,
+                        );
+                        let mresp = ui.interact(main_r, egui::Id::new("ai_isl_open"), egui::Sense::click());
+                        let lresp = ui.interact(lens_r, egui::Id::new("ai_isl_lens"), egui::Sense::click());
+                        if mresp.hovered() || lresp.hovered() {
+                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if mresp.hovered() {
+                            ui.painter().rect_filled(main_r, 0.0, p.surface_hover);
+                        }
+                        if lresp.hovered() {
+                            ui.painter().rect_filled(lens_r, 0.0, p.surface_hover);
+                        }
+                        draw_sparkle_icon(
+                            ui.painter(),
+                            egui::pos2(main_r.min.x + 17.0, main_r.center().y),
+                            5.2,
+                            p.accent,
+                        );
+                        ui.painter().text(
+                            egui::pos2(main_r.min.x + 28.0, main_r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "Vane AI",
+                            egui::FontId::proportional(11.4),
+                            p.ink,
+                        );
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(lens_r.min.x, card.min.y + 7.0),
+                                egui::pos2(lens_r.min.x, card.max.y - 7.0),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.hairline),
+                        );
+                        draw_lens_icon(
+                            ui.painter(),
+                            lens_r.center(),
+                            if lresp.hovered() { p.accent } else { p.ink_muted },
+                        );
+                        if mresp.on_hover_text("Open Vane AI Island").clicked() {
+                            toggle_expand = true;
+                        }
+                        if lresp.on_hover_text("Circle to Search").clicked() {
+                            do_circle_search = true;
+                        }
+                    } else {
+                        let inner = card.shrink(12.0);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+                            ui.horizontal(|ui| {
+                                draw_sparkle_icon(
+                                    ui.painter(),
+                                    ui.cursor().min + egui::vec2(8.0, 9.0),
+                                    5.5,
+                                    p.accent,
+                                );
+                                ui.add_space(18.0);
+                                ui.label(egui::RichText::new("Vane AI").size(13.5).strong().color(p.ink));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if ui.small_button("×").clicked() {
+                                        toggle_expand = true;
+                                    }
+                                    if ui.small_button("Side Panel").clicked() {
+                                        do_open_side = true;
+                                    }
+                                });
+                            });
+                            ui.add_space(6.0);
+                            egui::Frame::new()
+                                .fill(p.surface)
+                                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                                .corner_radius(egui::CornerRadius::same(10))
+                                .inner_margin(egui::Margin::symmetric(10, 8))
+                                .show(ui, |ui| {
+                                    ui.set_width(ui.available_width());
+                                    ui.label(
+                                        egui::RichText::new(truncate_chars(&active_title, 34))
+                                            .size(12.0)
+                                            .strong()
+                                            .color(p.ink),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(host_short(&active_url))
+                                            .size(10.8)
+                                            .color(p.ink_muted),
+                                    );
+                                    if !self.ai_island_ctx_snippet.is_empty()
+                                        && self.ai_island_ctx_url == active_url
+                                    {
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new(truncate_chars(
+                                                &self.ai_island_ctx_snippet,
+                                                120,
+                                            ))
+                                            .size(10.4)
+                                            .color(p.ink_muted),
+                                        );
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.small_button("Read Page").clicked() {
+                                            do_read_page = true;
+                                        }
+                                        if ui.small_button("Ask Gemini").clicked() {
+                                            do_ask_tab = true;
+                                        }
+                                        if ui
+                                            .small_button(format!("All Tabs ({open_tab_count})"))
+                                            .clicked()
+                                        {
+                                            do_share_all_tabs = true;
+                                        }
+                                    });
+                                });
+                            ui.add_space(8.0);
+                            let (csr, cs_resp) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 34.0),
+                                egui::Sense::click(),
+                            );
+                            if cs_resp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            ui.painter().rect_filled(
+                                csr,
+                                10.0,
+                                if cs_resp.hovered() {
+                                    lerp_color(p.accent, egui::Color32::WHITE, 0.12)
+                                } else {
+                                    p.accent
+                                },
+                            );
+                            draw_lens_icon(
+                                ui.painter(),
+                                egui::pos2(csr.min.x + 20.0, csr.center().y),
+                                p.accent_on,
+                            );
+                            ui.painter().text(
+                                egui::pos2(csr.min.x + 34.0, csr.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "Circle to Search on this page",
+                                egui::FontId::proportional(12.2),
+                                p.accent_on,
+                            );
+                            if cs_resp.clicked() {
+                                do_circle_search = true;
+                            }
+                            ui.add_space(6.0);
+                            ui.horizontal(|ui| {
+                                if ui.small_button("Open Google Lens").clicked() {
+                                    do_open_lens = true;
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    ui.label(
+                                        egui::RichText::new("Active tab context ready")
+                                            .size(10.0)
+                                            .color(p.ink_muted),
+                                    );
+                                });
+                            });
+                        });
+                    }
+                });
+        });
+
+        if toggle_expand {
+            self.ai_island_open = !self.ai_island_open;
+            if self.ai_island_open && !is_vane_url(&active_url) {
+                self.engine.request_page_context(focused_id);
+            }
+        } else if do_circle_search {
+            self.start_circle_to_search(frame, ctx);
+        } else if do_read_page {
+            self.engine.request_page_context(focused_id);
+        } else if do_ask_tab {
+            let mut prompt = format!("Active Tab: {active_title}\nURL: {active_url}");
+            if !self.ai_island_ctx_snippet.is_empty() && self.ai_island_ctx_url == active_url {
+                prompt.push_str("\n\nPage excerpt:\n");
+                prompt.push_str(&self.ai_island_ctx_snippet);
+            }
+            ctx.copy_text(prompt);
+            self.ai_island_open = false;
+            self.state.ai_panel_open = true;
+            self.ai_panel_url = GEMINI_URL.to_string();
+            self.set_notice("Active tab context copied — press Ctrl+V in Gemini.", false);
+            self.persist();
+        } else if do_share_all_tabs {
+            let mut summary = String::from("Open Browser Tabs:\n");
+            for t in self.state.tabs.iter().filter(|t| !t.is_private) {
+                summary.push_str(&format!("- {} ({})\n", t.title, t.url));
+            }
+            ctx.copy_text(summary);
+            self.ai_island_open = false;
+            self.state.ai_panel_open = true;
+            self.ai_panel_url = GEMINI_URL.to_string();
+            self.set_notice("Open tabs copied — press Ctrl+V in Gemini.", false);
+            self.persist();
+        } else if do_open_side {
+            self.ai_island_open = false;
+            self.state.ai_panel_open = true;
+            self.ai_panel_url = GEMINI_URL.to_string();
+            self.persist();
+        } else if do_open_lens {
+            self.ai_island_open = false;
+            self.state.ai_panel_open = true;
+            self.ai_panel_url = GOOGLE_LENS_URL.to_string();
+            self.persist();
+        }
+    }
+
+    /// True Android-style freehand Circle to Search overlay over frozen webpage pixels.
+    fn render_circle_to_search_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+    ) {
+        let Some(captured) = self.circle_search_frame.clone() else {
+            return;
+        };
+        let Some(tex) = self.circle_search_tex.clone() else {
+            self.circle_search_frame = None;
+            return;
+        };
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let vp_rect = self.last_viewport_logical_rect;
+        let pop_w = vp_rect.width().max(320.0).round();
+        let pop_h = vp_rect.height().max(240.0).round();
+        let pop_x = (root_origin.x + vp_rect.min.x).round();
+        let pop_y = (root_origin.y + vp_rect.min.y).round();
+        let dark = self.dark_mode();
+        let border_rgb = [p.accent.r(), p.accent.g(), p.accent.b()];
+
+        let mut cancel = false;
+        let mut redraw = false;
+        let mut action: Option<u8> = None; // 1 = Lens, 2 = Gemini, 3 = Copy
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_circle_search");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Circle to Search")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |ov_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Circle to Search", dark, border_rgb);
+            if ov_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                cancel = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(0))
+                .show(ov_ctx, |ui| {
+                    let full = ov_ctx.screen_rect();
+                    let resp = ui.allocate_rect(full, egui::Sense::click_and_drag());
+                    if self.circle_search_selection.is_none() {
+                        ov_ctx.set_cursor_icon(egui::CursorIcon::Crosshair);
+                    }
+                    // Frozen live page backdrop + subtle dark scrim
+                    ui.painter().image(
+                        tex.id(),
+                        full,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                    ui.painter().rect_filled(
+                        full,
+                        0.0,
+                        egui::Color32::from_rgba_unmultiplied(10, 14, 24, 110),
+                    );
+
+                    // Capture freehand lasso stroke when no selection finalized
+                    if self.circle_search_selection.is_none() {
+                        if resp.drag_started() {
+                            self.circle_search_points.clear();
+                            if let Some(pos) = resp.interact_pointer_pos() {
+                                self.circle_search_points.push(pos);
+                            }
+                        } else if resp.dragged() {
+                            if let Some(pos) = resp.interact_pointer_pos() {
+                                if self
+                                    .circle_search_points
+                                    .last()
+                                    .is_none_or(|prev| prev.distance(pos) >= 3.0)
+                                {
+                                    self.circle_search_points.push(pos);
+                                }
+                            }
+                        } else if resp.drag_stopped() && self.circle_search_points.len() >= 3 {
+                            let mut min_x = f32::MAX;
+                            let mut min_y = f32::MAX;
+                            let mut max_x = f32::MIN;
+                            let mut max_y = f32::MIN;
+                            for pt in &self.circle_search_points {
+                                min_x = min_x.min(pt.x);
+                                min_y = min_y.min(pt.y);
+                                max_x = max_x.max(pt.x);
+                                max_y = max_y.max(pt.y);
+                            }
+                            if max_x - min_x >= 16.0 && max_y - min_y >= 16.0 {
+                                let sel_rect = egui::Rect::from_min_max(
+                                    egui::pos2(min_x.max(full.min.x), min_y.max(full.min.y)),
+                                    egui::pos2(max_x.min(full.max.x), max_y.min(full.max.y)),
+                                );
+                                let sx = captured.width as f32 / full.width().max(1.0);
+                                let sy = captured.height as f32 / full.height().max(1.0);
+                                let x0 = ((sel_rect.min.x - full.min.x) * sx).round().max(0.0) as u32;
+                                let y0 = ((sel_rect.min.y - full.min.y) * sy).round().max(0.0) as u32;
+                                let x1 = ((sel_rect.max.x - full.min.x) * sx).round().max(1.0) as u32;
+                                let y1 = ((sel_rect.max.y - full.min.y) * sy).round().max(1.0) as u32;
+                                if let Ok((png, rgba, cw, ch)) =
+                                    crop_captured_to_png_bytes(&captured, x0, y0, x1, y1)
+                                {
+                                    self.circle_search_selection =
+                                        Some((sel_rect, png, rgba, cw, ch));
+                                }
+                            }
+                        }
+                    }
+
+                    // Draw clear cutout for finalized selection
+                    if let Some((sel_r, _, _, _, _)) = &self.circle_search_selection {
+                        let uv = egui::Rect::from_min_max(
+                            egui::pos2(
+                                (sel_r.min.x - full.min.x) / full.width().max(1.0),
+                                (sel_r.min.y - full.min.y) / full.height().max(1.0),
+                            ),
+                            egui::pos2(
+                                (sel_r.max.x - full.min.x) / full.width().max(1.0),
+                                (sel_r.max.y - full.min.y) / full.height().max(1.0),
+                            ),
+                        );
+                        ui.painter().image(tex.id(), *sel_r, uv, egui::Color32::WHITE);
+                        ui.painter().rect_stroke(
+                            *sel_r,
+                            10.0,
+                            egui::Stroke::new(2.5_f32, egui::Color32::from_rgb(0x60, 0xA5, 0xFA)),
+                            egui::StrokeKind::Outside,
+                        );
+
+                        // Floating action pill below selection
+                        let bar_w = 340.0_f32;
+                        let bar_h = 38.0_f32;
+                        let bx = (sel_r.center().x - bar_w * 0.5)
+                            .clamp(full.min.x + 12.0, full.max.x - bar_w - 12.0);
+                        let by = if sel_r.max.y + bar_h + 16.0 <= full.max.y {
+                            sel_r.max.y + 12.0
+                        } else {
+                            (sel_r.min.y - bar_h - 12.0).max(full.min.y + 52.0)
+                        };
+                        let bar_r = egui::Rect::from_min_size(egui::pos2(bx, by), egui::vec2(bar_w, bar_h));
+                        paint_elevated_pill(ui.painter(), bar_r, 19.0, p.surface_elevated, p.border, 0.7);
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(bar_r.shrink2(egui::vec2(10.0, 4.0))), |ui| {
+                            ui.horizontal_centered(|ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                if ui.button("Google Lens").clicked() {
+                                    action = Some(1);
+                                }
+                                if ui.button("Ask Gemini").clicked() {
+                                    action = Some(2);
+                                }
+                                if ui.button("Copy").clicked() {
+                                    action = Some(3);
+                                }
+                                if ui.small_button("Redraw").clicked() {
+                                    redraw = true;
+                                }
+                            });
+                        });
+                    }
+
+                    // Draw freehand glowing lasso trail
+                    if self.circle_search_points.len() >= 2 && self.circle_search_selection.is_none() {
+                        ui.painter().add(egui::Shape::line(
+                            self.circle_search_points.clone(),
+                            egui::Stroke::new(6.0_f32, egui::Color32::from_rgba_unmultiplied(59, 130, 246, 120)),
+                        ));
+                        ui.painter().add(egui::Shape::line(
+                            self.circle_search_points.clone(),
+                            egui::Stroke::new(2.5_f32, egui::Color32::WHITE),
+                        ));
+                    }
+
+                    // Top floating instruction pill
+                    let tip_r = egui::Rect::from_center_size(
+                        egui::pos2(full.center().x, full.min.y + 28.0),
+                        egui::vec2(316.0, 32.0),
+                    );
+                    paint_elevated_pill(
+                        ui.painter(),
+                        tip_r,
+                        16.0,
+                        egui::Color32::from_rgb(0x16, 0x1A, 0x24),
+                        egui::Color32::from_rgb(0x3B, 0x45, 0x5E),
+                        0.6,
+                    );
+                    ui.painter().text(
+                        egui::pos2(tip_r.center().x - 12.0, tip_r.center().y),
+                        egui::Align2::CENTER_CENTER,
+                        "Circle or drag over anything · Esc to cancel",
+                        egui::FontId::proportional(11.6),
+                        egui::Color32::WHITE,
+                    );
+                    let cx_r = egui::Rect::from_center_size(
+                        egui::pos2(tip_r.max.x - 16.0, tip_r.center().y),
+                        egui::vec2(20.0, 20.0),
+                    );
+                    let cx_resp = ui.interact(cx_r, egui::Id::new("cs_close_btn"), egui::Sense::click());
+                    draw_close_x(ui.painter(), cx_r.center(), 3.2, egui::Color32::WHITE);
+                    if cx_resp.clicked() {
+                        cancel = true;
+                    }
+                });
+        });
+
+        if redraw {
+            self.circle_search_points.clear();
+            self.circle_search_selection = None;
+        } else if let Some(act) = action {
+            if let Some((_, _png, rgba, cw, ch)) = self.circle_search_selection.take() {
+                match copy_rgba_to_windows_clipboard(&rgba, cw, ch) {
+                    Ok(()) => match act {
+                        1 => {
+                            self.state.ai_panel_open = true;
+                            self.ai_panel_url = GOOGLE_LENS_URL.to_string();
+                            self.set_notice("Selection copied — press Ctrl+V in Google Lens.", false);
+                        }
+                        2 => {
+                            self.state.ai_panel_open = true;
+                            self.ai_panel_url = GEMINI_URL.to_string();
+                            self.set_notice("Selection copied — press Ctrl+V in Gemini.", false);
+                        }
+                        _ => {
+                            self.set_notice("Selected region copied to clipboard.", false);
+                        }
+                    },
+                    Err(e) => self.set_notice(e, true),
+                }
+            }
+            self.circle_search_frame = None;
+            self.circle_search_tex = None;
+            self.circle_search_points.clear();
+        } else if cancel {
+            self.circle_search_frame = None;
+            self.circle_search_tex = None;
+            self.circle_search_points.clear();
+            self.circle_search_selection = None;
+        }
+    }
 }
 
 fn main() -> eframe::Result<()> {

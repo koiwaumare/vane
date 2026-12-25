@@ -1,3 +1,4 @@
+pub mod command;
 pub mod extensions;
 pub mod model;
 pub mod router;
@@ -5,6 +6,7 @@ pub mod shield;
 pub mod store;
 pub mod url_util;
 
+pub use command::{evaluate_command, CommandAnswer, CommandKind, FALLBACK_FX_RATES_USD};
 pub use extensions::{
     match_chrome_pattern, scan_extensions_dir, ExtensionError, ExtensionManifest,
     LoadedExtension,
