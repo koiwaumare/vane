@@ -10834,6 +10834,9 @@ impl VaneApp {
                                                 "Built-in JS Shield is automatically disabled while uBlock Origin Lite is active."
                                             } else {
                                                 "uBlock Origin Lite is paused; built-in Vane Shield is used as fallback."
+                                            })
+                                            .size(12.0)
+                                            .color(p.ink_muted),
                                         );
                                     });
                                 }

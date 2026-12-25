@@ -1968,8 +1968,8 @@ impl VaneEngine {
             .map(|a| a.port())
             .unwrap_or(9229);
         let mut chromium_args = format!(
-            "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
---enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication \
+            "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess,AudioServiceSandbox \
+--enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication,ApplicationAudioCaptureWin \
 --enable-gpu-rasterization --enable-zero-copy --enable-quic \
 --enable-accelerated-video-decode --disable-background-timer-throttling \
 --autoplay-policy=no-user-gesture-required \
@@ -2148,9 +2148,9 @@ impl VaneEngine {
             .with_back_forward_navigation_gestures(true)
             .with_general_autofill_enabled(!is_private)
             .with_permission_handler(move |kind| match kind {
-                PermissionKind::Autoplay | PermissionKind::ClipboardRead => {
-                    PermissionResponse::Allow
-                }
+                PermissionKind::Autoplay
+                | PermissionKind::ClipboardRead
+                | PermissionKind::DisplayCapture => PermissionResponse::Allow,
                 PermissionKind::Other if allow_drm => PermissionResponse::Allow,
                 _ => PermissionResponse::Default,
             })
