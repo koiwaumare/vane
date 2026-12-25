@@ -1,0 +1,972 @@
+use serde::{Deserialize, Serialize};
+use std::collections::BTreeSet;
+
+fn default_zoom() -> f64 {
+    1.0
+}
+
+fn default_sidebar_open() -> bool {
+    true
+}
+
+fn default_sidebar_width() -> f32 {
+    248.0
+}
+
+fn default_next_folder_id() -> u64 {
+    1
+}
+
+fn default_true() -> bool {
+    true
+}
+
+fn default_split_ratio() -> f32 {
+    0.5
+}
+
+fn default_next_id() -> u64 {
+    1
+}
+
+fn default_audio_boost() -> u16 {
+    100
+}
+
+fn default_quick_search_shortcuts() -> Vec<(String, String)> {
+    vec![
+        (
+            "yt".to_string(),
+            "https://www.youtube.com/results?search_query={q}".to_string(),
+        ),
+        (
+            "gh".to_string(),
+            "https://github.com/search?q={q}".to_string(),
+        ),
+        (
+            "rd".to_string(),
+            "https://www.reddit.com/search/?q={q}".to_string(),
+        ),
+        (
+            "wk".to_string(),
+            "https://en.wikipedia.org/w/index.php?search={q}".to_string(),
+        ),
+    ]
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VEngineBackend {
+    #[default]
+    WebView2,
+    ChromiumCef,
+}
+
+impl VEngineBackend {
+    pub const ALL: [VEngineBackend; 2] = [VEngineBackend::WebView2, VEngineBackend::ChromiumCef];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VEngineBackend::WebView2 => "WebView2 (Chromium)",
+            VEngineBackend::ChromiumCef => "Standalone Chromium (CEF)",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            VEngineBackend::WebView2 => "webview2",
+            VEngineBackend::ChromiumCef => "cef",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "webview2" | "default" => Some(VEngineBackend::WebView2),
+            "cef" | "chromium" | "chromium_cef" => Some(VEngineBackend::ChromiumCef),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum NewsFeedMode {
+    Off,
+    #[default]
+    Partial,
+    Full,
+}
+
+impl NewsFeedMode {
+    pub const ALL: [NewsFeedMode; 3] = [NewsFeedMode::Off, NewsFeedMode::Partial, NewsFeedMode::Full];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            NewsFeedMode::Off => "Off",
+            NewsFeedMode::Partial => "Partial",
+            NewsFeedMode::Full => "Full",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            NewsFeedMode::Off => "off",
+            NewsFeedMode::Partial => "partial",
+            NewsFeedMode::Full => "full",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "none" => Some(NewsFeedMode::Off),
+            "partial" | "compact" => Some(NewsFeedMode::Partial),
+            "full" | "all" => Some(NewsFeedMode::Full),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AudioSpatialMode {
+    #[default]
+    Off,
+    DolbyCinema,
+    StudioClarity,
+    BassBoost,
+}
+
+impl AudioSpatialMode {
+    pub const ALL: [AudioSpatialMode; 4] = [
+        AudioSpatialMode::Off,
+        AudioSpatialMode::DolbyCinema,
+        AudioSpatialMode::StudioClarity,
+        AudioSpatialMode::BassBoost,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AudioSpatialMode::Off => "Off",
+            AudioSpatialMode::DolbyCinema => "Dolby 3D",
+            AudioSpatialMode::StudioClarity => "Studio Clarity",
+            AudioSpatialMode::BassBoost => "Bass Boost",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            AudioSpatialMode::Off => "Off",
+            AudioSpatialMode::DolbyCinema => "Dolby 3D",
+            AudioSpatialMode::StudioClarity => "Clarity",
+            AudioSpatialMode::BassBoost => "Bass",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            AudioSpatialMode::Off => "off",
+            AudioSpatialMode::DolbyCinema => "dolby_cinema",
+            AudioSpatialMode::StudioClarity => "studio_clarity",
+            AudioSpatialMode::BassBoost => "bass_boost",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "normal" => Some(AudioSpatialMode::Off),
+            "dolby_cinema" | "dolby" | "3d" => Some(AudioSpatialMode::DolbyCinema),
+            "studio_clarity" | "clarity" => Some(AudioSpatialMode::StudioClarity),
+            "bass_boost" | "bass" => Some(AudioSpatialMode::BassBoost),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SearchEngine {
+    #[default]
+    Google,
+    DuckDuckGo,
+    Bing,
+    Brave,
+    Startpage,
+}
+
+impl SearchEngine {
+    pub const ALL: [SearchEngine; 5] = [
+        SearchEngine::Google,
+        SearchEngine::DuckDuckGo,
+        SearchEngine::Bing,
+        SearchEngine::Brave,
+        SearchEngine::Startpage,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SearchEngine::Google => "Google",
+            SearchEngine::DuckDuckGo => "DuckDuckGo",
+            SearchEngine::Bing => "Bing",
+            SearchEngine::Brave => "Brave",
+            SearchEngine::Startpage => "Startpage",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            SearchEngine::Google => "google",
+            SearchEngine::DuckDuckGo => "duckduckgo",
+            SearchEngine::Bing => "bing",
+            SearchEngine::Brave => "brave",
+            SearchEngine::Startpage => "startpage",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "google" => Some(SearchEngine::Google),
+            "duckduckgo" => Some(SearchEngine::DuckDuckGo),
+            "bing" => Some(SearchEngine::Bing),
+            "brave" => Some(SearchEngine::Brave),
+            "startpage" => Some(SearchEngine::Startpage),
+            _ => None,
+        }
+    }
+
+    pub fn search_url(self, encoded_query: &str) -> String {
+        match self {
+            SearchEngine::Google => {
+                format!(
+                    "https://www.google.com/search?hl=en&pws=0&safe=off&nfpr=1&q={encoded_query}"
+                )
+            }
+            SearchEngine::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded_query}"),
+            SearchEngine::Bing => format!("https://www.bing.com/search?q={encoded_query}"),
+            SearchEngine::Brave => format!("https://search.brave.com/search?q={encoded_query}"),
+            SearchEngine::Startpage => {
+                format!("https://www.startpage.com/sp/search?query={encoded_query}")
+            }
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum DnsProvider {
+    #[default]
+    Cloudflare,
+    Quad9,
+    Google,
+    System,
+}
+
+impl DnsProvider {
+    pub const ALL: [DnsProvider; 4] = [
+        DnsProvider::Cloudflare,
+        DnsProvider::Quad9,
+        DnsProvider::Google,
+        DnsProvider::System,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            DnsProvider::Cloudflare => "Cloudflare (1.1.1.1)",
+            DnsProvider::Quad9 => "Quad9 (9.9.9.9)",
+            DnsProvider::Google => "Google (8.8.8.8)",
+            DnsProvider::System => "System default",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            DnsProvider::Cloudflare => "cloudflare",
+            DnsProvider::Quad9 => "quad9",
+            DnsProvider::Google => "google",
+            DnsProvider::System => "system",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "cloudflare" => Some(DnsProvider::Cloudflare),
+            "quad9" => Some(DnsProvider::Quad9),
+            "google" => Some(DnsProvider::Google),
+            "system" => Some(DnsProvider::System),
+            _ => None,
+        }
+    }
+
+    pub fn doh_template(self) -> Option<&'static str> {
+        match self {
+            DnsProvider::Cloudflare => Some("https://cloudflare-dns.com/dns-query"),
+            DnsProvider::Quad9 => Some("https://dns.quad9.net/dns-query"),
+            DnsProvider::Google => Some("https://dns.google/dns-query"),
+            DnsProvider::System => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum StartupMode {
+    #[default]
+    RestoreSession,
+    NewTab,
+}
+
+impl StartupMode {
+    pub fn label(self) -> &'static str {
+        match self {
+            StartupMode::RestoreSession => "Restore previous tabs",
+            StartupMode::NewTab => "Open New Tab page",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            StartupMode::RestoreSession => "restore",
+            StartupMode::NewTab => "newtab",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "restore" => Some(StartupMode::RestoreSession),
+            "newtab" => Some(StartupMode::NewTab),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum DownloadStatus {
+    InProgress,
+    Completed,
+    Failed,
+}
+
+impl DownloadStatus {
+    pub fn label(self) -> &'static str {
+        match self {
+            DownloadStatus::InProgress => "Downloading",
+            DownloadStatus::Completed => "Completed",
+            DownloadStatus::Failed => "Failed",
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum TabGroupColor {
+    #[default]
+    Blue,
+    Rose,
+    Emerald,
+    Violet,
+    Amber,
+    Slate,
+}
+
+impl TabGroupColor {
+    pub const ALL: [TabGroupColor; 6] = [
+        TabGroupColor::Blue,
+        TabGroupColor::Rose,
+        TabGroupColor::Emerald,
+        TabGroupColor::Violet,
+        TabGroupColor::Amber,
+        TabGroupColor::Slate,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            TabGroupColor::Blue => "Blue",
+            TabGroupColor::Rose => "Rose",
+            TabGroupColor::Emerald => "Emerald",
+            TabGroupColor::Violet => "Violet",
+            TabGroupColor::Amber => "Amber",
+            TabGroupColor::Slate => "Slate",
+        }
+    }
+
+    pub fn next(self) -> Self {
+        match self {
+            TabGroupColor::Blue => TabGroupColor::Rose,
+            TabGroupColor::Rose => TabGroupColor::Emerald,
+            TabGroupColor::Emerald => TabGroupColor::Violet,
+            TabGroupColor::Violet => TabGroupColor::Amber,
+            TabGroupColor::Amber => TabGroupColor::Slate,
+            TabGroupColor::Slate => TabGroupColor::Blue,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct TabGroup {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub color: TabGroupColor,
+    #[serde(default)]
+    pub collapsed: bool,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct DownloadEntry {
+    pub id: u64,
+    pub filename: String,
+    pub url: String,
+    pub path: String,
+    pub timestamp_secs: u64,
+    pub status: DownloadStatus,
+    #[serde(default)]
+    pub size_bytes: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ThemeMode {
+    Ink,
+    Paper,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum AccentTheme {
+    #[default]
+    Cloud,
+    Blossom,
+    Sage,
+    Lavender,
+    Paper,
+}
+
+impl AccentTheme {
+    pub const ALL: [AccentTheme; 5] = [
+        AccentTheme::Cloud,
+        AccentTheme::Blossom,
+        AccentTheme::Sage,
+        AccentTheme::Lavender,
+        AccentTheme::Paper,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            AccentTheme::Cloud => "Cloud",
+            AccentTheme::Blossom => "Blossom",
+            AccentTheme::Sage => "Sage",
+            AccentTheme::Lavender => "Lavender",
+            AccentTheme::Paper => "Paper",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            AccentTheme::Cloud => "cloud",
+            AccentTheme::Blossom => "blossom",
+            AccentTheme::Sage => "sage",
+            AccentTheme::Lavender => "lavender",
+            AccentTheme::Paper => "paper",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "cloud" => Some(AccentTheme::Cloud),
+            "blossom" => Some(AccentTheme::Blossom),
+            "sage" => Some(AccentTheme::Sage),
+            "lavender" => Some(AccentTheme::Lavender),
+            "paper" => Some(AccentTheme::Paper),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum PaneFocus {
+    Primary,
+    Secondary,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct SplitViewState {
+    pub enabled: bool,
+    pub secondary_tab_id: Option<u64>,
+    pub focused_pane: PaneFocus,
+}
+
+impl Default for SplitViewState {
+    fn default() -> Self {
+        Self {
+            enabled: false,
+            secondary_tab_id: None,
+            focused_pane: PaneFocus::Primary,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct ShieldConfig {
+    pub enabled: bool,
+    pub custom_blocked_hosts: Vec<String>,
+}
+
+impl Default for ShieldConfig {
+    fn default() -> Self {
+        Self {
+            enabled: true,
+            custom_blocked_hosts: Vec::new(),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct Tab {
+    pub id: u64,
+    pub title: String,
+    pub url: String,
+    pub history_stack: Vec<String>,
+    pub history_index: usize,
+    #[serde(default = "default_zoom")]
+    pub zoom: f64,
+    #[serde(default)]
+    pub suspended: bool,
+    #[serde(default)]
+    pub last_active_secs: u64,
+    #[serde(default)]
+    pub blocked_count: u32,
+    #[serde(default)]
+    pub is_private: bool,
+    #[serde(default)]
+    pub split_partner: Option<u64>,
+    #[serde(default)]
+    pub group_id: Option<u64>,
+    #[serde(skip)]
+    pub loading: bool,
+    #[serde(default)]
+    pub error: Option<String>,
+}
+
+impl Tab {
+    pub fn new(id: u64, url: String) -> Self {
+        let title = crate::url_util::short_title_for_url(&url);
+        Self {
+            id,
+            title,
+            url: url.clone(),
+            history_stack: vec![url],
+            history_index: 0,
+            zoom: 1.0,
+            suspended: false,
+            last_active_secs: now_secs(),
+            blocked_count: 0,
+            is_private: false,
+            split_partner: None,
+            group_id: None,
+            loading: false,
+            error: None,
+        }
+    }
+
+    pub fn new_private(id: u64, url: String) -> Self {
+        let mut t = Self::new(id, url);
+        t.is_private = true;
+        t
+    }
+
+    pub fn can_go_back(&self) -> bool {
+        self.history_index > 0
+    }
+
+    pub fn can_go_forward(&self) -> bool {
+        self.history_index + 1 < self.history_stack.len()
+    }
+
+    pub fn push_url(&mut self, url: String) {
+        if self.history_stack.get(self.history_index) == Some(&url) {
+            return;
+        }
+        self.history_stack.truncate(self.history_index + 1);
+        self.history_stack.push(url.clone());
+        self.history_index = self.history_stack.len().saturating_sub(1);
+        self.url = url.clone();
+        self.title = crate::url_util::short_title_for_url(&url);
+    }
+
+    pub fn go_back_url(&mut self) -> Option<String> {
+        if !self.can_go_back() {
+            return None;
+        }
+        self.history_index -= 1;
+        let target = self.history_stack[self.history_index].clone();
+        self.url = target.clone();
+        self.title = crate::url_util::short_title_for_url(&target);
+        Some(target)
+    }
+
+    pub fn go_forward_url(&mut self) -> Option<String> {
+        if !self.can_go_forward() {
+            return None;
+        }
+        self.history_index += 1;
+        let target = self.history_stack[self.history_index].clone();
+        self.url = target.clone();
+        self.title = crate::url_util::short_title_for_url(&target);
+        Some(target)
+    }
+
+    pub fn touch(&mut self) {
+        self.last_active_secs = now_secs();
+        self.suspended = false;
+    }
+}
+
+pub fn now_secs() -> u64 {
+    std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_secs())
+        .unwrap_or(0)
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Bookmark {
+    pub title: String,
+    pub url: String,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BookmarkFolder {
+    pub id: u64,
+    pub name: String,
+    #[serde(default)]
+    pub collapsed: bool,
+    #[serde(default)]
+    pub items: Vec<Bookmark>,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct HistoryEntry {
+    pub title: String,
+    pub url: String,
+    pub timestamp_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct BlockedEvent {
+    pub tab_id: u64,
+    pub host: String,
+    pub rule: String,
+    pub timestamp_secs: u64,
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize)]
+pub struct AppStateSnapshot {
+    pub version: u32,
+    pub theme: ThemeMode,
+    #[serde(default)]
+    pub accent: AccentTheme,
+    #[serde(default)]
+    pub search_engine: SearchEngine,
+    #[serde(default)]
+    pub dns_provider: DnsProvider,
+    #[serde(default)]
+    pub proxy_url: String,
+    #[serde(default = "default_true")]
+    pub send_dnt: bool,
+    #[serde(default = "default_true")]
+    pub block_third_party_cookies: bool,
+    #[serde(default = "default_true")]
+    pub enable_drm: bool,
+    #[serde(default = "default_true")]
+    pub show_media_pill: bool,
+    #[serde(default)]
+    pub startup_mode: StartupMode,
+    #[serde(default = "default_true")]
+    pub show_newtab_pins: bool,
+    #[serde(default = "default_true")]
+    pub show_newtab_recent: bool,
+    #[serde(default)]
+    pub download_dir: String,
+    #[serde(default)]
+    pub engine_backend: VEngineBackend,
+    #[serde(default)]
+    pub news_feed_mode: NewsFeedMode,
+    #[serde(default)]
+    pub ask_download_location: bool,
+    #[serde(default = "default_true")]
+    pub auto_pip_on_switch: bool,
+    #[serde(default = "default_audio_boost")]
+    pub audio_boost_pct: u16,
+    #[serde(default)]
+    pub audio_spatial_mode: AudioSpatialMode,
+    #[serde(default = "default_true")]
+    pub quick_search_show_history: bool,
+    #[serde(default = "default_true")]
+    pub quick_search_site_default: bool,
+    #[serde(default = "default_quick_search_shortcuts")]
+    pub quick_search_shortcuts: Vec<(String, String)>,
+    #[serde(default = "default_split_ratio")]
+    pub split_ratio: f32,
+    #[serde(default = "default_sidebar_open")]
+    pub sidebar_open: bool,
+    #[serde(default = "default_sidebar_width")]
+    pub sidebar_width: f32,
+    pub idle_suspend_secs: u64,
+    pub shield: ShieldConfig,
+    pub split_view: SplitViewState,
+    pub tabs: Vec<Tab>,
+    #[serde(default)]
+    pub tab_groups: Vec<TabGroup>,
+    #[serde(default = "default_next_id")]
+    pub next_tab_group_id: u64,
+    pub active_tab_id: u64,
+    pub next_tab_id: u64,
+    pub bookmarks: Vec<Bookmark>,
+    #[serde(default)]
+    pub folders: Vec<BookmarkFolder>,
+    #[serde(default = "default_next_folder_id")]
+    pub next_folder_id: u64,
+    pub history: Vec<HistoryEntry>,
+    #[serde(default)]
+    pub downloads: Vec<DownloadEntry>,
+    #[serde(default = "default_next_id")]
+    pub next_download_id: u64,
+    pub blocked_log: Vec<BlockedEvent>,
+    pub total_blocked: u64,
+    pub disabled_extensions: BTreeSet<String>,
+}
+
+impl Default for AppStateSnapshot {
+    fn default() -> Self {
+        let tab = Tab::new(1, "vane://newtab".to_string());
+        Self {
+            version: crate::store::STATE_VERSION,
+            theme: ThemeMode::Paper,
+            accent: AccentTheme::Cloud,
+            search_engine: SearchEngine::Google,
+            dns_provider: DnsProvider::Cloudflare,
+            proxy_url: String::new(),
+            send_dnt: true,
+            block_third_party_cookies: true,
+            enable_drm: true,
+            show_media_pill: true,
+            startup_mode: StartupMode::RestoreSession,
+            show_newtab_pins: true,
+            show_newtab_recent: true,
+            download_dir: String::new(),
+            engine_backend: VEngineBackend::WebView2,
+            news_feed_mode: NewsFeedMode::Partial,
+            ask_download_location: false,
+            auto_pip_on_switch: true,
+            audio_boost_pct: 100,
+            audio_spatial_mode: AudioSpatialMode::Off,
+            quick_search_show_history: true,
+            quick_search_site_default: true,
+            quick_search_shortcuts: default_quick_search_shortcuts(),
+            split_ratio: 0.5,
+            sidebar_open: true,
+            sidebar_width: 248.0,
+            idle_suspend_secs: 300,
+            shield: ShieldConfig::default(),
+            split_view: SplitViewState::default(),
+            tabs: vec![tab],
+            tab_groups: Vec::new(),
+            next_tab_group_id: 1,
+            active_tab_id: 1,
+            next_tab_id: 2,
+            bookmarks: vec![
+                Bookmark {
+                    title: "Google".to_string(),
+                    url: "https://www.google.com/".to_string(),
+                },
+                Bookmark {
+                    title: "Example".to_string(),
+                    url: "https://example.com/".to_string(),
+                },
+                Bookmark {
+                    title: "Rust".to_string(),
+                    url: "https://www.rust-lang.org/".to_string(),
+                },
+                Bookmark {
+                    title: "Extensions".to_string(),
+                    url: "vane://extensions".to_string(),
+                },
+            ],
+            folders: Vec::new(),
+            next_folder_id: 1,
+            history: Vec::new(),
+            downloads: Vec::new(),
+            next_download_id: 1,
+            blocked_log: Vec::new(),
+            total_blocked: 0,
+            disabled_extensions: BTreeSet::new(),
+        }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn tab_history_steps_back_forward_and_truncates_on_push() {
+        let mut t = Tab::new(1, "vane://newtab".to_string());
+        assert!(!t.can_go_back());
+        assert!(!t.can_go_forward());
+
+        t.push_url("https://example.com/".to_string());
+        t.push_url("https://www.rust-lang.org/".to_string());
+        assert!(t.can_go_back());
+        assert!(!t.can_go_forward());
+
+        assert_eq!(t.go_back_url().as_deref(), Some("https://example.com/"));
+        assert!(t.can_go_forward());
+        assert_eq!(t.go_forward_url().as_deref(), Some("https://www.rust-lang.org/"));
+
+        t.go_back_url();
+        t.push_url("https://www.google.com/".to_string());
+        assert!(!t.can_go_forward());
+        assert_eq!(t.history_stack.len(), 3);
+    }
+
+    #[test]
+    fn snapshot_defaults_sidebar_and_folder_fields_when_absent_in_v3_json() {
+        let snap = AppStateSnapshot::default();
+        assert_eq!(snap.theme, ThemeMode::Paper);
+        let mut val = serde_json::to_value(&snap).unwrap();
+        let obj = val.as_object_mut().unwrap();
+        obj.remove("accent");
+        obj.remove("search_engine");
+        obj.remove("startup_mode");
+        obj.remove("show_newtab_pins");
+        obj.remove("show_newtab_recent");
+        obj.remove("download_dir");
+        obj.remove("split_ratio");
+        obj.remove("downloads");
+        obj.remove("next_download_id");
+        obj.remove("sidebar_open");
+        obj.remove("sidebar_width");
+        obj.remove("folders");
+        obj.remove("next_folder_id");
+        obj.remove("tab_groups");
+        obj.remove("next_tab_group_id");
+        if let Some(tabs) = obj.get_mut("tabs").and_then(|v| v.as_array_mut()) {
+            for t in tabs {
+                if let Some(to) = t.as_object_mut() {
+                    to.remove("group_id");
+                }
+            }
+        }
+        let parsed: AppStateSnapshot = serde_json::from_value(val).unwrap();
+        assert_eq!(parsed.accent, AccentTheme::Cloud);
+        assert_eq!(parsed.search_engine, SearchEngine::Google);
+        assert_eq!(parsed.startup_mode, StartupMode::RestoreSession);
+        assert!(parsed.show_newtab_pins);
+        assert!(parsed.show_newtab_recent);
+        assert!(parsed.download_dir.is_empty());
+        assert!((parsed.split_ratio - 0.5).abs() < f32::EPSILON);
+        assert!(parsed.downloads.is_empty());
+        assert_eq!(parsed.next_download_id, 1);
+        assert!(parsed.sidebar_open);
+        assert!((parsed.sidebar_width - 248.0).abs() < f32::EPSILON);
+        assert!(parsed.folders.is_empty());
+        assert_eq!(parsed.next_folder_id, 1);
+        assert!(parsed.tab_groups.is_empty());
+        assert_eq!(parsed.next_tab_group_id, 1);
+        assert_eq!(parsed.tabs[0].group_id, None);
+    }
+
+    #[test]
+    fn search_engine_startup_and_downloads_round_trip() {
+        for engine in SearchEngine::ALL {
+            let json = serde_json::to_string(&engine).unwrap();
+            let decoded: SearchEngine = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, engine);
+            assert_eq!(SearchEngine::from_id(engine.id()), Some(engine));
+            assert!(engine.search_url("rust").contains("rust"));
+        }
+        assert_eq!(StartupMode::from_id("restore"), Some(StartupMode::RestoreSession));
+        assert_eq!(StartupMode::from_id("newtab"), Some(StartupMode::NewTab));
+        assert_eq!(StartupMode::from_id("other"), None);
+
+        let entry = DownloadEntry {
+            id: 7,
+            filename: "vane.zip".to_string(),
+            url: "https://example.com/vane.zip".to_string(),
+            path: "C:\\Users\\demo\\Downloads\\vane.zip".to_string(),
+            timestamp_secs: 100,
+            status: DownloadStatus::Completed,
+            size_bytes: 2048,
+        };
+        let encoded = serde_json::to_string(&entry).unwrap();
+        let decoded: DownloadEntry = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, entry);
+        assert_eq!(decoded.status.label(), "Completed");
+    }
+
+    #[test]
+    fn tab_group_and_colors_round_trip() {
+        for color in TabGroupColor::ALL {
+            let json = serde_json::to_string(&color).unwrap();
+            let decoded: TabGroupColor = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, color);
+            assert!(!color.label().is_empty());
+            let _ = color.next();
+        }
+        let group = TabGroup {
+            id: 3,
+            name: "Work".to_string(),
+            color: TabGroupColor::Emerald,
+            collapsed: true,
+        };
+        let encoded = serde_json::to_string(&group).unwrap();
+        let decoded: TabGroup = serde_json::from_str(&encoded).unwrap();
+        assert_eq!(decoded, group);
+    }
+
+    #[test]
+    fn accent_theme_all_variants_round_trip_serde_and_ids() {
+        for accent in AccentTheme::ALL {
+            let json = serde_json::to_string(&accent).unwrap();
+            let decoded: AccentTheme = serde_json::from_str(&json).unwrap();
+            assert_eq!(decoded, accent);
+            assert_eq!(AccentTheme::from_id(accent.id()), Some(accent));
+            assert!(!accent.label().is_empty());
+        }
+        assert_eq!(AccentTheme::from_id("unknown"), None);
+    }
+
+    #[test]
+    fn v1_enums_and_legacy_defaults_round_trip() {
+        for b in VEngineBackend::ALL {
+            let json = serde_json::to_string(&b).unwrap();
+            assert_eq!(serde_json::from_str::<VEngineBackend>(&json).unwrap(), b);
+            assert_eq!(VEngineBackend::from_id(b.id()), Some(b));
+        }
+        for m in NewsFeedMode::ALL {
+            let json = serde_json::to_string(&m).unwrap();
+            assert_eq!(serde_json::from_str::<NewsFeedMode>(&json).unwrap(), m);
+            assert_eq!(NewsFeedMode::from_id(m.id()), Some(m));
+        }
+        for s in AudioSpatialMode::ALL {
+            let json = serde_json::to_string(&s).unwrap();
+            assert_eq!(serde_json::from_str::<AudioSpatialMode>(&json).unwrap(), s);
+            assert_eq!(AudioSpatialMode::from_id(s.id()), Some(s));
+        }
+        let mut val = serde_json::to_value(AppStateSnapshot::default()).unwrap();
+        let obj = val.as_object_mut().unwrap();
+        for k in [
+            "engine_backend",
+            "news_feed_mode",
+            "ask_download_location",
+            "auto_pip_on_switch",
+            "audio_boost_pct",
+            "audio_spatial_mode",
+            "quick_search_show_history",
+            "quick_search_site_default",
+            "quick_search_shortcuts",
+        ] {
+            obj.remove(k);
+        }
+        let parsed: AppStateSnapshot = serde_json::from_value(val).unwrap();
+        assert_eq!(parsed.engine_backend, VEngineBackend::WebView2);
+        assert_eq!(parsed.news_feed_mode, NewsFeedMode::Partial);
+        assert!(!parsed.ask_download_location);
+        assert!(parsed.auto_pip_on_switch);
+        assert_eq!(parsed.audio_boost_pct, 100);
+        assert_eq!(parsed.audio_spatial_mode, AudioSpatialMode::Off);
+        assert!(parsed.quick_search_show_history);
+        assert!(parsed.quick_search_site_default);
+        assert!(!parsed.quick_search_shortcuts.is_empty());
+    }
+}

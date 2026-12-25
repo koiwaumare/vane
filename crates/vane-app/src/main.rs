@@ -1,0 +1,10775 @@
+#![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
+
+mod icons;
+mod motion;
+mod theme;
+
+use eframe::egui;
+use icons::{
+    draw_animated_chevron, draw_clock_icon, draw_close_x, draw_code_icon, draw_dock_icon_btn,
+    draw_download_icon, draw_globe_icon, draw_group_icon, draw_more_dots_icon, draw_nav_icon_btn,
+    draw_newtab_icon, draw_next_track_icon, draw_open_tab_icon, draw_pause_icon, draw_pip_icon,
+    draw_play_icon, draw_plus_icon, draw_prev_track_icon, draw_private_icon, draw_search_icon,
+    draw_settings_icon, draw_shield_icon, draw_sleep_icon, draw_split_side_icon, draw_star_icon,
+    draw_swap_icon, draw_theme_icon, draw_vane_logo, draw_volume_icon, draw_win_caption_btn,
+    DockIcon, NavIcon, SettingsIcon, WinBtn,
+};
+use std::collections::{BTreeSet, HashMap};
+use std::path::PathBuf;
+use std::sync::Arc;
+use std::time::{Duration, Instant};
+use theme::{css_hex, lerp_color, paint_elevated_pill, swatch_color, tab_group_color};
+use vane_core::model::now_secs;
+use vane_core::{
+    extract_host, is_vane_url, load_state, normalize_input_url_with_engine,
+    resolve_quick_search_url, save_state_atomic, scan_extensions_dir, site_search_label,
+    suspend_idle_tabs, AccentTheme, AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark,
+    BookmarkFolder, DnsProvider, DownloadEntry, DownloadStatus, ExtensionError, HistoryEntry,
+    LoadedExtension, NewsFeedMode, PaneFocus, SearchEngine, ShieldConfig, StartupMode, Tab,
+    TabGroup, TabGroupColor, ThemeMode, VEngineBackend,
+};
+use vane_engine::{
+    collect_runtime_process_stats, configure_child_popup_frame, configure_fullscreen_window_frame,
+    configure_native_window_frame, default_cef_runtime_dir, detect_vengine_status,
+    focus_native_window, init_windows_app_identity, start_native_window_drag,
+    start_native_window_resize, webview2_runtime_version, AdblockUpdateChecker,
+    AdblockUpdateStatus, ContentRect, ContextMenuInfo, EngineEvent, FaviconLoader,
+    InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge, SearchSuggester, VaneEngine,
+};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SuggestionKind {
+    OpenTab,
+    Bookmark,
+    History,
+    SearchQuery,
+    LiveSuggest,
+}
+
+#[derive(Debug, Clone)]
+enum SuggestionAction {
+    Navigate(String),
+    SwitchTab(u64),
+    Search(String),
+}
+
+#[derive(Debug, Clone)]
+struct SuggestionItem {
+    label: String,
+    sublabel: String,
+    kind: SuggestionKind,
+    action: SuggestionAction,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SettingsSection {
+    General,
+    Appearance,
+    Privacy,
+    Media,
+    Downloads,
+    Tabs,
+    Extensions,
+    About,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum SplitDropSide {
+    Left,
+    Right,
+}
+
+#[derive(Debug, Clone)]
+struct TabDragState {
+    tab_id: u64,
+    press_pos: egui::Pos2,
+    active: bool,
+    insert_index: Option<usize>,
+    split_target: Option<u64>,
+    split_drop_side: Option<SplitDropSide>,
+    pin_hover: bool,
+}
+
+struct VaneApp {
+    app_root: PathBuf,
+    state_path: PathBuf,
+    extensions_dir: PathBuf,
+    state: AppStateSnapshot,
+    applied_theme: Option<(ThemeMode, AccentTheme)>,
+    window_frame_theme: Option<(ThemeMode, AccentTheme)>,
+    url_input: String,
+    omnibox_focused: bool,
+    focus_omnibox: bool,
+    select_omnibox_all: bool,
+    rail_tabs_hover: bool,
+    rail_tabs_left_at: Option<Instant>,
+    rail_more_open: bool,
+    grip_press_origin: Option<egui::Pos2>,
+    grip_drag_triggered: bool,
+    grip_last_click_at: Option<Instant>,
+    audio_panel_open: bool,
+    top_bar_open: bool,
+    top_bar_focused: bool,
+    focus_top_bar: bool,
+    select_top_bar_all: bool,
+    top_bar_left_at: Option<Instant>,
+    top_bar_opened_at: Option<Instant>,
+    suggester: SearchSuggester,
+    suggest_req_seq: u64,
+    live_suggestions_query: String,
+    live_suggestions: Vec<String>,
+    last_suggest_input: String,
+    last_suggest_edit_at: Option<Instant>,
+    suggest_selected: Option<usize>,
+    suggest_dismissed: bool,
+    sidebar_addr_rect: egui::Rect,
+    more_menu_open: bool,
+    more_menu_anchor: Option<egui::Rect>,
+    history_popover_open: bool,
+    history_query: String,
+    focus_history_search: bool,
+    downloads_popover_open: bool,
+    plugins_popover_open: bool,
+    settings_window_open: bool,
+    settings_section: SettingsSection,
+    settings_search: String,
+    download_dir_input: String,
+    resizing_sidebar: bool,
+    resizing_split: bool,
+    creating_folder: bool,
+    focus_folder_input: bool,
+    new_folder_name: String,
+    creating_group: bool,
+    focus_group_input: bool,
+    new_group_name: String,
+    new_group_color: TabGroupColor,
+    dragging_tab: Option<TabDragState>,
+    drag_group_target: Option<u64>,
+    blur_active_tab: Option<u64>,
+    last_viewport_logical_rect: egui::Rect,
+    extensions: Vec<LoadedExtension>,
+    extension_errors: Vec<ExtensionError>,
+    extensions_dirty: bool,
+    engine: VaneEngine,
+    webview2_version: String,
+    last_pane_rect: ContentRect,
+    last_root_inner_rect: Option<egui::Rect>,
+    last_suspend_check: Instant,
+    notice: Option<(String, bool)>,
+    download_toast: Option<(u64, Instant)>,
+    new_block_host: String,
+    proxy_input: String,
+    favicon_loader: FaviconLoader,
+    favicon_textures: HashMap<String, egui::TextureHandle>,
+    favicon_requested: BTreeSet<String>,
+    tab_media: HashMap<u64, MediaInfo>,
+    last_media_tab: Option<u64>,
+    context_menu: Option<(u64, ContextMenuInfo, egui::Pos2)>,
+    context_menu_opened_at: Option<Instant>,
+    context_menu_was_focused: bool,
+    tab_action_menu: Option<(u64, egui::Pos2)>,
+    tab_action_opened_at: Option<Instant>,
+    tab_action_was_focused: bool,
+    popover_opened_at: Option<Instant>,
+    popover_was_focused: bool,
+    quick_search_open: bool,
+    quick_search_query: String,
+    quick_search_site_scoped: bool,
+    quick_search_focus: bool,
+    quick_search_selected: Option<usize>,
+    quick_search_opened_at: Option<Instant>,
+    quick_search_was_focused: bool,
+    recently_closed_urls: Vec<String>,
+    dirty_internal_tabs: BTreeSet<u64>,
+    tab_loading_since: HashMap<u64, Instant>,
+    fullscreen_tab: Option<u64>,
+    pre_fullscreen_maximized: bool,
+    news_fetcher: NewsFetcher,
+    news_items: Vec<NewsItem>,
+    adblock_checker: AdblockUpdateChecker,
+    adblock_status: AdblockUpdateStatus,
+}
+
+fn resolve_app_root() -> PathBuf {
+    if let Ok(exe) = std::env::current_exe() {
+        if let Some(dir) = exe.parent() {
+            if dir.join("extensions").exists() {
+                return dir.to_path_buf();
+            }
+            let dir_str = dir.to_string_lossy().to_ascii_lowercase();
+            if !dir_str.contains("\\target\\debug")
+                && !dir_str.contains("\\target\\release")
+                && !dir_str.contains("/target/debug")
+                && !dir_str.contains("/target/release")
+            {
+                return dir.to_path_buf();
+            }
+        }
+    }
+    std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+}
+
+fn resolve_default_download_dir() -> PathBuf {
+    if let Ok(profile) = std::env::var("USERPROFILE") {
+        let p = PathBuf::from(profile).join("Downloads");
+        if p.exists() {
+            return p;
+        }
+    }
+    PathBuf::new()
+}
+
+fn effective_download_dir(configured: &str) -> PathBuf {
+    let trimmed = configured.trim();
+    if trimmed.is_empty() {
+        resolve_default_download_dir()
+    } else {
+        PathBuf::from(trimmed)
+    }
+}
+
+fn select_all_text(ctx: &egui::Context, id: egui::Id, text: &str) {
+    let mut state = egui::text_edit::TextEditState::load(ctx, id).unwrap_or_default();
+    let end = text.chars().count();
+    state.cursor.set_char_range(Some(egui::text::CCursorRange::two(
+        egui::text::CCursor::new(0),
+        egui::text::CCursor::new(end),
+    )));
+    state.store(ctx, id);
+}
+
+fn truncate_chars(text: &str, max_chars: usize) -> String {
+    if text.chars().count() > max_chars {
+        let head: String = text.chars().take(max_chars.saturating_sub(3)).collect();
+        format!("{head}...")
+    } else {
+        text.to_string()
+    }
+}
+
+fn host_short(url: &str) -> String {
+    extract_host(url).unwrap_or_else(|| {
+        if is_vane_url(url) {
+            "Vane".to_string()
+        } else {
+            truncate_chars(url, 26)
+        }
+    })
+}
+
+fn format_bytes(bytes: u64) -> String {
+    if bytes == 0 {
+        return String::new();
+    }
+    const KB: f64 = 1024.0;
+    const MB: f64 = KB * 1024.0;
+    const GB: f64 = MB * 1024.0;
+    let b = bytes as f64;
+    if b >= GB {
+        format!("{:.2} GB", b / GB)
+    } else if b >= MB {
+        format!("{:.1} MB", b / MB)
+    } else if b >= KB {
+        format!("{:.0} KB", b / KB)
+    } else {
+        format!("{bytes} B")
+    }
+}
+
+fn format_relative_time(ts_secs: u64) -> String {
+    let now = now_secs();
+    let diff = now.saturating_sub(ts_secs);
+    if diff < 60 {
+        "Just now".to_string()
+    } else if diff < 3600 {
+        format!("{}m ago", diff / 60)
+    } else if diff < 86_400 {
+        format!("{}h ago", diff / 3600)
+    } else if diff < 172_800 {
+        "Yesterday".to_string()
+    } else {
+        format!("{}d ago", diff / 86_400)
+    }
+}
+
+fn open_downloaded_file(path: &str) {
+    let p = path.trim();
+    if p.is_empty() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe").arg(p).spawn();
+    }
+}
+
+fn reveal_in_folder(path: &str) {
+    let p = path.trim();
+    if p.is_empty() {
+        return;
+    }
+    #[cfg(windows)]
+    {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg(format!("/select,{p}"))
+            .spawn();
+    }
+}
+
+fn open_directory_in_explorer(dir: &std::path::Path) {
+    #[cfg(windows)]
+    {
+        if !dir.as_os_str().is_empty() {
+            let _ = std::fs::create_dir_all(dir);
+            let _ = std::process::Command::new("explorer.exe").arg(dir).spawn();
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = dir;
+}
+
+impl VaneApp {
+    fn new(cc: &eframe::CreationContext<'_>) -> Self {
+        let workspace_root = resolve_app_root();
+        let state_path = workspace_root.join("vane_state.json");
+        let extensions_dir = workspace_root.join("extensions");
+
+        let outcome = load_state(&state_path);
+        let mut state = outcome.state;
+        state.sidebar_width = state.sidebar_width.clamp(220.0, 360.0);
+        state.split_ratio = state.split_ratio.clamp(0.25, 0.75);
+        let notice = outcome.notice.map(|m| (m, outcome.is_error));
+
+        if state.startup_mode == StartupMode::NewTab {
+            if let Some(existing) = state
+                .tabs
+                .iter()
+                .find(|t| t.url.eq_ignore_ascii_case("vane://newtab"))
+                .map(|t| t.id)
+            {
+                state.active_tab_id = existing;
+                state.split_view.enabled = false;
+                state.split_view.focused_pane = PaneFocus::Primary;
+            } else {
+                let id = state.next_tab_id;
+                state.next_tab_id += 1;
+                state.tabs.push(Tab::new(id, "vane://newtab".to_string()));
+                state.active_tab_id = id;
+                state.split_view.enabled = false;
+                state.split_view.focused_pane = PaneFocus::Primary;
+            }
+        }
+
+        let (mut extensions, extension_errors) =
+            scan_extensions_dir(&extensions_dir, &state.disabled_extensions);
+        sort_extensions_ublock_first(&mut extensions);
+        let url_input = state
+            .tabs
+            .iter()
+            .find(|t| t.id == state.active_tab_id)
+            .map(|t| t.url.clone())
+            .unwrap_or_else(|| "vane://newtab".to_string());
+
+        let ctx_repaint = cc.egui_ctx.clone();
+        let repaint_arc: Arc<dyn Fn() + Send + Sync> =
+            Arc::new(move || ctx_repaint.request_repaint());
+        let suggester = SearchSuggester::new(repaint_arc.clone());
+        let favicon_loader = FaviconLoader::new(
+            workspace_root.join("profiles").join("favicons"),
+            repaint_arc.clone(),
+        );
+        let news_fetcher = NewsFetcher::new(repaint_arc.clone());
+        if state.news_feed_mode != NewsFeedMode::Off {
+            news_fetcher.request_refresh();
+        }
+        let adblock_checker = AdblockUpdateChecker::new(repaint_arc);
+        let ctx_engine = cc.egui_ctx.clone();
+        let proxy_input = state.proxy_url.clone();
+        let mut engine = VaneEngine::new(
+            &workspace_root,
+            state.dns_provider,
+            state.block_third_party_cookies,
+            state.enable_drm,
+            &state.proxy_url,
+            Box::new(move || ctx_engine.request_repaint()),
+        );
+        engine.sync_extensions(&extensions);
+        engine.set_download_dir(effective_download_dir(&state.download_dir));
+        engine.set_ask_download_location(state.ask_download_location);
+
+        let webview2_version =
+            webview2_runtime_version().unwrap_or_else(|e| format!("Unavailable ({e})"));
+
+        theme::apply(&cc.egui_ctx, state.theme, state.accent);
+        let applied_theme = Some((state.theme, state.accent));
+        let download_dir_input = state.download_dir.clone();
+
+        Self {
+            app_root: workspace_root,
+            state_path,
+            extensions_dir,
+            state,
+            applied_theme,
+            window_frame_theme: None,
+            url_input: url_input.clone(),
+            omnibox_focused: false,
+            focus_omnibox: false,
+            select_omnibox_all: false,
+            rail_tabs_hover: false,
+            rail_tabs_left_at: None,
+            rail_more_open: false,
+            grip_press_origin: None,
+            grip_drag_triggered: false,
+            grip_last_click_at: None,
+            audio_panel_open: false,
+            top_bar_open: false,
+            top_bar_focused: false,
+            focus_top_bar: false,
+            select_top_bar_all: false,
+            top_bar_left_at: None,
+            top_bar_opened_at: None,
+            suggester,
+            suggest_req_seq: 0,
+            live_suggestions_query: String::new(),
+            live_suggestions: Vec::new(),
+            last_suggest_input: url_input.clone(),
+            last_suggest_edit_at: None,
+            suggest_selected: None,
+            suggest_dismissed: false,
+            sidebar_addr_rect: egui::Rect::NOTHING,
+            more_menu_open: false,
+            more_menu_anchor: None,
+            history_popover_open: false,
+            history_query: String::new(),
+            focus_history_search: false,
+            downloads_popover_open: false,
+            plugins_popover_open: false,
+            settings_window_open: false,
+            settings_section: SettingsSection::General,
+            settings_search: String::new(),
+            download_dir_input,
+            resizing_sidebar: false,
+            resizing_split: false,
+            creating_folder: false,
+            focus_folder_input: false,
+            new_folder_name: String::new(),
+            creating_group: false,
+            focus_group_input: false,
+            new_group_name: String::new(),
+            new_group_color: TabGroupColor::Blue,
+            dragging_tab: None,
+            drag_group_target: None,
+            blur_active_tab: None,
+            last_viewport_logical_rect: egui::Rect::from_min_size(
+                egui::pos2(260.0, 8.0),
+                egui::vec2(1050.0, 804.0),
+            ),
+            extensions,
+            extension_errors,
+            extensions_dirty: false,
+            engine,
+            webview2_version,
+            last_pane_rect: ContentRect {
+                x: 262,
+                y: 8,
+                width: 1050,
+                height: 804,
+            },
+            last_root_inner_rect: None,
+            last_suspend_check: Instant::now(),
+            notice,
+            download_toast: None,
+            new_block_host: String::new(),
+            proxy_input,
+            favicon_loader,
+            favicon_textures: HashMap::new(),
+            favicon_requested: BTreeSet::new(),
+            tab_media: HashMap::new(),
+            last_media_tab: None,
+            context_menu: None,
+            context_menu_opened_at: None,
+            context_menu_was_focused: false,
+            tab_action_menu: None,
+            tab_action_opened_at: None,
+            tab_action_was_focused: false,
+            popover_opened_at: None,
+            popover_was_focused: false,
+            quick_search_open: false,
+            quick_search_query: String::new(),
+            quick_search_site_scoped: true,
+            quick_search_focus: false,
+            quick_search_selected: None,
+            quick_search_opened_at: None,
+            quick_search_was_focused: false,
+            recently_closed_urls: Vec::new(),
+            dirty_internal_tabs: BTreeSet::new(),
+            tab_loading_since: HashMap::new(),
+            fullscreen_tab: None,
+            pre_fullscreen_maximized: false,
+            news_fetcher,
+            news_items: Vec::new(),
+            adblock_checker,
+            adblock_status: AdblockUpdateStatus::default(),
+        }
+    }
+
+    fn persist(&mut self) {
+        if let Err(err) = save_state_atomic(&self.state_path, &self.state) {
+            self.notice = Some((err, true));
+        }
+    }
+
+    fn dark_mode(&self) -> bool {
+        self.state.theme == ThemeMode::Ink
+    }
+
+    fn set_theme(&mut self, ctx: &egui::Context, mode: ThemeMode) {
+        self.state.theme = mode;
+        theme::apply(ctx, mode, self.state.accent);
+        self.applied_theme = Some((mode, self.state.accent));
+        self.window_frame_theme = None;
+        self.engine.set_dark_mode(mode == ThemeMode::Ink);
+        self.refresh_open_internal_tabs();
+        self.persist();
+    }
+
+    fn ublock_extension_index(&self) -> Option<usize> {
+        self.extensions.iter().position(|e| {
+            e.id.to_ascii_lowercase().contains("ublock")
+                || e.manifest.name.to_ascii_lowercase().contains("ublock")
+        })
+    }
+
+    fn has_ublock_active(&self) -> bool {
+        self.ublock_extension_index()
+            .is_some_and(|i| self.extensions[i].enabled)
+    }
+
+    fn effective_shield_config(&self) -> ShieldConfig {
+        if self.has_ublock_active() {
+            ShieldConfig {
+                enabled: false,
+                custom_blocked_hosts: Vec::new(),
+            }
+        } else {
+            self.state.shield.clone()
+        }
+    }
+
+    fn poll_and_request_suggestions(&mut self, ctx: &egui::Context) {
+        if let Some(res) = self.suggester.poll() {
+            if res.request_id == self.suggest_req_seq {
+                self.live_suggestions_query = res.query;
+                self.live_suggestions = res.items;
+            }
+        }
+        let any_addr_focused = self.omnibox_focused || self.top_bar_focused || self.quick_search_open;
+        if !any_addr_focused {
+            return;
+        }
+        let active_query = if self.quick_search_open {
+            self.quick_search_query.clone()
+        } else {
+            self.url_input.clone()
+        };
+        if active_query != self.last_suggest_input {
+            self.last_suggest_input = active_query.clone();
+            self.last_suggest_edit_at = Some(Instant::now());
+            self.suggest_selected = None;
+            self.suggest_dismissed = false;
+        }
+        if let Some(edited_at) = self.last_suggest_edit_at {
+            if edited_at.elapsed() >= Duration::from_millis(160) {
+                self.last_suggest_edit_at = None;
+                let trimmed = active_query.trim().to_string();
+                self.suggest_req_seq = self.suggest_req_seq.wrapping_add(1);
+                let focused_private = self
+                    .tab_index(self.focused_tab_id())
+                    .is_some_and(|i| self.state.tabs[i].is_private);
+                if trimmed.len() >= 2 && !focused_private {
+                    self.suggester
+                        .request(self.suggest_req_seq, self.state.search_engine, trimmed);
+                } else {
+                    self.live_suggestions_query.clear();
+                    self.live_suggestions.clear();
+                }
+            } else {
+                ctx.request_repaint_after(Duration::from_millis(60));
+            }
+        }
+    }
+
+    fn collect_suggestions(&self, raw: &str, focused_id: u64) -> Vec<SuggestionItem> {
+        let q_trim = raw.trim();
+        let q_low = q_trim.to_ascii_lowercase();
+        let mut items: Vec<SuggestionItem> = Vec::new();
+        let mut seen_urls: BTreeSet<String> = BTreeSet::new();
+
+        if q_trim.is_empty() {
+            let focused_private = self
+                .tab_index(focused_id)
+                .is_some_and(|i| self.state.tabs[i].is_private);
+            if !focused_private && self.state.quick_search_show_history {
+                let mut seen_hosts: BTreeSet<String> = BTreeSet::new();
+                for h in &self.state.history {
+                    let url_key = h.url.to_ascii_lowercase();
+                    let host_key = host_short(&h.url).to_ascii_lowercase();
+                    if seen_hosts.insert(host_key) && seen_urls.insert(url_key) {
+                        items.push(SuggestionItem {
+                            label: if h.title.trim().is_empty() {
+                                host_short(&h.url)
+                            } else {
+                                h.title.clone()
+                            },
+                            sublabel: host_short(&h.url),
+                            kind: SuggestionKind::History,
+                            action: SuggestionAction::Navigate(h.url.clone()),
+                        });
+                        if items.len() >= 5 {
+                            break;
+                        }
+                    }
+                }
+            }
+            if items.len() < 7 {
+                for bm in &self.state.bookmarks {
+                    let key = bm.url.to_ascii_lowercase();
+                    if seen_urls.insert(key) {
+                        items.push(SuggestionItem {
+                            label: bm.title.clone(),
+                            sublabel: host_short(&bm.url),
+                            kind: SuggestionKind::Bookmark,
+                            action: SuggestionAction::Navigate(bm.url.clone()),
+                        });
+                        if items.len() >= 7 {
+                            break;
+                        }
+                    }
+                }
+            }
+            return items;
+        }
+
+        let is_url_like = q_low.starts_with("http://")
+            || q_low.starts_with("https://")
+            || q_low.starts_with("vane://")
+            || (!q_trim.contains(' ') && q_trim.contains('.') && !q_trim.ends_with('.'));
+        items.push(SuggestionItem {
+            label: if is_url_like {
+                format!("Go to {q_trim}")
+            } else {
+                format!("Search {} for \"{}\"", self.state.search_engine.label(), q_trim)
+            },
+            sublabel: if is_url_like {
+                "Open website".to_string()
+            } else {
+                self.state.search_engine.label().to_string()
+            },
+            kind: SuggestionKind::SearchQuery,
+            action: SuggestionAction::Search(q_trim.to_string()),
+        });
+
+        let mut tab_hits = 0usize;
+        for tab in &self.state.tabs {
+            if tab.id == focused_id || is_vane_url(&tab.url) {
+                continue;
+            }
+            let title_low = tab.title.to_ascii_lowercase();
+            let url_low = tab.url.to_ascii_lowercase();
+            if title_low.contains(&q_low) || url_low.contains(&q_low) {
+                if seen_urls.insert(url_low) {
+                    items.push(SuggestionItem {
+                        label: tab.title.clone(),
+                        sublabel: "Switch to tab".to_string(),
+                        kind: SuggestionKind::OpenTab,
+                        action: SuggestionAction::SwitchTab(tab.id),
+                    });
+                    tab_hits += 1;
+                    if tab_hits >= 2 || items.len() >= 7 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if items.len() < 7 {
+            let mut bm_hits = 0usize;
+            for bm in &self.state.bookmarks {
+                let title_low = bm.title.to_ascii_lowercase();
+                let url_low = bm.url.to_ascii_lowercase();
+                if (title_low.contains(&q_low) || url_low.contains(&q_low))
+                    && seen_urls.insert(url_low)
+                {
+                    items.push(SuggestionItem {
+                        label: bm.title.clone(),
+                        sublabel: host_short(&bm.url),
+                        kind: SuggestionKind::Bookmark,
+                        action: SuggestionAction::Navigate(bm.url.clone()),
+                    });
+                    bm_hits += 1;
+                    if bm_hits >= 2 || items.len() >= 7 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if items.len() < 7 {
+            let mut prefix_hist: Vec<&HistoryEntry> = Vec::new();
+            let mut sub_hist: Vec<&HistoryEntry> = Vec::new();
+            for h in &self.state.history {
+                let title_low = h.title.to_ascii_lowercase();
+                let url_low = h.url.to_ascii_lowercase();
+                let host_low = extract_host(&h.url).unwrap_or_default().to_ascii_lowercase();
+                if host_low.starts_with(&q_low) || title_low.starts_with(&q_low) {
+                    prefix_hist.push(h);
+                } else if title_low.contains(&q_low) || url_low.contains(&q_low) {
+                    sub_hist.push(h);
+                }
+            }
+            let mut hist_hits = 0usize;
+            for h in prefix_hist.into_iter().chain(sub_hist) {
+                let key = h.url.to_ascii_lowercase();
+                if seen_urls.insert(key) {
+                    items.push(SuggestionItem {
+                        label: if h.title.trim().is_empty() {
+                            host_short(&h.url)
+                        } else {
+                            h.title.clone()
+                        },
+                        sublabel: host_short(&h.url),
+                        kind: SuggestionKind::History,
+                        action: SuggestionAction::Navigate(h.url.clone()),
+                    });
+                    hist_hits += 1;
+                    if hist_hits >= 3 || items.len() >= 7 {
+                        break;
+                    }
+                }
+            }
+        }
+
+        if items.len() < 7 && self.live_suggestions_query.eq_ignore_ascii_case(q_trim) {
+            for live in &self.live_suggestions {
+                if live.eq_ignore_ascii_case(q_trim) {
+                    continue;
+                }
+                items.push(SuggestionItem {
+                    label: live.clone(),
+                    sublabel: self.state.search_engine.label().to_string(),
+                    kind: SuggestionKind::LiveSuggest,
+                    action: SuggestionAction::Search(live.clone()),
+                });
+                if items.len() >= 7 {
+                    break;
+                }
+            }
+        }
+
+        items.truncate(7);
+        items
+    }
+
+    fn execute_suggestion(
+        &mut self,
+        focused_id: u64,
+        action: SuggestionAction,
+        frame: &eframe::Frame,
+    ) {
+        self.suggest_selected = None;
+        self.suggest_dismissed = true;
+        self.top_bar_open = false;
+        self.top_bar_focused = false;
+        self.top_bar_left_at = None;
+        self.top_bar_opened_at = None;
+        self.omnibox_focused = false;
+        match action {
+            SuggestionAction::Navigate(url) => {
+                self.navigate_tab(focused_id, &url, frame);
+            }
+            SuggestionAction::Search(q) => {
+                self.navigate_tab(focused_id, &q, frame);
+            }
+            SuggestionAction::SwitchTab(tid) => {
+                self.switch_to_tab(tid);
+                self.ensure_tab_loaded(tid, frame, self.last_pane_rect);
+            }
+        }
+    }
+
+    fn set_accent(&mut self, ctx: &egui::Context, accent: AccentTheme) {
+        self.state.accent = accent;
+        theme::apply(ctx, self.state.theme, accent);
+        self.applied_theme = Some((self.state.theme, accent));
+        self.window_frame_theme = None;
+        self.refresh_open_internal_tabs();
+        self.persist();
+    }
+
+    fn close_transient_overlays(&mut self) {
+        self.more_menu_open = false;
+        self.rail_more_open = false;
+        self.history_popover_open = false;
+        self.downloads_popover_open = false;
+        self.plugins_popover_open = false;
+        self.tab_action_menu = None;
+        self.tab_action_opened_at = None;
+        self.tab_action_was_focused = false;
+        self.popover_opened_at = None;
+        self.popover_was_focused = false;
+    }
+
+    fn open_quick_search(&mut self) {
+        let cur_url = self
+            .tab_index(self.focused_tab_id())
+            .map(|i| self.state.tabs[i].url.clone())
+            .unwrap_or_else(|| "vane://newtab".to_string());
+        self.close_transient_overlays();
+        self.top_bar_open = false;
+        self.top_bar_focused = false;
+        self.context_menu = None;
+        self.context_menu_opened_at = None;
+        self.context_menu_was_focused = false;
+        self.quick_search_open = true;
+        self.quick_search_query.clear();
+        self.quick_search_site_scoped =
+            self.state.quick_search_site_default && site_search_label(&cur_url).is_some();
+        self.quick_search_focus = true;
+        self.quick_search_selected = None;
+        self.quick_search_opened_at = Some(Instant::now());
+        self.quick_search_was_focused = false;
+    }
+
+    fn toggle_pip_active(&self) {
+        let focused = self.focused_tab_id();
+        let target = if self.tab_media.get(&focused).is_some_and(|m| m.has_video) {
+            Some(focused)
+        } else {
+            self.active_media_tab()
+                .filter(|(_, m)| m.has_video)
+                .map(|(id, _)| id)
+                .or(Some(focused))
+        };
+        if let Some(tid) = target {
+            self.engine.media_toggle_pip(tid);
+        }
+    }
+
+    fn create_tab_group(&mut self, name: String, color: TabGroupColor) -> u64 {
+        let id = self.state.next_tab_group_id;
+        self.state.next_tab_group_id += 1;
+        self.state.tab_groups.push(TabGroup {
+            id,
+            name,
+            color,
+            collapsed: false,
+        });
+        self.persist();
+        id
+    }
+
+    fn remove_tab_group(&mut self, group_id: u64) {
+        self.state.tab_groups.retain(|g| g.id != group_id);
+        for t in &mut self.state.tabs {
+            if t.group_id == Some(group_id) {
+                t.group_id = None;
+            }
+        }
+        self.persist();
+    }
+
+    fn cycle_tab(&mut self, delta: isize, frame: &eframe::Frame) {
+        let len = self.state.tabs.len();
+        if len <= 1 {
+            return;
+        }
+        let cur_id = self.focused_tab_id();
+        let cur_idx = self.tab_index(cur_id).unwrap_or(0) as isize;
+        let next_idx = (cur_idx + delta).rem_euclid(len as isize) as usize;
+        let next_id = self.state.tabs[next_idx].id;
+        self.switch_to_tab(next_id);
+        self.ensure_tab_loaded(next_id, frame, self.last_pane_rect);
+    }
+
+    fn reopen_last_closed_tab(&mut self, frame: &eframe::Frame) {
+        if let Some(url) = self.recently_closed_urls.pop() {
+            let id = self.open_new_tab(&url, true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        }
+    }
+
+    fn toggle_history_popover(&mut self) {
+        let next = !self.history_popover_open;
+        self.close_transient_overlays();
+        self.history_popover_open = next;
+        if next {
+            self.focus_history_search = true;
+            self.popover_opened_at = Some(Instant::now());
+            self.popover_was_focused = false;
+        }
+    }
+
+    fn toggle_downloads_popover(&mut self) {
+        let next = !self.downloads_popover_open;
+        self.close_transient_overlays();
+        self.downloads_popover_open = next;
+        if next {
+            self.popover_opened_at = Some(Instant::now());
+            self.popover_was_focused = false;
+        }
+    }
+
+    fn toggle_plugins_popover(&mut self) {
+        let next = !self.plugins_popover_open;
+        self.close_transient_overlays();
+        self.plugins_popover_open = next;
+        if next {
+            self.popover_opened_at = Some(Instant::now());
+            self.popover_was_focused = false;
+        }
+    }
+
+    fn toggle_settings_window(&mut self) {
+        let next = !self.settings_window_open;
+        self.close_transient_overlays();
+        self.settings_window_open = next;
+    }
+
+    fn set_drag_blur(&mut self, target: Option<u64>) {
+        if self.blur_active_tab == target {
+            return;
+        }
+        if let Some(prev) = self.blur_active_tab.take() {
+            self.engine.set_split_drag_blur(prev, false);
+        }
+        if let Some(next) = target {
+            self.engine.set_split_drag_blur(next, true);
+            self.blur_active_tab = Some(next);
+        }
+    }
+
+    fn focused_tab_id(&self) -> u64 {
+        if self.state.split_view.enabled
+            && self.state.split_view.focused_pane == PaneFocus::Secondary
+        {
+            if let Some(sec) = self.state.split_view.secondary_tab_id {
+                if self.state.tabs.iter().any(|t| t.id == sec) {
+                    return sec;
+                }
+            }
+        }
+        self.state.active_tab_id
+    }
+
+    fn tab_index(&self, tab_id: u64) -> Option<usize> {
+        self.state.tabs.iter().position(|t| t.id == tab_id)
+    }
+
+    fn build_internal_data(&self) -> InternalPageData {
+        let focused_priv = self
+            .tab_index(self.focused_tab_id())
+            .is_some_and(|i| self.state.tabs[i].is_private);
+        self.build_internal_data_for(focused_priv)
+    }
+
+    fn build_internal_data_for(&self, is_private: bool) -> InternalPageData {
+        let p = theme::palette(self.state.theme, self.state.accent);
+        let accent_soft_hex = format!(
+            "rgba({},{},{},{:.2})",
+            p.accent.r(),
+            p.accent.g(),
+            p.accent.b(),
+            if self.dark_mode() { 0.22 } else { 0.14 }
+        );
+        let zoom_pct = self
+            .tab_index(self.focused_tab_id())
+            .map(|i| (self.state.tabs[i].zoom * 100.0).round() as i32)
+            .unwrap_or(100);
+        let extensions = self
+            .extensions
+            .iter()
+            .map(|e| {
+                (
+                    e.id.clone(),
+                    e.manifest.name.clone(),
+                    format!("MV{} v{}", e.manifest.manifest_version, e.manifest.version),
+                    e.enabled,
+                    e.manifest.all_url_patterns().join(", "),
+                )
+            })
+            .collect();
+        let bookmarks = self
+            .state
+            .bookmarks
+            .iter()
+            .map(|b| (b.title.clone(), b.url.clone()))
+            .collect();
+        let history = self
+            .state
+            .history
+            .iter()
+            .take(250)
+            .map(|h| (h.title.clone(), h.url.clone(), h.timestamp_secs))
+            .collect();
+        let downloads = self
+            .state
+            .downloads
+            .iter()
+            .take(120)
+            .map(|d| {
+                (
+                    d.id,
+                    d.filename.clone(),
+                    d.url.clone(),
+                    d.path.clone(),
+                    d.status.label().to_string(),
+                    d.timestamp_secs,
+                    d.size_bytes,
+                )
+            })
+            .collect();
+        let suspended_count = self.state.tabs.iter().filter(|t| t.suspended).count();
+
+        let proc_stats = collect_runtime_process_stats();
+        let ve_status = detect_vengine_status(
+            &self.app_root,
+            self.state.engine_backend,
+            &self.webview2_version,
+        );
+        let news_items = self
+            .news_items
+            .iter()
+            .take(12)
+            .map(|n| {
+                (
+                    n.title.clone(),
+                    n.url.clone(),
+                    n.source.clone(),
+                    n.category.clone(),
+                    n.published.clone(),
+                )
+            })
+            .collect();
+        InternalPageData {
+            dark_mode: self.dark_mode(),
+            accent_name: self.state.accent.label().to_string(),
+            frame_bg_hex: css_hex(p.frame_bg),
+            canvas_hex: css_hex(p.canvas),
+            surface_hex: css_hex(p.surface),
+            border_hex: css_hex(p.border),
+            ink_hex: css_hex(p.ink),
+            muted_hex: css_hex(p.ink_muted),
+            accent_hex: css_hex(p.accent),
+            accent_soft_hex,
+            webview2_version: self.webview2_version.clone(),
+            search_engine_id: self.state.search_engine.id().to_string(),
+            dns_provider_id: self.state.dns_provider.id().to_string(),
+            dns_provider_label: self.state.dns_provider.label().to_string(),
+            send_dnt: self.state.send_dnt,
+            block_third_party_cookies: self.state.block_third_party_cookies,
+            enable_drm: self.state.enable_drm,
+            show_media_pill: self.state.show_media_pill,
+            ublock_active: self.has_ublock_active(),
+            private_tab_count: self.state.tabs.iter().filter(|t| t.is_private).count(),
+            is_private,
+            proxy_active: !self.state.proxy_url.trim().is_empty(),
+            startup_mode_id: self.state.startup_mode.id().to_string(),
+            show_newtab_pins: self.state.show_newtab_pins,
+            show_newtab_recent: self.state.show_newtab_recent,
+            download_dir: self.state.download_dir.clone(),
+            shield_enabled: self.state.shield.enabled,
+            blocked_total: self.state.total_blocked,
+            custom_blocked_hosts: self.state.shield.custom_blocked_hosts.clone(),
+            zoom_pct,
+            idle_suspend_secs: self.state.idle_suspend_secs,
+            tab_count: self.state.tabs.len(),
+            suspended_count,
+            bookmarks,
+            extensions,
+            history,
+            downloads,
+            main_pid: proc_stats.main_pid,
+            main_ram_mb: proc_stats.main_ram_mb,
+            child_process_count: proc_stats.child_process_count,
+            child_ram_mb: proc_stats.child_ram_mb,
+            engine_backend_id: self.state.engine_backend.id().to_string(),
+            engine_status_summary: ve_status.summary,
+            cef_available: ve_status.cef_available,
+            cef_runtime_dir: ve_status.cef_runtime_dir.to_string_lossy().to_string(),
+            news_feed_mode_id: self.state.news_feed_mode.id().to_string(),
+            news_items,
+            ask_download_location: self.state.ask_download_location,
+            auto_pip_on_switch: self.state.auto_pip_on_switch,
+            audio_boost_pct: self.state.audio_boost_pct,
+            audio_spatial_mode_id: self.state.audio_spatial_mode.id().to_string(),
+            quick_search_show_history: self.state.quick_search_show_history,
+            quick_search_site_default: self.state.quick_search_site_default,
+            adblock_update_status: self.adblock_status.message.clone(),
+            adblock_update_url: self.adblock_status.release_url.clone(),
+            adblock_update_available: self.adblock_status.update_available,
+        }
+    }
+
+    fn refresh_open_internal_tabs(&mut self) {
+        let mut visible_ids = vec![self.state.active_tab_id];
+        if self.state.split_view.enabled {
+            if let Some(sec) = self.state.split_view.secondary_tab_id {
+                visible_ids.push(sec);
+            }
+        }
+        let mut refresh_now: Vec<(u64, String, bool)> = Vec::new();
+        for t in &self.state.tabs {
+            if is_vane_url(&t.url) && self.engine.has_tab(t.id) {
+                if visible_ids.contains(&t.id) {
+                    refresh_now.push((t.id, t.url.clone(), t.is_private));
+                    self.dirty_internal_tabs.remove(&t.id);
+                } else {
+                    self.dirty_internal_tabs.insert(t.id);
+                }
+            }
+        }
+        for (id, url, is_priv) in refresh_now {
+            let data = self.build_internal_data_for(is_priv);
+            self.engine.refresh_internal_page(id, &url, &data);
+        }
+    }
+
+    fn sync_omnibox_to_focused(&mut self) {
+        let id = self.focused_tab_id();
+        if let Some(idx) = self.tab_index(id) {
+            self.url_input = self.state.tabs[idx].url.clone();
+        }
+    }
+
+    fn rescan_extensions(&mut self) {
+        let (mut exts, errs) =
+            scan_extensions_dir(&self.extensions_dir, &self.state.disabled_extensions);
+        sort_extensions_ublock_first(&mut exts);
+        self.extensions = exts;
+        self.extension_errors = errs;
+        self.engine.sync_extensions(&self.extensions);
+        self.extensions_dirty = true;
+        self.refresh_open_internal_tabs();
+        self.notice = Some((
+            "Plugins rescanned. Reload active tab to apply changes.".to_string(),
+            false,
+        ));
+    }
+
+    fn toggle_extension_by_id(&mut self, id: &str) {
+        let mut found = false;
+        for ext in &mut self.extensions {
+            if ext.id == id {
+                ext.enabled = !ext.enabled;
+                if ext.enabled {
+                    self.state.disabled_extensions.remove(&ext.id);
+                } else {
+                    self.state.disabled_extensions.insert(ext.id.clone());
+                }
+                found = true;
+                break;
+            }
+        }
+        if found {
+            self.engine.sync_extensions(&self.extensions);
+            self.extensions_dirty = true;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+    }
+
+    fn poll_favicons(&mut self, ctx: &egui::Context) {
+        for img in self.favicon_loader.poll() {
+            let color_image = egui::ColorImage::from_rgba_unmultiplied(
+                [img.width as usize, img.height as usize],
+                &img.rgba,
+            );
+            let tex = ctx.load_texture(
+                format!("fav_{}", img.host),
+                color_image,
+                egui::TextureOptions::LINEAR,
+            );
+            self.favicon_textures.insert(img.host, tex);
+        }
+    }
+
+    fn active_media_tab(&self) -> Option<(u64, MediaInfo)> {
+        if let Some((&tid, info)) = self.tab_media.iter().find(|(tid, info)| {
+            info.playing && self.state.tabs.iter().any(|t| t.id == **tid)
+        }) {
+            return Some((tid, info.clone()));
+        }
+        if let Some(tid) = self.last_media_tab {
+            if self.state.tabs.iter().any(|t| t.id == tid) {
+                if let Some(info) = self.tab_media.get(&tid) {
+                    if info.active {
+                        return Some((tid, info.clone()));
+                    }
+                }
+            }
+        }
+        None
+    }
+
+    fn open_new_tab(&mut self, raw_url: &str, focus: bool) -> u64 {
+        self.open_new_tab_with_privacy(raw_url, focus, false)
+    }
+
+    fn open_new_tab_with_privacy(&mut self, raw_url: &str, focus: bool, is_private: bool) -> u64 {
+        let url = normalize_input_url_with_engine(raw_url, self.state.search_engine);
+        let id = self.state.next_tab_id;
+        self.state.next_tab_id += 1;
+        let tab = if is_private {
+            Tab::new_private(id, url)
+        } else {
+            Tab::new(id, url)
+        };
+        self.state.tabs.push(tab);
+        if focus {
+            // Opening a new tab ALWAYS shows that new tab full-width, keeping any existing split pair intact!
+            self.state.split_view.enabled = false;
+            self.state.split_view.secondary_tab_id = None;
+            self.state.split_view.focused_pane = PaneFocus::Primary;
+            self.state.active_tab_id = id;
+            self.sync_omnibox_to_focused();
+        }
+        if !is_private {
+            self.persist();
+        }
+        id
+    }
+
+    fn duplicate_tab(&mut self, tab_id: u64, frame: &eframe::Frame) {
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        let url = self.state.tabs[idx].url.clone();
+        let is_priv = self.state.tabs[idx].is_private;
+        let new_id = self.open_new_tab_with_privacy(&url, true, is_priv);
+        self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+    }
+
+    fn close_other_tabs(&mut self, keep_id: u64) {
+        let to_close: Vec<u64> = self
+            .state
+            .tabs
+            .iter()
+            .filter(|t| t.id != keep_id)
+            .map(|t| t.id)
+            .collect();
+        for tid in to_close {
+            self.engine.close_tab(tid);
+            self.tab_media.remove(&tid);
+            if self.last_media_tab == Some(tid) {
+                self.last_media_tab = None;
+            }
+        }
+        self.state.tabs.retain(|t| t.id == keep_id);
+        if let Some(t) = self.state.tabs.first_mut() {
+            t.split_partner = None;
+        }
+        self.state.active_tab_id = keep_id;
+        self.state.split_view.enabled = false;
+        self.state.split_view.secondary_tab_id = None;
+        self.state.split_view.focused_pane = PaneFocus::Primary;
+        self.sync_omnibox_to_focused();
+        self.persist();
+    }
+
+    fn unlink_split_pair(&mut self, tab_id: u64) {
+        let partner_opt = self.tab_index(tab_id).and_then(|i| self.state.tabs[i].split_partner);
+        for t in &mut self.state.tabs {
+            if t.id == tab_id || partner_opt == Some(t.id) {
+                t.split_partner = None;
+            }
+        }
+        if self.state.split_view.enabled
+            && (self.state.active_tab_id == tab_id
+                || self.state.split_view.secondary_tab_id == Some(tab_id)
+                || partner_opt == Some(self.state.active_tab_id))
+        {
+            self.state.active_tab_id = tab_id;
+            self.state.split_view.enabled = false;
+            self.state.split_view.secondary_tab_id = None;
+            self.state.split_view.focused_pane = PaneFocus::Primary;
+        }
+        self.sync_omnibox_to_focused();
+        self.persist();
+    }
+
+    fn open_or_focus_internal_tab(&mut self, url: &str, frame: &eframe::Frame) {
+        if let Some(existing) = self
+            .state
+            .tabs
+            .iter()
+            .find(|t| t.url.eq_ignore_ascii_case(url))
+            .map(|t| t.id)
+        {
+            self.switch_to_tab(existing);
+            self.ensure_tab_loaded(existing, frame, self.last_pane_rect);
+        } else {
+            let new_id = self.open_new_tab(url, true);
+            self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+        }
+    }
+
+    fn switch_to_tab(&mut self, id: u64) {
+        let prev_id = self.focused_tab_id();
+        if prev_id != id && self.state.auto_pip_on_switch {
+            if let Some(m) = self.tab_media.get(&prev_id) {
+                if m.playing && m.has_video && !m.in_pip {
+                    self.engine.media_enter_pip(prev_id);
+                }
+            }
+        }
+        if prev_id != id {
+            if let Some(m) = self.tab_media.get(&id) {
+                if m.in_pip {
+                    self.engine.media_exit_pip(id);
+                }
+            }
+        }
+        let partner = self
+            .tab_index(id)
+            .and_then(|i| self.state.tabs[i].split_partner)
+            .filter(|pid| *pid != id && self.tab_index(*pid).is_some());
+
+        if let Some(pid) = partner {
+            if self.state.split_view.enabled
+                && ((self.state.active_tab_id == id
+                    && self.state.split_view.secondary_tab_id == Some(pid))
+                    || (self.state.active_tab_id == pid
+                        && self.state.split_view.secondary_tab_id == Some(id)))
+            {
+                self.state.split_view.focused_pane = if self.state.active_tab_id == id {
+                    PaneFocus::Primary
+                } else {
+                    PaneFocus::Secondary
+                };
+            } else {
+                self.state.active_tab_id = id;
+                self.state.split_view.secondary_tab_id = Some(pid);
+                self.state.split_view.enabled = true;
+                self.state.split_view.focused_pane = PaneFocus::Primary;
+            }
+            if let Some(t) = self.state.tabs.iter_mut().find(|t| t.id == pid) {
+                t.touch();
+            }
+        } else {
+            self.state.split_view.enabled = false;
+            self.state.split_view.secondary_tab_id = None;
+            self.state.split_view.focused_pane = PaneFocus::Primary;
+            self.state.active_tab_id = id;
+        }
+        if let Some(t) = self.state.tabs.iter_mut().find(|t| t.id == id) {
+            t.touch();
+        }
+        for tid in [id, self.state.active_tab_id] {
+            if self.dirty_internal_tabs.remove(&tid) {
+                if let Some(i) = self.tab_index(tid) {
+                    let u = self.state.tabs[i].url.clone();
+                    let priv_t = self.state.tabs[i].is_private;
+                    if is_vane_url(&u) && self.engine.has_tab(tid) {
+                        let data = self.build_internal_data_for(priv_t);
+                        self.engine.refresh_internal_page(tid, &u, &data);
+                    }
+                }
+            }
+        }
+        self.sync_omnibox_to_focused();
+    }
+
+    fn close_tab(&mut self, tab_id: u64) {
+        self.engine.close_tab(tab_id);
+        self.tab_media.remove(&tab_id);
+        self.tab_loading_since.remove(&tab_id);
+        if self.last_media_tab == Some(tab_id) {
+            self.last_media_tab = None;
+        }
+        if self.state.tabs.len() <= 1 {
+            if let Some(tab) = self.state.tabs.first_mut() {
+                tab.url = "vane://newtab".to_string();
+                tab.title = "New Tab".to_string();
+                tab.history_stack = vec!["vane://newtab".to_string()];
+                tab.history_index = 0;
+                tab.is_private = false;
+                tab.split_partner = None;
+                tab.loading = false;
+                tab.error = None;
+                tab.touch();
+            }
+            self.state.split_view.enabled = false;
+            self.state.split_view.secondary_tab_id = None;
+            self.state.split_view.focused_pane = PaneFocus::Primary;
+            self.sync_omnibox_to_focused();
+            self.persist();
+            return;
+        }
+        let partner = self.tab_index(tab_id).and_then(|i| self.state.tabs[i].split_partner);
+        for t in &mut self.state.tabs {
+            if t.split_partner == Some(tab_id) {
+                t.split_partner = None;
+            }
+        }
+        if let Some(pos) = self.tab_index(tab_id) {
+            let removed = self.state.tabs.remove(pos);
+            if !removed.is_private && !removed.url.is_empty() && !is_vane_url(&removed.url) {
+                self.recently_closed_urls.push(removed.url);
+                if self.recently_closed_urls.len() > 20 {
+                    self.recently_closed_urls.remove(0);
+                }
+            }
+            let fallback_id = partner
+                .filter(|pid| self.tab_index(*pid).is_some())
+                .unwrap_or_else(|| self.state.tabs[pos.min(self.state.tabs.len() - 1)].id);
+            if self.state.active_tab_id == tab_id {
+                self.state.active_tab_id = fallback_id;
+            }
+            if self.state.split_view.secondary_tab_id == Some(tab_id)
+                || self.state.split_view.secondary_tab_id == Some(self.state.active_tab_id)
+                || partner.is_some()
+            {
+                self.state.split_view.secondary_tab_id = None;
+                self.state.split_view.enabled = false;
+                self.state.split_view.focused_pane = PaneFocus::Primary;
+            }
+            self.sync_omnibox_to_focused();
+            self.persist();
+        }
+    }
+
+    fn activate_split_with(&mut self, left_id: u64, right_id: u64) {
+        if left_id == right_id {
+            return;
+        }
+        if self.tab_index(left_id).is_none() || self.tab_index(right_id).is_none() {
+            return;
+        }
+        // Unlink any old partners of left_id or right_id cleanly
+        for t in &mut self.state.tabs {
+            if t.split_partner == Some(left_id) || t.split_partner == Some(right_id) {
+                t.split_partner = None;
+            }
+        }
+        if let Some(i) = self.tab_index(left_id) {
+            self.state.tabs[i].split_partner = Some(right_id);
+            self.state.tabs[i].touch();
+        }
+        if let Some(i) = self.tab_index(right_id) {
+            self.state.tabs[i].split_partner = Some(left_id);
+            self.state.tabs[i].touch();
+        }
+        self.state.active_tab_id = left_id;
+        self.state.split_view.secondary_tab_id = Some(right_id);
+        self.state.split_view.enabled = true;
+        self.state.split_view.focused_pane = PaneFocus::Secondary;
+        self.sync_omnibox_to_focused();
+        self.persist();
+    }
+
+    fn swap_split_panes(&mut self) {
+        if !self.state.split_view.enabled {
+            return;
+        }
+        if let Some(sec) = self.state.split_view.secondary_tab_id {
+            let prev_primary = self.state.active_tab_id;
+            self.state.active_tab_id = sec;
+            self.state.split_view.secondary_tab_id = Some(prev_primary);
+            self.state.split_view.focused_pane = match self.state.split_view.focused_pane {
+                PaneFocus::Primary => PaneFocus::Secondary,
+                PaneFocus::Secondary => PaneFocus::Primary,
+            };
+            self.sync_omnibox_to_focused();
+            self.persist();
+        }
+    }
+
+    fn toggle_split_view(&mut self) {
+        if self.state.split_view.enabled {
+            self.unlink_split_pair(self.focused_tab_id());
+        } else {
+            let primary = self.state.active_tab_id;
+            let existing = self
+                .tab_index(primary)
+                .and_then(|i| self.state.tabs[i].split_partner)
+                .filter(|id| *id != primary && self.tab_index(*id).is_some());
+            let sec_id = existing
+                .or_else(|| {
+                    self.state
+                        .tabs
+                        .iter()
+                        .find(|t| t.id != primary && t.split_partner.is_none())
+                        .map(|t| t.id)
+                })
+                .unwrap_or_else(|| self.open_new_tab("vane://newtab", false));
+            self.activate_split_with(primary, sec_id);
+        }
+    }
+
+    fn pin_url(&mut self, title: String, url: String) {
+        if url.trim().is_empty() || url.eq_ignore_ascii_case("vane://newtab") {
+            return;
+        }
+        if !self.state.bookmarks.iter().any(|b| b.url == url) {
+            self.state.bookmarks.push(Bookmark { title, url });
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+    }
+
+    fn ensure_tab_loaded(&mut self, tab_id: u64, frame: &eframe::Frame, rect: ContentRect) {
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        if self.state.tabs[idx].suspended {
+            self.state.tabs[idx].touch();
+        }
+        if self.engine.has_tab(tab_id) || self.state.tabs[idx].error.is_some() {
+            return;
+        }
+        let url = self.state.tabs[idx].url.clone();
+        let zoom = self.state.tabs[idx].zoom;
+        let is_private = self.state.tabs[idx].is_private;
+        let data = self.build_internal_data();
+        let shield = self.effective_shield_config();
+        if let Err(err) = self.engine.open_tab(
+            tab_id,
+            &url,
+            frame,
+            rect,
+            &self.extensions,
+            &shield,
+            &data,
+            zoom,
+            is_private,
+        ) {
+            self.state.tabs[idx].error = Some(err);
+        }
+    }
+
+    fn navigate_tab(&mut self, tab_id: u64, raw_input: &str, frame: &eframe::Frame) {
+        let url = normalize_input_url_with_engine(raw_input, self.state.search_engine);
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        let (zoom, is_private, is_web) = {
+            let tab = &mut self.state.tabs[idx];
+            tab.push_url(url.clone());
+            tab.error = None;
+            let web = !is_vane_url(&url) && !url.starts_with("chrome-extension://");
+            tab.loading = web;
+            tab.touch();
+            (tab.zoom, tab.is_private, web)
+        };
+        if is_web {
+            self.tab_loading_since.insert(tab_id, Instant::now());
+        } else {
+            self.tab_loading_since.remove(&tab_id);
+        }
+        if tab_id == self.focused_tab_id() {
+            self.url_input = url.clone();
+        }
+        let data = self.build_internal_data();
+        let shield = self.effective_shield_config();
+        if let Err(err) = self.engine.navigate(
+            tab_id,
+            &url,
+            frame,
+            self.last_pane_rect,
+            &self.extensions,
+            &shield,
+            &data,
+            zoom,
+            is_private,
+        ) {
+            if let Some(t) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                t.error = Some(err);
+                t.loading = false;
+            }
+        }
+        if !is_private {
+            self.record_history(&url, None);
+            self.persist();
+        }
+    }
+
+    fn reload_tab_fresh(&mut self, tab_id: u64, frame: &eframe::Frame) {
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        let url = self.state.tabs[idx].url.clone();
+        let zoom = self.state.tabs[idx].zoom;
+        let is_private = self.state.tabs[idx].is_private;
+        self.state.tabs[idx].error = None;
+        self.state.tabs[idx].touch();
+        let data = self.build_internal_data();
+        let shield = self.effective_shield_config();
+        if let Err(err) = self.engine.reload_tab_fresh(
+            tab_id,
+            &url,
+            frame,
+            self.last_pane_rect,
+            &self.extensions,
+            &shield,
+            &data,
+            zoom,
+            is_private,
+        ) {
+            self.state.tabs[idx].error = Some(err);
+        }
+    }
+
+    fn toggle_shield(&mut self, focused_id: u64, current_url: &str, frame: &eframe::Frame) {
+        if let Some(i) = self.ublock_extension_index() {
+            let id = self.extensions[i].id.clone();
+            self.toggle_extension_by_id(&id);
+            self.extensions_dirty = false;
+            if !is_vane_url(current_url) {
+                self.reload_tab_fresh(focused_id, frame);
+            }
+        } else {
+            self.state.shield.enabled = !self.state.shield.enabled;
+            self.persist();
+            if !is_vane_url(current_url) {
+                self.reload_tab_fresh(focused_id, frame);
+            } else {
+                self.refresh_open_internal_tabs();
+            }
+        }
+    }
+
+    fn go_back(&mut self, tab_id: u64, frame: &eframe::Frame) {
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        let cur_url = self.state.tabs[idx].url.clone();
+        let target_opt = self.state.tabs[idx].go_back_url();
+        let Some(target) = target_opt else {
+            return;
+        };
+        if tab_id == self.focused_tab_id() {
+            self.url_input = target.clone();
+        }
+        let zoom = self.state.tabs[idx].zoom;
+        let is_private = self.state.tabs[idx].is_private;
+        if is_vane_url(&cur_url) || is_vane_url(&target) {
+            let data = self.build_internal_data();
+            let shield = self.effective_shield_config();
+            let _ = self.engine.navigate(
+                tab_id,
+                &target,
+                frame,
+                self.last_pane_rect,
+                &self.extensions,
+                &shield,
+                &data,
+                zoom,
+                is_private,
+            );
+        } else {
+            self.ensure_tab_loaded(tab_id, frame, self.last_pane_rect);
+            self.engine.back(tab_id);
+        }
+        if !is_private {
+            self.persist();
+        }
+    }
+
+    fn go_forward(&mut self, tab_id: u64, frame: &eframe::Frame) {
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        let cur_url = self.state.tabs[idx].url.clone();
+        let target_opt = self.state.tabs[idx].go_forward_url();
+        let Some(target) = target_opt else {
+            return;
+        };
+        if tab_id == self.focused_tab_id() {
+            self.url_input = target.clone();
+        }
+        let zoom = self.state.tabs[idx].zoom;
+        let is_private = self.state.tabs[idx].is_private;
+        if is_vane_url(&cur_url) || is_vane_url(&target) {
+            let data = self.build_internal_data();
+            let shield = self.effective_shield_config();
+            let _ = self.engine.navigate(
+                tab_id,
+                &target,
+                frame,
+                self.last_pane_rect,
+                &self.extensions,
+                &shield,
+                &data,
+                zoom,
+                is_private,
+            );
+        } else {
+            self.ensure_tab_loaded(tab_id, frame, self.last_pane_rect);
+            self.engine.forward(tab_id);
+        }
+        if !is_private {
+            self.persist();
+        }
+    }
+
+    fn adjust_zoom(&mut self, tab_id: u64, delta: Option<f64>) {
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        let next = match delta {
+            Some(d) => ((self.state.tabs[idx].zoom + d) * 10.0).round() / 10.0,
+            None => 1.0,
+        }
+        .clamp(0.5, 2.5);
+        self.state.tabs[idx].zoom = next;
+        self.engine.set_zoom(tab_id, next);
+        self.refresh_open_internal_tabs();
+        self.persist();
+    }
+
+    fn record_history(&mut self, url: &str, title: Option<&str>) {
+        if is_vane_url(url) || url == "about:blank" || url.starts_with("data:") {
+            return;
+        }
+        let clean_title = title
+            .map(str::trim)
+            .filter(|t| !t.is_empty())
+            .map(|t| t.to_string())
+            .unwrap_or_else(|| vane_core::short_title_for_url(url));
+        if let Some(first) = self.state.history.first_mut() {
+            if first.url == url {
+                if !clean_title.is_empty() {
+                    first.title = clean_title;
+                }
+                first.timestamp_secs = now_secs();
+                return;
+            }
+        }
+        self.state.history.insert(
+            0,
+            HistoryEntry {
+                title: clean_title,
+                url: url.to_string(),
+                timestamp_secs: now_secs(),
+            },
+        );
+        if self.state.history.len() > 500 {
+            self.state.history.truncate(500);
+        }
+    }
+
+    fn record_blocked(&mut self, tab_id: u64, rule: String) {
+        self.state.total_blocked += 1;
+        let mut host = "tracker".to_string();
+        if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+            tab.blocked_count += 1;
+            host = extract_host(&tab.url).unwrap_or_else(|| "web".to_string());
+        }
+        self.state.blocked_log.insert(
+            0,
+            BlockedEvent {
+                tab_id,
+                host,
+                rule,
+                timestamp_secs: now_secs(),
+            },
+        );
+        if self.state.blocked_log.len() > 50 {
+            self.state.blocked_log.truncate(50);
+        }
+    }
+
+    fn run_idle_suspension(&mut self, force: bool) {
+        if !force && self.state.idle_suspend_secs == 0 {
+            return;
+        }
+        let mut protected = BTreeSet::from([self.state.active_tab_id]);
+        if self.state.split_view.enabled {
+            if let Some(sec) = self.state.split_view.secondary_tab_id {
+                protected.insert(sec);
+            }
+        }
+        let threshold = if force { 0 } else { self.state.idle_suspend_secs };
+        let ids = suspend_idle_tabs(&mut self.state.tabs, &protected, now_secs(), threshold);
+        if !ids.is_empty() {
+            for id in &ids {
+                self.engine.unload_tab(*id);
+            }
+            if force {
+                self.notice = Some((
+                    format!("Put {} idle tab(s) to sleep.", ids.len()),
+                    false,
+                ));
+            }
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if force {
+            self.notice = Some(("No idle background tabs to sleep.".to_string(), false));
+        }
+    }
+
+    fn handle_page_command(
+        &mut self,
+        ctx: &egui::Context,
+        tab_id: u64,
+        cmd: &str,
+        frame: &eframe::Frame,
+    ) {
+        if cmd == "theme:light" {
+            self.set_theme(ctx, ThemeMode::Paper);
+        } else if cmd == "theme:dark" {
+            self.set_theme(ctx, ThemeMode::Ink);
+        } else if let Some(accent_id) = cmd.strip_prefix("accent:") {
+            if let Some(accent) = AccentTheme::from_id(accent_id) {
+                self.set_accent(ctx, accent);
+            }
+        } else if let Some(engine_id) = cmd.strip_prefix("search_engine:") {
+            if let Some(engine) = SearchEngine::from_id(engine_id) {
+                self.state.search_engine = engine;
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if let Some(mode_id) = cmd.strip_prefix("startup:") {
+            if let Some(mode) = StartupMode::from_id(mode_id) {
+                self.state.startup_mode = mode;
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if cmd == "newtab_pins_toggle" {
+            self.state.show_newtab_pins = !self.state.show_newtab_pins;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "newtab_recent_toggle" {
+            self.state.show_newtab_recent = !self.state.show_newtab_recent;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if let Some(mode_id) = cmd.strip_prefix("news_mode:") {
+            if let Some(mode) = NewsFeedMode::from_id(mode_id) {
+                self.state.news_feed_mode = mode;
+                if mode != NewsFeedMode::Off && self.news_items.is_empty() {
+                    self.news_fetcher.request_refresh();
+                }
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if cmd == "news_refresh" {
+            self.news_fetcher.request_refresh();
+            self.notice = Some(("Refreshing curated Media Insights feeds...".to_string(), false));
+        } else if let Some(back_id) = cmd.strip_prefix("engine_backend:") {
+            if let Some(backend) = VEngineBackend::from_id(back_id) {
+                self.state.engine_backend = backend;
+                let st = detect_vengine_status(&self.app_root, backend, &self.webview2_version);
+                self.notice = Some((st.summary, false));
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if cmd == "open_cef_dir" {
+            let cef_dir = default_cef_runtime_dir(&self.app_root);
+            let _ = std::fs::create_dir_all(&cef_dir);
+            open_directory_in_explorer(&cef_dir);
+        } else if cmd == "ask_dl_toggle" {
+            self.state.ask_download_location = !self.state.ask_download_location;
+            self.engine
+                .set_ask_download_location(self.state.ask_download_location);
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "auto_pip_toggle" {
+            self.state.auto_pip_on_switch = !self.state.auto_pip_on_switch;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if let Some(pct_str) = cmd.strip_prefix("audio_boost:") {
+            if let Ok(pct) = pct_str.parse::<u16>() {
+                self.state.audio_boost_pct = pct.clamp(100, 300);
+                self.engine.set_audio_enhance_all(
+                    self.state.audio_boost_pct,
+                    self.state.audio_spatial_mode.id(),
+                );
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if let Some(mode_id) = cmd.strip_prefix("audio_spatial:") {
+            if let Some(mode) = AudioSpatialMode::from_id(mode_id) {
+                self.state.audio_spatial_mode = mode;
+                self.engine
+                    .set_audio_enhance_all(self.state.audio_boost_pct, mode.id());
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if cmd == "qs_history_toggle" {
+            self.state.quick_search_show_history = !self.state.quick_search_show_history;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "qs_site_toggle" {
+            self.state.quick_search_site_default = !self.state.quick_search_site_default;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "adblock_check_update" {
+            let ver = self
+                .ublock_extension_index()
+                .map(|i| self.extensions[i].manifest.version.clone())
+                .unwrap_or_default();
+            self.adblock_status.message = "Checking GitHub for updates...".to_string();
+            self.adblock_checker.check(ver);
+            self.refresh_open_internal_tabs();
+        } else if let Some(u) = cmd.strip_prefix("open_url:") {
+            if u.starts_with("https://") || u.starts_with("http://") {
+                let id = self.open_new_tab(u, true);
+                self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+            }
+        } else if let Some(secs_str) = cmd.strip_prefix("idle_secs:") {
+            if let Ok(secs) = secs_str.parse::<u64>() {
+                self.state.idle_suspend_secs = secs;
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if cmd == "shield_toggle" {
+            let cur_url = self
+                .tab_index(tab_id)
+                .map(|i| self.state.tabs[i].url.clone())
+                .unwrap_or_else(|| "vane://settings".to_string());
+            self.toggle_shield(tab_id, &cur_url, frame);
+        } else if let Some(host) = cmd.strip_prefix("block_host:") {
+            let h = host.trim().to_ascii_lowercase();
+            if !h.is_empty() && !self.state.shield.custom_blocked_hosts.contains(&h) {
+                self.state.shield.custom_blocked_hosts.push(h);
+                self.persist();
+                self.refresh_open_internal_tabs();
+            }
+        } else if let Some(host) = cmd.strip_prefix("unblock_host:") {
+            let h = host.trim().to_ascii_lowercase();
+            self.state.shield.custom_blocked_hosts.retain(|x| x != &h);
+            self.persist();
+            self.refresh_open_internal_tabs();
+        } else if cmd == "clear_history" {
+            self.state.history.clear();
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "clear_downloads" {
+            self.state.downloads.clear();
+            self.download_toast = None;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "dismiss_popups" {
+            self.quick_search_open = false;
+            self.context_menu = None;
+            self.context_menu_opened_at = None;
+            self.context_menu_was_focused = false;
+            self.close_transient_overlays();
+        } else if cmd == "toggle_pip" {
+            self.toggle_pip_active();
+        } else if let Some(target_url) = cmd.strip_prefix("open_new_tab:") {
+            let trimmed = target_url.trim();
+            if !trimmed.is_empty() {
+                let id = self.open_new_tab(trimmed, true);
+                self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+            }
+        } else if let Some(rest) = cmd.strip_prefix("delete_history:") {
+            if let Some((ts_str, url)) = rest.split_once(':') {
+                let ts = ts_str.parse::<u64>().unwrap_or(0);
+                if let Some(pos) = self
+                    .state
+                    .history
+                    .iter()
+                    .position(|h| h.url == url && (ts == 0 || h.timestamp_secs == ts))
+                {
+                    self.state.history.remove(pos);
+                    self.persist();
+                }
+            }
+        } else if let Some(id_str) = cmd.strip_prefix("dl_open:") {
+            if let Ok(id) = id_str.parse::<u64>() {
+                if let Some(entry) = self.state.downloads.iter().find(|d| d.id == id) {
+                    open_downloaded_file(&entry.path);
+                }
+            }
+        } else if let Some(id_str) = cmd.strip_prefix("dl_reveal:") {
+            if let Ok(id) = id_str.parse::<u64>() {
+                if let Some(entry) = self.state.downloads.iter().find(|d| d.id == id) {
+                    reveal_in_folder(&entry.path);
+                }
+            }
+        } else if let Some(id_str) = cmd.strip_prefix("dl_remove:") {
+            if let Ok(id) = id_str.parse::<u64>() {
+                self.state.downloads.retain(|d| d.id != id);
+                if self.download_toast.is_some_and(|(tid, _)| tid == id) {
+                    self.download_toast = None;
+                }
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        } else if cmd == "dl_open_folder" {
+            let dir = effective_download_dir(&self.state.download_dir);
+            open_directory_in_explorer(&dir);
+        } else if cmd == "refresh_inspector" {
+            let data = self.build_internal_data_for(false);
+            self.engine
+                .refresh_internal_page(tab_id, "vane://inspector", &data);
+        } else if cmd == "clear_browsing_data" {
+            match self.engine.clear_browsing_data() {
+                Ok(()) => self.notice = Some(("Cleared Chromium cache and cookies.".to_string(), false)),
+                Err(e) => self.notice = Some((e, true)),
+            }
+        } else if let Some(dns_id) = cmd.strip_prefix("dns:") {
+            if let Some(provider) = DnsProvider::from_id(dns_id) {
+                self.state.dns_provider = provider;
+                self.refresh_open_internal_tabs();
+                self.persist();
+                self.notice = Some((
+                    format!("Encrypted DNS set to {}. Restart Vane to apply.", provider.label()),
+                    false,
+                ));
+            }
+        } else if cmd == "dnt_toggle" {
+            self.state.send_dnt = !self.state.send_dnt;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "cookies_toggle" {
+            self.state.block_third_party_cookies = !self.state.block_third_party_cookies;
+            self.refresh_open_internal_tabs();
+            self.persist();
+            self.notice = Some(("Cookie policy updated. Restart Vane to apply.".to_string(), false));
+        } else if cmd == "drm_toggle" {
+            self.state.enable_drm = !self.state.enable_drm;
+            self.refresh_open_internal_tabs();
+            self.persist();
+            self.notice = Some(("DRM setting updated. Restart Vane to apply.".to_string(), false));
+        } else if cmd == "media_pill_toggle" {
+            self.state.show_media_pill = !self.state.show_media_pill;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "new_private_tab" {
+            let id = self.open_new_tab_with_privacy("vane://newtab", true, true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        } else if let Some(ext_id) = cmd.strip_prefix("ext_toggle:") {
+            self.toggle_extension_by_id(ext_id);
+        } else if cmd == "ext_rescan" {
+            self.rescan_extensions();
+        } else if cmd == "zoom:in" {
+            self.adjust_zoom(tab_id, Some(0.1));
+        } else if cmd == "zoom:out" {
+            self.adjust_zoom(tab_id, Some(-0.1));
+        } else if cmd == "zoom:reset" {
+            self.adjust_zoom(tab_id, None);
+        } else if cmd == "sleep_idle" {
+            self.run_idle_suspension(true);
+        } else if cmd == "devtools" {
+            self.engine.open_devtools(self.focused_tab_id());
+        } else if cmd == "quick_search" {
+            self.open_quick_search();
+        } else if cmd == "focus_search" {
+            if self.state.sidebar_open {
+                self.focus_omnibox = true;
+                self.select_omnibox_all = true;
+            } else {
+                self.top_bar_open = true;
+                self.focus_top_bar = true;
+                self.select_top_bar_all = true;
+                self.top_bar_left_at = None;
+                self.top_bar_opened_at = Some(Instant::now());
+            }
+        } else if cmd == "new_tab" {
+            let new_id = self.open_new_tab("vane://newtab", true);
+            self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+        } else if cmd == "reopen_tab" {
+            self.reopen_last_closed_tab(frame);
+        } else if cmd == "close_tab" {
+            let id = self.focused_tab_id();
+            self.close_tab(id);
+        } else if cmd == "next_tab" {
+            self.cycle_tab(1, frame);
+        } else if cmd == "prev_tab" {
+            self.cycle_tab(-1, frame);
+        } else if cmd == "toggle_bookmark" {
+            self.toggle_bookmark_focused();
+        } else if cmd == "go_back" {
+            let id = self.focused_tab_id();
+            self.go_back(id, frame);
+        } else if cmd == "go_forward" {
+            let id = self.focused_tab_id();
+            self.go_forward(id, frame);
+        } else if cmd == "toggle_max" {
+            let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+            if let Some(fs_id) = self.fullscreen_tab.take() {
+                self.engine.exit_fullscreen(fs_id);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                if self.pre_fullscreen_maximized {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                }
+                self.window_frame_theme = None;
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_max));
+            }
+        } else if let Some(num_str) = cmd.strip_prefix("tab_num:") {
+            if let Ok(n) = num_str.parse::<usize>() {
+                if n >= 1 && !self.state.tabs.is_empty() {
+                    let target_idx = if n == 9 {
+                        self.state.tabs.len() - 1
+                    } else {
+                        (n - 1).min(self.state.tabs.len() - 1)
+                    };
+                    let tid = self.state.tabs[target_idx].id;
+                    self.switch_to_tab(tid);
+                    self.ensure_tab_loaded(tid, frame, self.last_pane_rect);
+                }
+            }
+        }
+    }
+
+    fn drain_events(&mut self, ctx: &egui::Context, frame: &eframe::Frame) {
+        let events = self.engine.pump();
+        for ev in events {
+            match ev {
+                EngineEvent::TitleChanged { tab_id, title } => {
+                    let mut hist_update: Option<(String, String)> = None;
+                    if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        let trimmed = title.trim();
+                        if !trimmed.is_empty() {
+                            tab.title = trimmed.to_string();
+                            if !tab.is_private
+                                && !is_vane_url(&tab.url)
+                                && !tab.url.starts_with("chrome-extension://")
+                                && tab.url != "about:blank"
+                            {
+                                hist_update = Some((tab.url.clone(), trimmed.to_string()));
+                            }
+                        }
+                        if is_vane_url(&tab.url)
+                            || tab.url.starts_with("chrome-extension://")
+                            || tab.url == "about:blank"
+                        {
+                            tab.loading = false;
+                            self.tab_loading_since.remove(&tab_id);
+                        }
+                    }
+                    if let Some((u, t)) = hist_update {
+                        if let Some(h) = self.state.history.iter_mut().find(|h| h.url == u) {
+                            h.title = t;
+                        }
+                    }
+                }
+                EngineEvent::UrlChanged { tab_id, url } => {
+                    let focused = self.focused_tab_id() == tab_id;
+                    if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if tab.url != url {
+                            tab.push_url(url.clone());
+                        }
+                        if is_vane_url(&url) || url.starts_with("chrome-extension://") {
+                            tab.loading = false;
+                            self.tab_loading_since.remove(&tab_id);
+                        }
+                    }
+                    if focused && !self.omnibox_focused && !self.top_bar_focused {
+                        self.url_input = url;
+                    }
+                }
+                EngineEvent::LoadStarted { tab_id } => {
+                    if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                        if !is_vane_url(&tab.url)
+                            && !tab.url.starts_with("chrome-extension://")
+                            && tab.url != "about:blank"
+                        {
+                            tab.loading = true;
+                            self.tab_loading_since.insert(tab_id, Instant::now());
+                        }
+                    }
+                }
+                EngineEvent::LoadFinished { tab_id, url } => {
+                    self.tab_loading_since.remove(&tab_id);
+                    let (is_private, page_title) =
+                        if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
+                            tab.loading = false;
+                            (tab.is_private, Some(tab.title.clone()))
+                        } else {
+                            (false, None)
+                        };
+                    if !is_private {
+                        self.record_history(&url, page_title.as_deref());
+                    }
+                    if self.state.audio_boost_pct != 100
+                        || self.state.audio_spatial_mode != AudioSpatialMode::Off
+                    {
+                        self.engine.set_audio_enhance(
+                            tab_id,
+                            self.state.audio_boost_pct,
+                            self.state.audio_spatial_mode.id(),
+                        );
+                    }
+                }
+                EngineEvent::MediaStateChanged { tab_id, media } => {
+                    if media.playing || media.active {
+                        self.last_media_tab = Some(tab_id);
+                        if self.state.audio_boost_pct != 100
+                            || self.state.audio_spatial_mode != AudioSpatialMode::Off
+                        {
+                            self.engine.set_audio_enhance(
+                                tab_id,
+                                self.state.audio_boost_pct,
+                                self.state.audio_spatial_mode.id(),
+                            );
+                        }
+                    }
+                    self.tab_media.insert(tab_id, media);
+                }
+                EngineEvent::FullScreenChanged { tab_id, active } => {
+                    if active {
+                        if self.fullscreen_tab.is_none() {
+                            self.pre_fullscreen_maximized =
+                                ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                        }
+                        self.fullscreen_tab = Some(tab_id);
+                        self.top_bar_open = false;
+                        self.top_bar_focused = false;
+                        self.quick_search_open = false;
+                        self.context_menu = None;
+                        self.close_transient_overlays();
+                        configure_fullscreen_window_frame(frame);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                    } else if self.fullscreen_tab == Some(tab_id) {
+                        self.fullscreen_tab = None;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                        if self.pre_fullscreen_maximized {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                        }
+                        self.window_frame_theme = None;
+                    }
+                    ctx.request_repaint();
+                }
+                EngineEvent::ContextMenuRequested { tab_id, info } => {
+                    let root_origin = ctx
+                        .input(|i| i.viewport().inner_rect)
+                        .map(|r| r.min)
+                        .unwrap_or(egui::pos2(120.0, 80.0));
+                    let ppp = ctx.pixels_per_point().max(1.0);
+                    let pane_x = self.last_pane_rect.x as f32 / ppp;
+                    let pane_y = self.last_pane_rect.y as f32 / ppp;
+                    let screen_pos = egui::pos2(
+                        root_origin.x + pane_x + info.x,
+                        root_origin.y + pane_y + info.y,
+                    );
+                    self.close_transient_overlays();
+                    self.context_menu = Some((tab_id, info, screen_pos));
+                    self.context_menu_opened_at = Some(Instant::now());
+                    self.context_menu_was_focused = false;
+                }
+                EngineEvent::OpenNewTab { url, is_private } => {
+                    let new_id = self.open_new_tab_with_privacy(&url, true, is_private);
+                    self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+                }
+                EngineEvent::NavigateRequested { tab_id, input } => {
+                    self.navigate_tab(tab_id, &input, frame);
+                }
+                EngineEvent::Command { tab_id, command } => {
+                    self.handle_page_command(ctx, tab_id, &command, frame);
+                }
+                EngineEvent::DownloadStarted {
+                    id: _,
+                    url,
+                    filename,
+                    path,
+                } => {
+                    let focused_private = self
+                        .tab_index(self.focused_tab_id())
+                        .is_some_and(|i| self.state.tabs[i].is_private);
+                    let entry_id = self.state.next_download_id;
+                    self.state.next_download_id += 1;
+                    self.state.downloads.insert(
+                        0,
+                        DownloadEntry {
+                            id: entry_id,
+                            filename: filename.clone(),
+                            url,
+                            path,
+                            timestamp_secs: now_secs(),
+                            status: DownloadStatus::InProgress,
+                            size_bytes: 0,
+                        },
+                    );
+                    if self.state.downloads.len() > 120 {
+                        self.state.downloads.truncate(120);
+                    }
+                    self.download_toast = Some((entry_id, Instant::now()));
+                    self.refresh_open_internal_tabs();
+                    if !focused_private {
+                        self.persist();
+                    }
+                }
+                EngineEvent::DownloadCompleted { url, path, success } => {
+                    let mut toast_id = None;
+                    if let Some(item) = self
+                        .state
+                        .downloads
+                        .iter_mut()
+                        .find(|d| d.url == url && d.status == DownloadStatus::InProgress)
+                    {
+                        item.status = if success {
+                            DownloadStatus::Completed
+                        } else {
+                            DownloadStatus::Failed
+                        };
+                        if let Some(saved) = path {
+                            item.size_bytes = std::fs::metadata(&saved)
+                                .map(|m| m.len())
+                                .unwrap_or(item.size_bytes);
+                            item.path = saved;
+                        }
+                        toast_id = Some(item.id);
+                    }
+                    if let Some(id) = toast_id {
+                        self.download_toast = Some((id, Instant::now()));
+                    }
+                    self.refresh_open_internal_tabs();
+                    self.persist();
+                }
+                EngineEvent::TrackerBlocked { tab_id, rule } => {
+                    self.record_blocked(tab_id, rule);
+                }
+                EngineEvent::Notice { message, is_error } => {
+                    self.notice = Some((message, is_error));
+                }
+            }
+        }
+    }
+
+    fn handle_shortcuts(&mut self, ctx: &egui::Context, frame: &eframe::Frame, is_maximized: bool) {
+        let mut toggle_sidebar = false;
+        let mut open_tab = false;
+        let mut open_private_tab = false;
+        let mut reopen_tab = false;
+        let mut open_quick_search = false;
+        let mut close_id = None;
+        let mut cycle_delta: isize = 0;
+        let mut jump_tab_idx: Option<usize> = None;
+        let mut nav_back = false;
+        let mut nav_forward = false;
+        let mut toggle_bm = false;
+        let mut reload = false;
+        let mut toggle_ext = false;
+        let mut toggle_hist = false;
+        let mut open_hist_tab = false;
+        let mut toggle_dl = false;
+        let mut toggle_settings = false;
+        let mut toggle_split = false;
+        let mut toggle_max = false;
+        let mut zoom_delta: Option<Option<f64>> = None;
+        let mut pinch_delta: f32 = 1.0;
+        let mut open_devtools = false;
+        let mut open_inspector = false;
+        let mut toggle_pip = false;
+        let mut escape = false;
+
+        ctx.input(|i| {
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::I) {
+                open_inspector = true;
+            }
+            if i.modifiers.alt && !i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::P) {
+                toggle_pip = true;
+            }
+            if i.modifiers.ctrl && !i.modifiers.shift && i.key_pressed(egui::Key::Space) {
+                open_quick_search = true;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::S) {
+                toggle_sidebar = true;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::K) {
+                self.top_bar_open = true;
+                self.focus_top_bar = true;
+                self.select_top_bar_all = true;
+                self.top_bar_left_at = None;
+                self.top_bar_opened_at = Some(Instant::now());
+            }
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::N) {
+                open_private_tab = true;
+            }
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::T) {
+                reopen_tab = true;
+            } else if i.modifiers.ctrl && i.key_pressed(egui::Key::T) {
+                open_tab = true;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::W) {
+                close_id = Some(self.focused_tab_id());
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Tab) {
+                cycle_delta = if i.modifiers.shift { -1 } else { 1 };
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::D) {
+                toggle_bm = true;
+            }
+            if i.modifiers.alt && i.key_pressed(egui::Key::ArrowLeft) {
+                nav_back = true;
+            }
+            if i.modifiers.alt && i.key_pressed(egui::Key::ArrowRight) {
+                nav_forward = true;
+            }
+            // Mouse Extra1 / Extra2 hardware back/forward gesture buttons
+            if i.pointer.button_pressed(egui::PointerButton::Extra1) {
+                nav_back = true;
+            }
+            if i.pointer.button_pressed(egui::PointerButton::Extra2) {
+                nav_forward = true;
+            }
+            // Trackpad pinch-to-zoom gesture
+            let zd = i.zoom_delta();
+            if (zd - 1.0).abs() > 0.02 {
+                pinch_delta = zd;
+            }
+            if i.modifiers.ctrl {
+                let keys = [
+                    egui::Key::Num1,
+                    egui::Key::Num2,
+                    egui::Key::Num3,
+                    egui::Key::Num4,
+                    egui::Key::Num5,
+                    egui::Key::Num6,
+                    egui::Key::Num7,
+                    egui::Key::Num8,
+                    egui::Key::Num9,
+                ];
+                for (idx, k) in keys.iter().enumerate() {
+                    if i.key_pressed(*k) {
+                        jump_tab_idx = Some(idx);
+                    }
+                }
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::L) {
+                if self.state.sidebar_open {
+                    self.focus_omnibox = true;
+                    self.select_omnibox_all = true;
+                } else {
+                    self.top_bar_open = true;
+                    self.focus_top_bar = true;
+                    self.select_top_bar_all = true;
+                    self.top_bar_left_at = None;
+                    self.top_bar_opened_at = Some(Instant::now());
+                }
+            }
+            if (i.modifiers.ctrl && i.key_pressed(egui::Key::R)) || i.key_pressed(egui::Key::F5) {
+                reload = true;
+            }
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::E) {
+                toggle_ext = true;
+            }
+            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::H) {
+                open_hist_tab = true;
+            } else if i.modifiers.ctrl && i.key_pressed(egui::Key::H) {
+                toggle_hist = true;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::J) {
+                toggle_dl = true;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Comma) {
+                toggle_settings = true;
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Backslash) {
+                toggle_split = true;
+            }
+            if i.key_pressed(egui::Key::F11) {
+                toggle_max = true;
+            }
+            if i.modifiers.ctrl
+                && (i.key_pressed(egui::Key::Equals) || i.key_pressed(egui::Key::Plus))
+            {
+                zoom_delta = Some(Some(0.1));
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Minus) {
+                zoom_delta = Some(Some(-0.1));
+            }
+            if i.modifiers.ctrl && i.key_pressed(egui::Key::Num0) {
+                zoom_delta = Some(None);
+            }
+            if i.key_pressed(egui::Key::F12) {
+                open_devtools = true;
+            }
+            if i.key_pressed(egui::Key::Escape) {
+                escape = true;
+            }
+        });
+
+        let focused = self.focused_tab_id();
+        if open_quick_search {
+            self.open_quick_search();
+        }
+        if toggle_sidebar {
+            self.state.sidebar_open = !self.state.sidebar_open;
+            self.rail_tabs_hover = false;
+            self.rail_tabs_left_at = None;
+            self.close_transient_overlays();
+            self.persist();
+        }
+        if reopen_tab {
+            self.reopen_last_closed_tab(frame);
+        }
+        if open_tab {
+            let new_id = self.open_new_tab("vane://newtab", true);
+            self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+        }
+        if open_private_tab {
+            let new_id = self.open_new_tab_with_privacy("vane://newtab", true, true);
+            self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+        }
+        if let Some(id) = close_id {
+            self.close_tab(id);
+        }
+        if cycle_delta != 0 {
+            self.cycle_tab(cycle_delta, frame);
+        }
+        if let Some(n) = jump_tab_idx {
+            if !self.state.tabs.is_empty() {
+                let target_idx = if n == 8 {
+                    self.state.tabs.len() - 1
+                } else {
+                    n.min(self.state.tabs.len() - 1)
+                };
+                let tid = self.state.tabs[target_idx].id;
+                self.switch_to_tab(tid);
+                self.ensure_tab_loaded(tid, frame, self.last_pane_rect);
+            }
+        }
+        if toggle_bm {
+            self.toggle_bookmark_focused();
+        }
+        if nav_back {
+            self.go_back(focused, frame);
+        }
+        if nav_forward {
+            self.go_forward(focused, frame);
+        }
+        if (pinch_delta - 1.0).abs() > 0.02 {
+            let step = if pinch_delta > 1.0 { 0.05 } else { -0.05 };
+            self.adjust_zoom(focused, Some(step));
+        }
+        if reload {
+            if let Some(idx) = self.tab_index(focused) {
+                let url = self.state.tabs[idx].url.clone();
+                let data = self.build_internal_data();
+                self.engine.reload(focused, &url, &data);
+            }
+        }
+        if toggle_ext {
+            self.toggle_plugins_popover();
+        }
+        if open_hist_tab {
+            self.history_popover_open = false;
+            self.open_or_focus_internal_tab("vane://history", frame);
+        } else if toggle_hist {
+            self.toggle_history_popover();
+        }
+        if toggle_dl {
+            self.toggle_downloads_popover();
+        }
+        if toggle_settings {
+            self.toggle_settings_window();
+        }
+        if toggle_split {
+            self.toggle_split_view();
+        }
+        if toggle_max {
+            if let Some(fs_id) = self.fullscreen_tab.take() {
+                self.engine.exit_fullscreen(fs_id);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                if self.pre_fullscreen_maximized {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                }
+                self.window_frame_theme = None;
+            } else {
+                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+            }
+        }
+        if let Some(zd) = zoom_delta {
+            self.adjust_zoom(focused, zd);
+        }
+        if open_devtools {
+            self.engine.open_devtools(focused);
+        }
+        if open_inspector {
+            self.open_or_focus_internal_tab("vane://inspector", frame);
+        }
+        if toggle_pip {
+            self.toggle_pip_active();
+        }
+        if escape {
+            if let Some(fs_id) = self.fullscreen_tab.take() {
+                self.engine.exit_fullscreen(fs_id);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                if self.pre_fullscreen_maximized {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                }
+                self.window_frame_theme = None;
+            }
+            self.close_transient_overlays();
+            self.quick_search_open = false;
+            self.context_menu = None;
+            self.settings_window_open = false;
+            self.creating_folder = false;
+            self.top_bar_open = false;
+            self.top_bar_focused = false;
+            self.top_bar_left_at = None;
+            self.top_bar_opened_at = None;
+            self.dragging_tab = None;
+            self.set_drag_blur(None);
+        }
+    }
+
+    fn toggle_bookmark_focused(&mut self) {
+        let id = self.focused_tab_id();
+        let Some(idx) = self.tab_index(id) else {
+            return;
+        };
+        let url = self.state.tabs[idx].url.clone();
+        let title = self.state.tabs[idx].title.clone();
+        if let Some(pos) = self.state.bookmarks.iter().position(|b| b.url == url) {
+            self.state.bookmarks.remove(pos);
+        } else {
+            self.state.bookmarks.push(Bookmark { title, url });
+        }
+        self.refresh_open_internal_tabs();
+        self.persist();
+    }
+
+    fn create_folder(&mut self) {
+        let trimmed = self.new_folder_name.trim().to_string();
+        if trimmed.is_empty() {
+            return;
+        }
+        let id = self.state.next_folder_id;
+        self.state.next_folder_id += 1;
+        self.state.folders.push(BookmarkFolder {
+            id,
+            name: trimmed,
+            collapsed: false,
+            items: Vec::new(),
+        });
+        self.new_folder_name.clear();
+        self.creating_folder = false;
+        self.persist();
+    }
+
+    fn begin_drag(&mut self, frame: &eframe::Frame) {
+        self.top_bar_open = false;
+        self.top_bar_focused = false;
+        self.top_bar_left_at = None;
+        self.top_bar_opened_at = None;
+        self.close_transient_overlays();
+        start_native_window_drag(frame);
+    }
+
+    fn handle_window_resize_handles(
+        &mut self,
+        ctx: &egui::Context,
+        frame: &eframe::Frame,
+        is_maximized: bool,
+    ) -> bool {
+        if is_maximized
+            || self.resizing_sidebar
+            || self.resizing_split
+            || self.dragging_tab.is_some()
+        {
+            return false;
+        }
+        let screen = ctx.screen_rect();
+        let (hover_pos, primary_pressed) =
+            ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed()));
+        let Some(pos) = hover_pos else {
+            return false;
+        };
+
+        // Keep collapsed rail's controls (especially Min/Max/Close) unobstructed and easy to click
+        if !self.state.sidebar_open
+            && pos.x > screen.min.x + 3.0
+            && pos.x < screen.min.x + 39.0
+            && pos.y > screen.min.y + 3.0
+            && pos.y < screen.max.y - 3.0
+        {
+            return false;
+        }
+
+        let edge = 4.0_f32;
+        let on_left = pos.x <= screen.min.x + edge;
+        let on_right = pos.x >= screen.max.x - edge;
+        let on_top = pos.y <= screen.min.y + edge;
+        let on_bottom = pos.y >= screen.max.y - edge;
+
+        let dir = match (on_left, on_right, on_top, on_bottom) {
+            (true, _, true, _) => Some((ResizeEdge::NorthWest, egui::CursorIcon::ResizeNwSe)),
+            (_, true, true, _) => Some((ResizeEdge::NorthEast, egui::CursorIcon::ResizeNeSw)),
+            (true, _, _, true) => Some((ResizeEdge::SouthWest, egui::CursorIcon::ResizeNeSw)),
+            (_, true, _, true) => Some((ResizeEdge::SouthEast, egui::CursorIcon::ResizeNwSe)),
+            (true, _, _, _) => Some((ResizeEdge::West, egui::CursorIcon::ResizeHorizontal)),
+            (_, true, _, _) => Some((ResizeEdge::East, egui::CursorIcon::ResizeHorizontal)),
+            (_, _, true, _) => Some((ResizeEdge::North, egui::CursorIcon::ResizeVertical)),
+            (_, _, _, true) => Some((ResizeEdge::South, egui::CursorIcon::ResizeVertical)),
+            _ => None,
+        };
+
+        if let Some((resize_edge, cursor)) = dir {
+            ctx.set_cursor_icon(cursor);
+            if primary_pressed {
+                self.top_bar_open = false;
+                self.top_bar_focused = false;
+                self.top_bar_left_at = None;
+                self.top_bar_opened_at = None;
+                self.close_transient_overlays();
+                start_native_window_resize(frame, resize_edge);
+            }
+            true
+        } else {
+            false
+        }
+    }
+}
+
+impl eframe::App for VaneApp {
+    fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        theme::palette(self.state.theme, self.state.accent)
+            .frame_bg
+            .to_normalized_gamma_f32()
+    }
+
+    fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        self.engine.shutdown();
+    }
+
+    fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        let cur_pair = (self.state.theme, self.state.accent);
+        if self.applied_theme != Some(cur_pair) {
+            theme::apply(ctx, self.state.theme, self.state.accent);
+            self.applied_theme = Some(cur_pair);
+        }
+        if self.window_frame_theme != Some(cur_pair) {
+            configure_native_window_frame(
+                frame,
+                self.dark_mode(),
+                theme::border_rgb(self.state.theme, self.state.accent),
+            );
+            self.window_frame_theme = Some(cur_pair);
+        }
+
+        let screen = ctx.screen_rect();
+        let cur_inner_rect = ctx.input(|i| i.viewport().inner_rect);
+        if cur_inner_rect != self.last_root_inner_rect {
+            let size_same = self.last_root_inner_rect.map(|r| r.size())
+                == cur_inner_rect.map(|r| r.size());
+            if size_same {
+                self.engine.notify_position_changed();
+            }
+            self.last_root_inner_rect = cur_inner_rect;
+        }
+        let is_maximized = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+        let on_resize_edge = self.handle_window_resize_handles(ctx, frame, is_maximized);
+        let (hover_pos, primary_pressed, secondary_pressed, any_down, double_clicked) =
+            ctx.input(|i| {
+                (
+                    i.pointer.hover_pos(),
+                    i.pointer.primary_pressed(),
+                    i.pointer.secondary_pressed(),
+                    i.pointer.any_down(),
+                    i.pointer.button_double_clicked(egui::PointerButton::Primary),
+                )
+            });
+
+        // Global outside-click dismissal on the main window
+        if primary_pressed || secondary_pressed {
+            if self.quick_search_open
+                && self
+                    .quick_search_opened_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(140))
+            {
+                self.quick_search_open = false;
+            }
+            if self.context_menu.is_some()
+                && self
+                    .context_menu_opened_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(160))
+            {
+                self.context_menu = None;
+                self.context_menu_opened_at = None;
+                self.context_menu_was_focused = false;
+            }
+            if self.tab_action_menu.is_some()
+                && self
+                    .tab_action_opened_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(160))
+            {
+                self.tab_action_menu = None;
+                self.tab_action_opened_at = None;
+                self.tab_action_was_focused = false;
+            }
+            if (self.rail_more_open
+                || self.history_popover_open
+                || self.downloads_popover_open
+                || self.plugins_popover_open)
+                && self
+                    .popover_opened_at
+                    .is_some_and(|t| t.elapsed() >= Duration::from_millis(160))
+            {
+                self.rail_more_open = false;
+                self.history_popover_open = false;
+                self.downloads_popover_open = false;
+                self.plugins_popover_open = false;
+                self.popover_opened_at = None;
+                self.popover_was_focused = false;
+            }
+        }
+
+        let sidebar_w = self.state.sidebar_width.clamp(220.0, 360.0);
+        let sidebar_visible = self.state.sidebar_open;
+        let current_rail_w = if sidebar_visible {
+            sidebar_w + 6.0
+        } else {
+            40.0
+        };
+        if !any_down {
+            self.grip_press_origin = None;
+            self.grip_drag_triggered = false;
+        }
+        if primary_pressed {
+            focus_native_window(frame);
+        }
+        self.poll_favicons(ctx);
+        self.poll_and_request_suggestions(ctx);
+        if let Some(items) = self.news_fetcher.poll() {
+            if !items.is_empty() {
+                self.news_items = items;
+                self.refresh_open_internal_tabs();
+            }
+        }
+        if let Some(st) = self.adblock_checker.poll() {
+            let msg = st.message.clone();
+            self.adblock_status = st;
+            self.notice = Some((msg, false));
+            self.refresh_open_internal_tabs();
+        }
+
+        if self.resizing_sidebar {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            if let Some(pos) = hover_pos {
+                self.state.sidebar_width = (pos.x - screen.min.x).round().clamp(220.0, 360.0);
+            }
+            ctx.request_repaint();
+            if !any_down {
+                self.resizing_sidebar = false;
+                self.persist();
+            }
+        }
+
+        if self.resizing_split {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            if let Some(pos) = hover_pos {
+                let r = self.last_viewport_logical_rect;
+                if r.width() > 200.0 {
+                    let ratio = (pos.x - r.min.x) / r.width();
+                    self.state.split_ratio = ratio.clamp(0.25, 0.75);
+                }
+            }
+            ctx.request_repaint();
+            if !any_down {
+                self.resizing_split = false;
+                self.persist();
+            }
+        }
+
+        let content_left = screen.min.x + current_rail_w;
+        let content_right = screen.max.x;
+        let content_w = (content_right - content_left).max(120.0);
+        let zone_min = content_left + content_w * 0.25;
+        let zone_max = content_left + content_w * 0.75;
+        let trigger_y = if self.top_bar_open {
+            screen.min.y + 24.0
+        } else {
+            screen.min.y + 10.0
+        };
+        let in_top_center_zone = hover_pos
+            .is_some_and(|pos| pos.y <= trigger_y && pos.x >= zone_min && pos.x <= zone_max);
+
+        if !self.top_bar_open
+            && in_top_center_zone
+            && !on_resize_edge
+            && !self.resizing_sidebar
+            && !self.resizing_split
+            && self.dragging_tab.is_none()
+            && !any_down
+        {
+            self.top_bar_open = true;
+            self.top_bar_left_at = None;
+            self.top_bar_opened_at = Some(Instant::now());
+            ctx.request_repaint();
+        }
+
+        self.handle_shortcuts(ctx, frame, is_maximized);
+        self.drain_events(ctx, frame);
+
+        // True edge-to-edge HTML5 video fullscreen (YouTube, Netflix, Twitch, etc.)
+        if let Some(fs_id) = self.fullscreen_tab {
+            configure_fullscreen_window_frame(frame);
+            let ppp = ctx.pixels_per_point();
+            let full_rect = ContentRect::from_logical(
+                screen.min.x,
+                screen.min.y,
+                screen.width(),
+                screen.height(),
+                ppp,
+            );
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(0))
+                .show(ctx, |_ui| {});
+            self.last_pane_rect = full_rect;
+            self.engine.sync_fullscreen_pane(fs_id, frame, full_rect);
+            return;
+        }
+
+        if self.last_suspend_check.elapsed() >= Duration::from_secs(30) {
+            self.last_suspend_check = Instant::now();
+            self.run_idle_suspension(false);
+        }
+
+        let p = theme::palette(self.state.theme, self.state.accent);
+        let focused_id = self.focused_tab_id();
+        let (can_back, can_fwd, current_url) = self
+            .tab_index(focused_id)
+            .map(|i| {
+                let t = &self.state.tabs[i];
+                (t.can_go_back(), t.can_go_forward(), t.url.clone())
+            })
+            .unwrap_or((false, false, "vane://newtab".to_string()));
+
+        // Thin top-bezel drag outside top-center search trigger
+        let margin_top: i8 = if is_maximized { 4 } else { 8 };
+        if !is_maximized
+            && !on_resize_edge
+            && !self.resizing_sidebar
+            && !self.resizing_split
+            && !self.top_bar_open
+            && self.dragging_tab.is_none()
+        {
+            if let Some(pos) = hover_pos {
+                if pos.y > screen.min.y + 4.0
+                    && pos.y <= screen.min.y + margin_top as f32
+                    && !in_top_center_zone
+                {
+                    if double_clicked {
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                    } else if primary_pressed {
+                        self.begin_drag(frame);
+                    }
+                }
+            }
+        }
+
+        // Unified seamless Arc-tinted left sidebar + 6px splitter (crisp 1-frame switch, zero WebView2 tearing)
+        if sidebar_visible {
+            let active_w = self.state.sidebar_width.clamp(220.0, 360.0);
+            egui::SidePanel::left("arc_sidebar")
+                .resizable(false)
+                .exact_width(active_w)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(p.frame_bg).inner_margin(egui::Margin {
+                    left: 11,
+                    right: 7,
+                    top: 10,
+                    bottom: 9,
+                }))
+                .show(ctx, |ui| {
+                    self.draw_sidebar(
+                        ui,
+                        ctx,
+                        p,
+                        frame,
+                        focused_id,
+                        &current_url,
+                        can_back,
+                        can_fwd,
+                        is_maximized,
+                        on_resize_edge,
+                    );
+                });
+
+            egui::SidePanel::left("sidebar_splitter")
+                .resizable(false)
+                .exact_width(6.0)
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.frame_bg)
+                        .inner_margin(egui::Margin::same(0)),
+                )
+                .show(ctx, |ui| {
+                    let s_rect = ui.available_rect_before_wrap();
+                    let s_resp = ui.allocate_rect(s_rect, egui::Sense::click_and_drag());
+                    let hov_t = motion::hover_t(
+                        ctx,
+                        egui::Id::new("splitter_hov"),
+                        s_resp.hovered() || self.resizing_sidebar,
+                    );
+                    if s_resp.hovered() || self.resizing_sidebar {
+                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if hov_t > 0.01 {
+                        let cx = s_rect.center().x;
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(cx, s_rect.min.y + 14.0),
+                                egui::pos2(cx, s_rect.max.y - 14.0),
+                            ],
+                            egui::Stroke::new(2.0_f32, p.accent.gamma_multiply(hov_t)),
+                        );
+                    }
+                    if !on_resize_edge && s_resp.is_pointer_button_down_on() && primary_pressed {
+                        self.resizing_sidebar = true;
+                    }
+                });
+        } else {
+            // 40px collapsed Arc rail with responsive caption buttons, tap-to-maximize grip square, and lower '...' popup button
+            egui::SidePanel::left("sidebar_rail")
+                .resizable(false)
+                .exact_width(40.0)
+                .show_separator_line(false)
+                .frame(egui::Frame::new().fill(p.frame_bg).inner_margin(egui::Margin {
+                    left: 5,
+                    right: 5,
+                    top: 10,
+                    bottom: 12,
+                }))
+                .show(ctx, |ui| {
+                    let mut hover_sidebar_logo = false;
+                    let mut tab_zone_bottom = screen.min.y + 128.0;
+
+                    ui.vertical_centered(|ui| {
+                        ui.spacing_mut().item_spacing.y = 5.0;
+                        let sb_resp = draw_nav_icon_btn(
+                            ui,
+                            NavIcon::Sidebar,
+                            true,
+                            self.rail_tabs_hover,
+                            p,
+                            None,
+                        );
+                        hover_sidebar_logo = sb_resp.hovered();
+                        if sb_resp.clicked() {
+                            self.state.sidebar_open = true;
+                            self.rail_tabs_hover = false;
+                            self.rail_tabs_left_at = None;
+                            self.rail_more_open = false;
+                            self.persist();
+                        }
+                        if draw_nav_icon_btn(ui, NavIcon::Back, can_back, false, p, None).clicked()
+                        {
+                            self.go_back(focused_id, frame);
+                        }
+                        if draw_nav_icon_btn(ui, NavIcon::Forward, can_fwd, false, p, None)
+                            .clicked()
+                        {
+                            self.go_forward(focused_id, frame);
+                        }
+                        if draw_nav_icon_btn(ui, NavIcon::Reload, true, false, p, None).clicked() {
+                            let data = self.build_internal_data();
+                            self.engine.reload(focused_id, &current_url, &data);
+                        }
+
+                        // Pin bottom toolbar box to exact bottom of rail so animating tabs never shift it
+                        let rail_area = ui.available_rect_before_wrap();
+                        let lower_box_h = 28.0 + 6.0 + 28.0 * 3.0 + 5.0 * 2.0 + 4.0;
+                        let lower_top = (rail_area.max.y - lower_box_h).max(rail_area.min.y + 44.0);
+                        let rail_t = motion::snappy_pop_t(
+                            ctx,
+                            egui::Id::new("rail_tabs_anim"),
+                            self.rail_tabs_hover,
+                        );
+                        let mut grip_top = rail_area.min.y;
+                        if rail_t > 0.02 {
+                            ui.add_space(4.0);
+                            let (dr, _) = ui
+                                .allocate_exact_size(egui::vec2(20.0, 1.0), egui::Sense::hover());
+                            ui.painter().line_segment(
+                                [
+                                    egui::pos2(dr.min.x, dr.center().y),
+                                    egui::pos2(dr.max.x, dr.center().y),
+                                ],
+                                egui::Stroke::new(1.0_f32, p.hairline.gamma_multiply(rail_t)),
+                            );
+                            ui.add_space(4.0);
+
+                            let max_tabs_space = (lower_top - ui.cursor().min.y - 84.0).max(0.0);
+                            let max_rail_tabs = ((max_tabs_space / 31.0).floor() as usize).min(6);
+                            let mut rail_switch: Option<u64> = None;
+                            let mut rail_close: Option<u64> = None;
+                            let mut rail_new_tab = false;
+
+                            let rail_tabs: Vec<(u64, String, String, bool, bool)> = self
+                                .state
+                                .tabs
+                                .iter()
+                                .take(max_rail_tabs)
+                                .map(|t| (t.id, t.title.clone(), t.url.clone(), t.loading, t.is_private))
+                                .collect();
+
+                            for (tid, t_title, t_url, t_loading, t_private) in &rail_tabs {
+                                let tid = *tid;
+                                let is_active = tid == focused_id;
+                                let (t_rect, t_resp) = ui.allocate_exact_size(
+                                    egui::vec2(28.0, 26.0),
+                                    egui::Sense::click(),
+                                );
+                                tab_zone_bottom = tab_zone_bottom.max(t_rect.max.y);
+                                let slide_rect =
+                                    t_rect.translate(egui::vec2(0.0, (1.0 - rail_t) * -4.0));
+                                let mini_close_r = egui::Rect::from_center_size(
+                                    egui::pos2(slide_rect.max.x - 1.5, slide_rect.min.y + 1.5),
+                                    egui::vec2(12.0, 12.0),
+                                );
+                                let mc_resp = ui.interact(
+                                    mini_close_r,
+                                    ui.id().with(("rail_tab_close", tid)),
+                                    egui::Sense::click(),
+                                );
+                                let r_ht = motion::snappy_hover_t(
+                                    ctx,
+                                    t_resp.id.with("rail_tab_h"),
+                                    t_resp.hovered() || mc_resp.hovered() || is_active,
+                                );
+                                let fill = if is_active {
+                                    p.surface_active
+                                } else {
+                                    lerp_color(p.surface, p.surface_hover, r_ht)
+                                }
+                                .gamma_multiply(rail_t);
+                                let border = if is_active {
+                                    p.accent
+                                } else {
+                                    lerp_color(p.border, p.accent.gamma_multiply(0.5), r_ht)
+                                }
+                                .gamma_multiply(rail_t);
+                                paint_elevated_pill(
+                                    ui.painter(),
+                                    slide_rect,
+                                    7.0,
+                                    fill,
+                                    border,
+                                    if is_active { rail_t * 0.4 } else { 0.0 },
+                                );
+
+                                let is_real_loading = *t_loading
+                                    && !is_vane_url(t_url)
+                                    && !t_url.starts_with("chrome-extension://");
+                                if is_real_loading {
+                                    ui.painter().circle_filled(
+                                        slide_rect.center(),
+                                        3.0,
+                                        p.accent.gamma_multiply(rail_t),
+                                    );
+                                } else {
+                                    paint_real_favicon(
+                                        ui.painter(),
+                                        slide_rect.center(),
+                                        16.0,
+                                        t_url,
+                                        *t_private,
+                                        &self.favicon_textures,
+                                        &self.favicon_loader,
+                                        &mut self.favicon_requested,
+                                        p,
+                                    );
+                                }
+
+                                // Mini close 'x' button on top-right of active/hovered rail tab
+                                if is_active || t_resp.hovered() || mc_resp.hovered() {
+                                    ui.painter().circle_filled(
+                                        mini_close_r.center(),
+                                        5.8,
+                                        if mc_resp.hovered() {
+                                            p.close_hover
+                                        } else {
+                                            p.surface_elevated
+                                        },
+                                    );
+                                    ui.painter().circle_stroke(
+                                        mini_close_r.center(),
+                                        5.8,
+                                        egui::Stroke::new(0.9_f32, p.border),
+                                    );
+                                    draw_close_x(
+                                        ui.painter(),
+                                        mini_close_r.center(),
+                                        2.3,
+                                        if mc_resp.hovered() {
+                                            egui::Color32::WHITE
+                                        } else {
+                                            p.ink_muted
+                                        },
+                                    );
+                                }
+                                let t_resp = t_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(t_title);
+                                if mc_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text("Close tab")
+                                    .clicked()
+                                {
+                                    rail_close = Some(tid);
+                                } else if t_resp.secondary_clicked() {
+                                    // Unclipped floating action/context menu outside the 40px rail
+                                    let root_origin = ctx
+                                        .input(|i| i.viewport().inner_rect)
+                                        .map(|r| r.min)
+                                        .unwrap_or(egui::pos2(120.0, 80.0));
+                                    let pos = egui::pos2(
+                                        root_origin.x + 48.0,
+                                        root_origin.y + slide_rect.min.y,
+                                    );
+                                    self.close_transient_overlays();
+                                    self.tab_action_menu = Some((tid, pos));
+                                    self.tab_action_opened_at = Some(Instant::now());
+                                    self.tab_action_was_focused = false;
+                                } else if t_resp.clicked() {
+                                    if tid == focused_id {
+                                        let root_origin = ctx
+                                            .input(|i| i.viewport().inner_rect)
+                                            .map(|r| r.min)
+                                            .unwrap_or(egui::pos2(120.0, 80.0));
+                                        let pos = egui::pos2(
+                                            root_origin.x + 48.0,
+                                            root_origin.y + slide_rect.min.y,
+                                        );
+                                        if self.tab_action_menu.as_ref().is_some_and(|(id, _)| *id == tid)
+                                        {
+                                            self.tab_action_menu = None;
+                                        } else {
+                                            self.close_transient_overlays();
+                                            self.tab_action_menu = Some((tid, pos));
+                                            self.tab_action_opened_at = Some(Instant::now());
+                                            self.tab_action_was_focused = false;
+                                        }
+                                    } else {
+                                        rail_switch = Some(tid);
+                                    }
+                                }
+                            }
+
+                            // Quick '+' New Tab button directly below tabs in hover mode
+                            let (plus_rect, plus_resp) = ui.allocate_exact_size(
+                                egui::vec2(28.0, 26.0),
+                                egui::Sense::click(),
+                            );
+                            tab_zone_bottom = tab_zone_bottom.max(plus_rect.max.y);
+                            let plus_slide =
+                                plus_rect.translate(egui::vec2(0.0, (1.0 - rail_t) * -4.0));
+                            let plus_hov = motion::snappy_hover_t(
+                                ctx,
+                                plus_resp.id.with("rail_plus_hov"),
+                                plus_resp.hovered(),
+                            );
+                            if plus_hov > 0.01 {
+                                ui.painter().rect_filled(
+                                    plus_slide,
+                                    7.0,
+                                    p.surface_hover.gamma_multiply(rail_t * plus_hov),
+                                );
+                            }
+                            ui.painter().rect_stroke(
+                                plus_slide,
+                                7.0,
+                                egui::Stroke::new(
+                                    1.0_f32,
+                                    lerp_color(p.border, p.accent, plus_hov * 0.7)
+                                        .gamma_multiply(rail_t),
+                                ),
+                                egui::StrokeKind::Inside,
+                            );
+                            draw_plus_icon(
+                                ui.painter(),
+                                plus_slide.center(),
+                                4.5,
+                                lerp_color(p.ink_muted, p.accent, plus_hov)
+                                    .gamma_multiply(rail_t),
+                            );
+                            if plus_resp
+                                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                .on_hover_text("New Tab (Ctrl+T)")
+                                .clicked()
+                            {
+                                rail_new_tab = true;
+                            }
+
+                            if rail_new_tab {
+                                let id = self.open_new_tab("vane://newtab", true);
+                                self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                            }
+                            if let Some(id) = rail_close {
+                                self.close_tab(id);
+                            } else if let Some(id) = rail_switch {
+                                self.switch_to_tab(id);
+                                self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                            }
+                            grip_top = ui.cursor().min.y;
+                        }
+
+                        // Middle 3-dot drag pill: supports drag (3.5px threshold), double-click maximize, & first-launch click!
+                        let free_h = (lower_top - grip_top).max(36.0);
+                        let grip_area = egui::Rect::from_min_max(
+                            egui::pos2(rail_area.min.x, grip_top + 6.0),
+                            egui::pos2(rail_area.max.x, (lower_top - 6.0).max(grip_top + 36.0)),
+                        );
+                        let pill_h = free_h.clamp(48.0, 58.0);
+                        let grip_rect =
+                            egui::Rect::from_center_size(grip_area.center(), egui::vec2(32.0, pill_h));
+                        let grip_resp = ui.interact(
+                            grip_rect,
+                            egui::Id::new("rail_center_grip_square"),
+                            egui::Sense::click_and_drag(),
+                        );
+                        let pointer_in_grip = hover_pos.is_some_and(|pt| grip_rect.contains(pt));
+                        let grip_t = motion::snappy_hover_t(
+                            ctx,
+                            egui::Id::new("rail_grip_hov"),
+                            grip_resp.hovered() || grip_resp.is_pointer_button_down_on(),
+                        );
+                        if grip_resp.is_pointer_button_down_on() {
+                            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                        } else if grip_resp.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                        }
+                        if grip_t > 0.01 {
+                            ui.painter().rect_filled(
+                                grip_rect,
+                                9.0,
+                                lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, grip_t),
+                            );
+                        }
+                        let grip_color = lerp_color(p.border, p.ink_muted, grip_t);
+                        let gc = grip_rect.center();
+                        for dy in [-8.0_f32, 0.0, 8.0] {
+                            ui.painter().circle_filled(
+                                egui::pos2(gc.x, gc.y + dy),
+                                1.75,
+                                grip_color,
+                            );
+                        }
+                        if primary_pressed && (grip_resp.is_pointer_button_down_on() || pointer_in_grip) {
+                            focus_native_window(frame);
+                            let is_dbl = grip_resp.double_clicked()
+                                || self
+                                    .grip_last_click_at
+                                    .is_some_and(|t| t.elapsed() <= Duration::from_millis(380));
+                            if is_dbl {
+                                self.grip_press_origin = None;
+                                self.grip_drag_triggered = false;
+                                self.grip_last_click_at = None;
+                                ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                            } else {
+                                self.grip_last_click_at = Some(Instant::now());
+                                self.grip_press_origin = hover_pos;
+                                self.grip_drag_triggered = false;
+                            }
+                        } else if grip_resp.double_clicked() {
+                            self.grip_press_origin = None;
+                            self.grip_drag_triggered = false;
+                            self.grip_last_click_at = None;
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                        } else if any_down && !self.grip_drag_triggered {
+                            if let (Some(origin), Some(cur)) = (self.grip_press_origin, hover_pos) {
+                                if cur.distance(origin) >= 3.5 {
+                                    self.grip_drag_triggered = true;
+                                    self.grip_press_origin = None;
+                                    self.grip_last_click_at = None;
+                                    self.begin_drag(frame);
+                                }
+                            }
+                        }
+
+                        // Fixed bottom toolbar box anchored flush to rail bottom (+ compact media button when playing)
+                        let rail_media = if self.state.show_media_pill {
+                            self.active_media_tab()
+                        } else {
+                            None
+                        };
+                        let lower_rect = egui::Rect::from_min_max(
+                            egui::pos2(rail_area.min.x, lower_top - if rail_media.is_some() { 34.0 } else { 0.0 }),
+                            rail_area.max,
+                        );
+                        let lower_builder = egui::UiBuilder::new().max_rect(lower_rect);
+                        ui.scope_builder(lower_builder, |ui| {
+                            ui.vertical_centered(|ui| {
+                                ui.spacing_mut().item_spacing.y = 5.0;
+                                if let Some((mtab_id, minfo)) = rail_media {
+                                    let (mr, mresp) = ui.allocate_exact_size(
+                                        egui::vec2(28.0, 28.0),
+                                        egui::Sense::click(),
+                                    );
+                                    if mresp.hovered() {
+                                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    ui.painter().rect_filled(
+                                        mr,
+                                        8.0,
+                                        if minfo.playing {
+                                            p.accent_soft
+                                        } else {
+                                            p.surface_hover
+                                        },
+                                    );
+                                    ui.painter().rect_stroke(
+                                        mr,
+                                        8.0,
+                                        egui::Stroke::new(
+                                            1.0_f32,
+                                            if minfo.playing { p.accent } else { p.border },
+                                        ),
+                                        egui::StrokeKind::Inside,
+                                    );
+                                    let ic = if minfo.playing { p.accent } else { p.ink_muted };
+                                    if minfo.playing {
+                                        draw_pause_icon(ui.painter(), mr.center(), ic);
+                                    } else {
+                                        draw_play_icon(ui.painter(), mr.center(), ic);
+                                    }
+                                    let mresp = mresp.on_hover_text(format!(
+                                        "{}\nClick: Play/Pause · Right-click: PiP",
+                                        strip_title_badge(&minfo.title)
+                                    ));
+                                    if mresp.secondary_clicked() {
+                                        self.engine.media_toggle_pip(mtab_id);
+                                    } else if mresp.clicked() {
+                                        self.engine.media_toggle_play(mtab_id);
+                                    }
+                                }
+                                let (more_r, more_resp) = ui.allocate_exact_size(
+                                    egui::vec2(28.0, 28.0),
+                                    egui::Sense::click(),
+                                );
+                                if more_resp.hovered() {
+                                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                let mt = motion::snappy_hover_t(
+                                    ctx,
+                                    egui::Id::new("rail_more_hov"),
+                                    more_resp.hovered() || self.rail_more_open,
+                                );
+                                if mt > 0.01 {
+                                    ui.painter().rect_filled(
+                                        more_r,
+                                        8.0,
+                                        lerp_color(
+                                            egui::Color32::TRANSPARENT,
+                                            if self.rail_more_open {
+                                                p.surface_active
+                                            } else {
+                                                p.surface_hover
+                                            },
+                                            mt,
+                                        ),
+                                    );
+                                }
+                                draw_more_dots_icon(
+                                    ui.painter(),
+                                    more_r.center(),
+                                    if self.rail_more_open {
+                                        p.accent
+                                    } else {
+                                        lerp_color(p.ink_muted, p.ink, mt)
+                                    },
+                                );
+                                if more_resp.clicked() {
+                                    let next = !self.rail_more_open;
+                                    self.close_transient_overlays();
+                                    self.rail_more_open = next;
+                                    if next {
+                                        self.popover_opened_at = Some(Instant::now());
+                                        self.popover_was_focused = false;
+                                    }
+                                }
+
+                                ui.add_space(1.0);
+
+                                if draw_win_caption_btn(ui, WinBtn::Minimize, 30.0, 28.0, p)
+                                    .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                                }
+                                if draw_win_caption_btn(
+                                    ui,
+                                    WinBtn::Maximize { is_maximized },
+                                    30.0,
+                                    28.0,
+                                    p,
+                                )
+                                .clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(
+                                        !is_maximized,
+                                    ));
+                                }
+                                if draw_win_caption_btn(ui, WinBtn::Close, 30.0, 28.0, p).clicked()
+                                {
+                                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                                }
+                            });
+                        });
+                    });
+
+                    if hover_sidebar_logo || self.tab_action_menu.is_some() {
+                        self.rail_tabs_hover = true;
+                        self.rail_tabs_left_at = None;
+                    } else if self.rail_tabs_hover {
+                        let in_rail_tabs = hover_pos.is_some_and(|pos| {
+                            pos.x <= screen.min.x + 42.0 && pos.y <= tab_zone_bottom + 8.0
+                        });
+                        if in_rail_tabs {
+                            self.rail_tabs_left_at = None;
+                        } else {
+                            let started = self.rail_tabs_left_at.get_or_insert_with(Instant::now);
+                            if started.elapsed() >= Duration::from_millis(100) {
+                                self.rail_tabs_hover = false;
+                                self.rail_tabs_left_at = None;
+                                ctx.request_repaint();
+                            } else {
+                                ctx.request_repaint_after(Duration::from_millis(50));
+                            }
+                        }
+                    }
+                });
+        }
+
+        // Framed full-height WebView2 viewport on seamless Arc frame_bg
+        let mut visible_panes: Vec<(u64, ContentRect)> = Vec::new();
+        let mut retry_tab: Option<u64> = None;
+        let mut home_tab: Option<u64> = None;
+
+        let margin_right: i8 = if is_maximized { 4 } else { 8 };
+        let margin_bottom: i8 = if is_maximized { 4 } else { 8 };
+
+        egui::CentralPanel::default()
+            .frame(egui::Frame::new().fill(p.frame_bg).inner_margin(egui::Margin {
+                left: 0,
+                right: margin_right,
+                top: margin_top,
+                bottom: margin_bottom,
+            }))
+            .show(ctx, |ui| {
+                if let Some((msg, is_err)) = self.notice.clone() {
+                    let accent = if is_err { p.error } else { p.warning };
+                    let nr = egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        egui::vec2(ui.available_width(), 28.0),
+                    );
+                    paint_elevated_pill(
+                        ui.painter(),
+                        nr,
+                        8.0,
+                        p.surface_elevated,
+                        accent.gamma_multiply(0.55),
+                        0.4,
+                    );
+                    ui.horizontal(|ui| {
+                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new(msg).size(12.0).color(accent));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.add_space(8.0);
+                            if ui.small_button("Dismiss").clicked() {
+                                self.notice = None;
+                            }
+                        });
+                    });
+                    ui.add_space(6.0);
+                }
+
+                let avail = ui.available_rect_before_wrap();
+                self.last_viewport_logical_rect = avail;
+                let ppp = ctx.pixels_per_point();
+
+                if self.state.split_view.enabled {
+                    let primary_id = self.state.active_tab_id;
+                    let sec_id = self.state.split_view.secondary_tab_id;
+                    let gutter = 12.0_f32;
+                    let header_h = 32.0_f32;
+                    let ratio = self.state.split_ratio.clamp(0.25, 0.75);
+                    let left_w = ((avail.width() - gutter) * ratio).round().max(120.0);
+                    let right_w = (avail.width() - gutter - left_w).max(120.0);
+
+                    let left_outer =
+                        egui::Rect::from_min_size(avail.min, egui::vec2(left_w, avail.height()));
+                    let div_rect = egui::Rect::from_min_size(
+                        egui::pos2(left_outer.max.x, avail.min.y),
+                        egui::vec2(gutter, avail.height()),
+                    );
+                    let right_outer = egui::Rect::from_min_size(
+                        egui::pos2(div_rect.max.x, avail.min.y),
+                        egui::vec2(right_w, avail.height()),
+                    );
+
+                    let left_focused = self.state.split_view.focused_pane == PaneFocus::Primary;
+                    let right_focused = self.state.split_view.focused_pane == PaneFocus::Secondary;
+                    let mut do_swap = false;
+                    let mut close_pane: Option<PaneFocus> = None;
+
+                    ui.painter().rect_filled(left_outer, 10.0, p.canvas);
+                    let left_header = egui::Rect::from_min_size(
+                        egui::pos2(left_outer.min.x + 1.0, left_outer.min.y + 1.0),
+                        egui::vec2((left_w - 2.0).max(40.0), header_h),
+                    );
+                    self.draw_pane_header(
+                        ui,
+                        p,
+                        left_header,
+                        primary_id,
+                        PaneFocus::Primary,
+                        true,
+                        &mut do_swap,
+                        &mut close_pane,
+                    );
+                    let left_body = egui::Rect::from_min_size(
+                        egui::pos2(left_outer.min.x + 1.0, left_header.max.y),
+                        egui::vec2(
+                            (left_w - 2.0).max(40.0),
+                            (avail.height() - header_h - 2.0).max(40.0),
+                        ),
+                    );
+                    ui.painter().rect_filled(left_body, 0.0, p.canvas);
+                    self.render_pane(
+                        ui,
+                        frame,
+                        p,
+                        ppp,
+                        primary_id,
+                        left_body,
+                        left_focused,
+                        &mut visible_panes,
+                        &mut retry_tab,
+                        &mut home_tab,
+                    );
+                    ui.painter().rect_stroke(
+                        left_outer,
+                        10.0,
+                        egui::Stroke::new(
+                            if left_focused { 1.25_f32 } else { 1.0_f32 },
+                            if left_focused {
+                                lerp_color(p.border, p.accent, 0.45)
+                            } else {
+                                p.border
+                            },
+                        ),
+                        egui::StrokeKind::Inside,
+                    );
+
+                    // Calm minimal center resize handle
+                    let div_resp = ui
+                        .interact(
+                            div_rect,
+                            egui::Id::new("split_center_divider"),
+                            egui::Sense::click_and_drag(),
+                        )
+                        .on_hover_text("Drag to resize · Double-click to reset");
+                    if div_resp.hovered() || self.resizing_split {
+                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if div_resp.double_clicked() {
+                        self.state.split_ratio = 0.5;
+                        self.persist();
+                    } else if div_resp.is_pointer_button_down_on() && primary_pressed {
+                        self.resizing_split = true;
+                    }
+
+                    let div_ht = motion::hover_t(
+                        ctx,
+                        egui::Id::new("split_div_hov"),
+                        div_resp.hovered() || self.resizing_split,
+                    );
+                    if div_ht > 0.01 {
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(div_rect.center().x, div_rect.min.y + 12.0),
+                                egui::pos2(div_rect.center().x, div_rect.max.y - 12.0),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.accent.gamma_multiply(div_ht * 0.30)),
+                        );
+                    }
+                    let grab_h = 38.0 + 18.0 * div_ht;
+                    let grab_rect =
+                        egui::Rect::from_center_size(div_rect.center(), egui::vec2(5.0, grab_h));
+                    let grab_col = lerp_color(
+                        lerp_color(p.border, p.ink_muted, 0.25),
+                        p.accent,
+                        div_ht,
+                    );
+                    ui.painter().rect_filled(grab_rect, 2.5, grab_col);
+                    if self.resizing_split {
+                        let pct_l = (ratio * 100.0).round() as i32;
+                        let pct_r = 100 - pct_l;
+                        let badge = egui::Rect::from_center_size(
+                            egui::pos2(div_rect.center().x, div_rect.min.y + 48.0),
+                            egui::vec2(76.0, 24.0),
+                        );
+                        paint_elevated_pill(
+                            ui.painter(),
+                            badge,
+                            12.0,
+                            p.surface_elevated,
+                            p.accent,
+                            0.65,
+                        );
+                        ui.painter().text(
+                            badge.center(),
+                            egui::Align2::CENTER_CENTER,
+                            format!("{pct_l}% / {pct_r}%"),
+                            egui::FontId::proportional(11.0),
+                            p.ink,
+                        );
+                    }
+
+                    if let Some(sid) = sec_id {
+                        ui.painter().rect_filled(right_outer, 10.0, p.canvas);
+                        let right_header = egui::Rect::from_min_size(
+                            egui::pos2(right_outer.min.x + 1.0, right_outer.min.y + 1.0),
+                            egui::vec2((right_w - 2.0).max(40.0), header_h),
+                        );
+                        self.draw_pane_header(
+                            ui,
+                            p,
+                            right_header,
+                            sid,
+                            PaneFocus::Secondary,
+                            false,
+                            &mut do_swap,
+                            &mut close_pane,
+                        );
+                        let right_body = egui::Rect::from_min_size(
+                            egui::pos2(right_outer.min.x + 1.0, right_header.max.y),
+                            egui::vec2(
+                                (right_w - 2.0).max(40.0),
+                                (avail.height() - header_h - 2.0).max(40.0),
+                            ),
+                        );
+                        ui.painter().rect_filled(right_body, 0.0, p.canvas);
+                        self.render_pane(
+                            ui,
+                            frame,
+                            p,
+                            ppp,
+                            sid,
+                            right_body,
+                            right_focused,
+                            &mut visible_panes,
+                            &mut retry_tab,
+                            &mut home_tab,
+                        );
+                        ui.painter().rect_stroke(
+                            right_outer,
+                            10.0,
+                            egui::Stroke::new(
+                                if right_focused { 1.25_f32 } else { 1.0_f32 },
+                                if right_focused {
+                                    lerp_color(p.border, p.accent, 0.45)
+                                } else {
+                                    p.border
+                                },
+                            ),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+
+                    if do_swap {
+                        self.swap_split_panes();
+                    }
+                    if let Some(closed) = close_pane {
+                        let survivor = if closed == PaneFocus::Primary {
+                            sec_id.unwrap_or(primary_id)
+                        } else {
+                            primary_id
+                        };
+                        self.unlink_split_pair(survivor);
+                    }
+                } else {
+                    ui.painter().rect_stroke(
+                        avail,
+                        10.0,
+                        egui::Stroke::new(1.0_f32, p.border),
+                        egui::StrokeKind::Inside,
+                    );
+                    let inner = avail.shrink(1.0);
+                    ui.painter().rect_filled(inner, 0.0, p.canvas);
+                    self.render_pane(
+                        ui,
+                        frame,
+                        p,
+                        ppp,
+                        self.state.active_tab_id,
+                        inner,
+                        true,
+                        &mut visible_panes,
+                        &mut retry_tab,
+                        &mut home_tab,
+                    );
+                }
+            });
+
+        // Floating `...` Popover Menu (expanded sidebar)
+        self.render_more_menu_area(ctx, p, frame, focused_id);
+
+        // Floating transparent popover for collapsed rail '...' button
+        if self.rail_more_open {
+            self.render_rail_more_viewport(ctx, p, frame, focused_id);
+        }
+
+        // Transparent floating split-drop overlay + webpage blur when dragging a tab
+        let dragging_active = self.dragging_tab.as_ref().is_some_and(|d| d.active);
+        if dragging_active {
+            self.set_drag_blur(Some(self.state.active_tab_id));
+            self.render_split_drop_overlay(ctx, p, frame, any_down);
+        } else {
+            self.set_drag_blur(None);
+        }
+
+        // Floating opaque top-center search bar with History & Live Suggestions
+        self.render_top_search_viewport(
+            ctx,
+            p,
+            frame,
+            focused_id,
+            &current_url,
+            content_left,
+            content_right,
+            content_w,
+            in_top_center_zone,
+        );
+
+        // Floating opaque suggestions dropdown for the sidebar address bar
+        self.render_sidebar_suggestions_viewport(ctx, p, frame, focused_id, sidebar_visible);
+
+        // Safari / Arc-style History Popover viewport
+        if self.history_popover_open {
+            self.render_history_popover_viewport(
+                ctx,
+                p,
+                frame,
+                focused_id,
+                sidebar_visible,
+                sidebar_w,
+            );
+        }
+
+        // Downloads Popover viewport
+        if self.downloads_popover_open {
+            self.render_downloads_popover_viewport(ctx, p, frame, sidebar_visible, sidebar_w);
+        }
+
+        // Plugins Popover viewport
+        if self.plugins_popover_open {
+            self.render_plugins_popover_viewport(
+                ctx,
+                p,
+                frame,
+                focused_id,
+                sidebar_visible,
+                sidebar_w,
+            );
+        }
+
+        // Active-tab click custom action menu viewport
+        self.render_tab_action_menu_viewport(ctx, p, frame, sidebar_visible, sidebar_w);
+
+        // Ctrl+Space Universal / Contextual Active-Site Search Launcher (keeps animating on close)
+        self.render_quick_search_viewport(ctx, p, frame, focused_id, &current_url);
+
+        // Webpage right-click context menu viewport
+        self.render_context_menu_viewport(ctx, p, frame);
+
+        // Floating Download Notification Bar (bottom-right of webpage viewport)
+        self.render_download_toast_viewport(ctx, p, frame);
+
+        // Proper Chrome/Edge/Safari-grade dedicated Settings Window
+        if self.settings_window_open {
+            self.render_settings_window_viewport(ctx, p, frame, focused_id);
+        }
+
+        // Foreground: subtle expanding top-center handle + crisp outer window border + drag ghost pill
+        let fg_painter = ctx.layer_painter(egui::LayerId::new(
+            egui::Order::Foreground,
+            egui::Id::new("vane_fg_overlays"),
+        ));
+
+        if !self.top_bar_open && !self.quick_search_open {
+            let handle_t = motion::hover_t(ctx, egui::Id::new("top_handle_anim"), in_top_center_zone);
+            let cx = (content_left + content_right) * 0.5;
+            let hw = 48.0 + handle_t * 28.0;
+            let handle = egui::Rect::from_center_size(
+                egui::pos2(cx, screen.min.y + 4.5),
+                egui::vec2(hw, 3.2),
+            );
+            fg_painter.rect_filled(handle, 2.0, lerp_color(p.border, p.accent, handle_t));
+        }
+
+        // Bottom-left compact pill showing active webpage loading state
+        self.render_loading_status_pill_viewport(ctx, p, frame, focused_id);
+
+        if let Some(drag) = &self.dragging_tab {
+            if drag.active {
+                if let Some(pos) = hover_pos {
+                    let title = self
+                        .tab_index(drag.tab_id)
+                        .map(|i| self.state.tabs[i].title.clone())
+                        .unwrap_or_else(|| "Tab".to_string());
+                    let ghost = egui::Rect::from_center_size(
+                        pos + egui::vec2(10.0, -6.0),
+                        egui::vec2(162.0, 32.0),
+                    );
+                    paint_elevated_pill(
+                        &fg_painter,
+                        ghost,
+                        10.0,
+                        p.surface_active.gamma_multiply(0.96),
+                        p.accent,
+                        0.9,
+                    );
+                    let label = if drag.split_drop_side == Some(SplitDropSide::Left) {
+                        "Split Left".to_string()
+                    } else if drag.split_drop_side == Some(SplitDropSide::Right) {
+                        "Split Right".to_string()
+                    } else if drag.split_target.is_some() {
+                        format!("Split: {}", truncate_chars(&title, 13))
+                    } else if drag.pin_hover {
+                        format!("Pin: {}", truncate_chars(&title, 15))
+                    } else {
+                        truncate_chars(&title, 19)
+                    };
+                    fg_painter.text(
+                        egui::pos2(ghost.min.x + 12.0, ghost.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        label,
+                        egui::FontId::proportional(12.0),
+                        p.ink,
+                    );
+                }
+            }
+        }
+
+        if !is_maximized {
+            fg_painter.rect_stroke(
+                screen,
+                0.0,
+                egui::Stroke::new(1.0_f32, p.border),
+                egui::StrokeKind::Inside,
+            );
+        }
+
+        if let Some(tid) = retry_tab {
+            self.reload_tab_fresh(tid, frame);
+        }
+        if let Some(tid) = home_tab {
+            self.navigate_tab(tid, "vane://newtab", frame);
+        }
+
+        self.engine
+            .sync_panes_with_mode(&visible_panes, self.resizing_split || self.resizing_sidebar);
+    }
+}
+
+impl VaneApp {
+    #[allow(clippy::too_many_arguments)]
+    fn draw_sidebar(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+        current_url: &str,
+        can_back: bool,
+        can_fwd: bool,
+        is_maximized: bool,
+        on_edge: bool,
+    ) {
+        let inner_w = ui.available_width().max(176.0);
+        let (primary_pressed, any_down, pointer_pos) = ctx.input(|i| {
+            (
+                i.pointer.primary_pressed(),
+                i.pointer.any_down(),
+                i.pointer.hover_pos().or_else(|| i.pointer.interact_pos()),
+            )
+        });
+
+        // Top row: Back / Forward / Reload / Collapse | drag area | Windows Min/Max/Close
+        ui.allocate_ui_with_layout(
+            egui::vec2(inner_w, 28.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing = egui::vec2(2.0, 0.0);
+
+                if draw_nav_icon_btn(ui, NavIcon::Back, can_back, false, p, Some("Back")).clicked()
+                {
+                    self.go_back(focused_id, frame);
+                }
+                if draw_nav_icon_btn(ui, NavIcon::Forward, can_fwd, false, p, Some("Forward"))
+                    .clicked()
+                {
+                    self.go_forward(focused_id, frame);
+                }
+                if draw_nav_icon_btn(ui, NavIcon::Reload, true, false, p, Some("Reload (Ctrl+R)"))
+                    .clicked()
+                {
+                    let data = self.build_internal_data();
+                    self.engine.reload(focused_id, current_url, &data);
+                }
+                if draw_nav_icon_btn(
+                    ui,
+                    NavIcon::Sidebar,
+                    true,
+                    false,
+                    p,
+                    Some("Hide sidebar (Ctrl+S)"),
+                )
+                .clicked()
+                {
+                    self.state.sidebar_open = false;
+                    self.rail_tabs_hover = false;
+                    self.rail_tabs_left_at = None;
+                    self.close_transient_overlays();
+                    self.persist();
+                }
+
+                let win_btns_w = 25.0 * 3.0 + 2.0 * 2.0;
+                let drag_w = (ui.available_width() - win_btns_w).max(6.0);
+                let (drag_rect, drag_resp) =
+                    ui.allocate_exact_size(egui::vec2(drag_w, 28.0), egui::Sense::click_and_drag());
+                let dhov = motion::snappy_hover_t(
+                    ctx,
+                    egui::Id::new("sidebar_top_drag_h"),
+                    drag_resp.hovered() || drag_resp.is_pointer_button_down_on(),
+                );
+                if drag_w >= 26.0 {
+                    let dc = drag_rect.center();
+                    let gcol = lerp_color(p.border, p.ink_muted, dhov);
+                    for dx in [-6.0_f32, 0.0, 6.0] {
+                        ui.painter().circle_filled(egui::pos2(dc.x + dx, dc.y), 1.5, gcol);
+                    }
+                }
+                if drag_resp.is_pointer_button_down_on() {
+                    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                } else if drag_resp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::Grab);
+                }
+                let drag_hover_pos = ctx.input(|i| i.pointer.hover_pos());
+                let ptr_in_drag = drag_hover_pos.is_some_and(|pt| drag_rect.contains(pt));
+                if !on_edge && primary_pressed && (drag_resp.is_pointer_button_down_on() || ptr_in_drag) {
+                    focus_native_window(frame);
+                    let is_dbl = drag_resp.double_clicked()
+                        || self
+                            .grip_last_click_at
+                            .is_some_and(|t| t.elapsed() <= Duration::from_millis(380));
+                    if is_dbl {
+                        self.grip_press_origin = None;
+                        self.grip_drag_triggered = false;
+                        self.grip_last_click_at = None;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                    } else {
+                        self.grip_last_click_at = Some(Instant::now());
+                        self.grip_press_origin = drag_hover_pos;
+                        self.grip_drag_triggered = false;
+                    }
+                } else if drag_resp.double_clicked() {
+                    self.grip_press_origin = None;
+                    self.grip_drag_triggered = false;
+                    self.grip_last_click_at = None;
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                } else if !on_edge && any_down && !self.grip_drag_triggered {
+                    if let (Some(origin), Some(cur)) = (self.grip_press_origin, drag_hover_pos) {
+                        if cur.distance(origin) >= 3.5 {
+                            self.grip_drag_triggered = true;
+                            self.grip_press_origin = None;
+                            self.grip_last_click_at = None;
+                            self.begin_drag(frame);
+                        }
+                    }
+                }
+
+                if draw_win_caption_btn(ui, WinBtn::Minimize, 25.0, 24.0, p).clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
+                }
+                if draw_win_caption_btn(ui, WinBtn::Maximize { is_maximized }, 25.0, 24.0, p)
+                    .clicked()
+                {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(!is_maximized));
+                }
+                if draw_win_caption_btn(ui, WinBtn::Close, 25.0, 24.0, p).clicked() {
+                    ctx.send_viewport_cmd(egui::ViewportCommand::Close);
+                }
+            },
+        );
+        ui.add_space(10.0);
+
+        // Liquid Glass Address Bar Pill: Shield + URL Input + History + Star (Private tinted when Incognito!)
+        let focused_is_private = self
+            .tab_index(focused_id)
+            .is_some_and(|i| self.state.tabs[i].is_private);
+        let is_bookmarked = self.state.bookmarks.iter().any(|b| b.url == current_url);
+        let focus_t = motion::snappy_hover_t(ctx, egui::Id::new("addr_focus_t"), self.omnibox_focused);
+        let pill_rect = egui::Rect::from_min_size(ui.cursor().min, egui::vec2(inner_w, 34.0));
+        self.sidebar_addr_rect = pill_rect;
+        let private_tint = egui::Color32::from_rgb(0x6D, 0x56, 0xD6);
+        let pill_border = if focused_is_private {
+            lerp_color(private_tint.gamma_multiply(0.55), private_tint, focus_t)
+        } else {
+            lerp_color(p.border, p.accent, focus_t)
+        };
+        let pill_fill = if focused_is_private {
+            lerp_color(p.surface, private_tint.gamma_multiply(0.16), 0.5 + focus_t * 0.3)
+        } else {
+            lerp_color(p.surface, p.surface_active, focus_t)
+        };
+        paint_elevated_pill(
+            ui.painter(),
+            pill_rect,
+            17.0,
+            pill_fill,
+            pill_border,
+            if self.omnibox_focused { 0.48 } else { 0.14 },
+        );
+
+        let ublock_idx = self.ublock_extension_index();
+        let ublock_on = ublock_idx.is_some_and(|i| self.extensions[i].enabled);
+        let shield_active = if ublock_idx.is_some() {
+            ublock_on
+        } else {
+            self.state.shield.enabled
+        };
+
+        let mut toggle_shield = false;
+        let mut open_history = false;
+        let mut toggle_bm = false;
+
+        ui.allocate_ui_with_layout(
+            egui::vec2(inner_w, 34.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.add_space(7.0);
+                ui.spacing_mut().item_spacing.x = 4.0;
+
+                let show_count = ublock_idx.is_none()
+                    && self.state.shield.enabled
+                    && self.state.total_blocked > 0;
+                let shield_w = if show_count { 28.0 } else { 22.0 };
+                let (sh_rect, sh_resp) =
+                    ui.allocate_exact_size(egui::vec2(shield_w, 22.0), egui::Sense::click());
+                let sh_tip = if ublock_idx.is_some() {
+                    if ublock_on {
+                        "uBlock Origin Lite active (click to pause)".to_string()
+                    } else {
+                        "uBlock Origin Lite paused (click to enable)".to_string()
+                    }
+                } else if self.state.shield.enabled {
+                    format!("Shield on ({} blocked)", self.state.total_blocked)
+                } else {
+                    "Shield off (click to enable)".to_string()
+                };
+                let sh_resp = sh_resp.on_hover_text(sh_tip);
+                if sh_resp.hovered() {
+                    ui.painter().rect_filled(sh_rect, 6.0, p.surface_hover);
+                }
+                let icon_c = egui::pos2(sh_rect.min.x + 10.5, sh_rect.center().y);
+                draw_shield_icon(ui.painter(), icon_c, shield_active, p);
+                if show_count {
+                    let count_str = if self.state.total_blocked > 99 {
+                        "99".to_string()
+                    } else {
+                        self.state.total_blocked.to_string()
+                    };
+                    ui.painter().text(
+                        egui::pos2(sh_rect.max.x - 1.0, sh_rect.center().y + 3.5),
+                        egui::Align2::RIGHT_CENTER,
+                        count_str,
+                        egui::FontId::proportional(8.5),
+                        p.shield_green,
+                    );
+                }
+                if sh_resp.clicked() {
+                    toggle_shield = true;
+                }
+
+                let right_icons_w = 54.0_f32;
+                let text_w = (ui.available_width() - right_icons_w).max(50.0);
+                let resp = ui.add_sized(
+                    [text_w, 22.0],
+                    egui::TextEdit::singleline(&mut self.url_input)
+                        .frame(false)
+                        .clip_text(true)
+                        .hint_text("Search or enter URL"),
+                );
+                if resp.gained_focus() || self.select_omnibox_all {
+                    select_all_text(ctx, resp.id, &self.url_input);
+                    self.select_omnibox_all = false;
+                    self.suggest_dismissed = false;
+                    self.suggest_selected = None;
+                }
+                if resp.clicked() || self.focus_omnibox {
+                    focus_native_window(frame);
+                }
+                self.omnibox_focused = resp.has_focus();
+                if self.focus_omnibox {
+                    resp.request_focus();
+                    self.focus_omnibox = false;
+                }
+                if self.omnibox_focused {
+                    let suggestions = self.collect_suggestions(&self.url_input, focused_id);
+                    let (down, up, esc) = ui.input(|i| {
+                        (
+                            i.key_pressed(egui::Key::ArrowDown),
+                            i.key_pressed(egui::Key::ArrowUp),
+                            i.key_pressed(egui::Key::Escape),
+                        )
+                    });
+                    if esc {
+                        self.suggest_dismissed = true;
+                        self.suggest_selected = None;
+                    } else if down && !suggestions.is_empty() {
+                        self.suggest_dismissed = false;
+                        self.suggest_selected = Some(match self.suggest_selected {
+                            Some(i) => (i + 1) % suggestions.len(),
+                            None => 0,
+                        });
+                    } else if up && !suggestions.is_empty() {
+                        self.suggest_dismissed = false;
+                        self.suggest_selected = Some(match self.suggest_selected {
+                            Some(0) | None => suggestions.len() - 1,
+                            Some(i) => i - 1,
+                        });
+                    }
+                }
+                if (resp.lost_focus() || resp.has_focus())
+                    && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                {
+                    if let Some(sel) = self.suggest_selected {
+                        let suggestions = self.collect_suggestions(&self.url_input, focused_id);
+                        if let Some(item) = suggestions.get(sel) {
+                            self.execute_suggestion(focused_id, item.action.clone(), frame);
+                        } else {
+                            let input = self.url_input.clone();
+                            self.suggest_dismissed = true;
+                            self.navigate_tab(focused_id, &input, frame);
+                        }
+                    } else {
+                        let input = self.url_input.clone();
+                        self.suggest_dismissed = true;
+                        self.navigate_tab(focused_id, &input, frame);
+                    }
+                }
+
+                let (hi_rect, hi_resp) =
+                    ui.allocate_exact_size(egui::vec2(21.0, 21.0), egui::Sense::click());
+                let hi_resp = hi_resp.on_hover_text("History (Ctrl+H)");
+                if hi_resp.hovered() || self.history_popover_open {
+                    ui.painter().rect_filled(hi_rect, 6.0, p.surface_hover);
+                }
+                draw_clock_icon(
+                    ui.painter(),
+                    hi_rect.center(),
+                    5.2,
+                    if self.history_popover_open {
+                        p.accent
+                    } else if hi_resp.hovered() {
+                        p.ink
+                    } else {
+                        p.ink_muted
+                    },
+                );
+                if hi_resp.clicked() {
+                    open_history = true;
+                }
+
+                let (st_rect, st_resp) =
+                    ui.allocate_exact_size(egui::vec2(21.0, 21.0), egui::Sense::click());
+                let st_resp = st_resp.on_hover_text(if is_bookmarked {
+                    "Unpin favorite"
+                } else {
+                    "Pin to favorites"
+                });
+                let star_pop =
+                    motion::spring_back_t(ctx, st_resp.id.with("star_pop"), is_bookmarked);
+                if st_resp.hovered() {
+                    ui.painter().rect_filled(st_rect, 6.0, p.surface_hover);
+                }
+                draw_star_icon(
+                    ui.painter(),
+                    st_rect.center(),
+                    5.4 + star_pop * 0.6,
+                    is_bookmarked,
+                    if is_bookmarked {
+                        p.warning
+                    } else if st_resp.hovered() {
+                        p.ink
+                    } else {
+                        p.ink_muted
+                    },
+                );
+                if st_resp.clicked() {
+                    toggle_bm = true;
+                }
+            },
+        );
+
+        if toggle_shield {
+            self.toggle_shield(focused_id, current_url, frame);
+        }
+        if open_history {
+            self.toggle_history_popover();
+        }
+        if toggle_bm {
+            self.toggle_bookmark_focused();
+        }
+
+        ui.add_space(12.0);
+
+        // Arc-Philosophy Logo-Only Pinned Favorites Grid (4 compact square tiles per row)
+        let favorites: Vec<Bookmark> = self.state.bookmarks.iter().take(8).cloned().collect();
+        let mut fav_nav: Option<String> = None;
+        let mut fav_new_tab: Option<String> = None;
+        let mut fav_split: Option<String> = None;
+        let mut fav_unpin: Option<String> = None;
+        let mut pin_zone_rect = egui::Rect::NOTHING;
+
+        if !favorites.is_empty() || self.dragging_tab.as_ref().is_some_and(|d| d.active) {
+            let gap = 7.0_f32;
+            let cols = 4usize;
+            let tile_w = ((inner_w - gap * (cols as f32 - 1.0)) / cols as f32)
+                .floor()
+                .max(38.0);
+            let tile_h = 40.0_f32;
+            let grid_start = ui.cursor().min;
+
+            let drag_pin_hover = self
+                .dragging_tab
+                .as_ref()
+                .is_some_and(|d| d.active && d.pin_hover);
+            if favorites.is_empty() {
+                let drop_rect =
+                    egui::Rect::from_min_size(grid_start, egui::vec2(inner_w, tile_h));
+                pin_zone_rect = drop_rect;
+                ui.allocate_exact_size(drop_rect.size(), egui::Sense::hover());
+                ui.painter().rect_filled(
+                    drop_rect,
+                    10.0,
+                    if drag_pin_hover {
+                        p.accent_soft
+                    } else {
+                        p.surface
+                    },
+                );
+                ui.painter().rect_stroke(
+                    drop_rect,
+                    10.0,
+                    egui::Stroke::new(1.2_f32, if drag_pin_hover { p.accent } else { p.border }),
+                    egui::StrokeKind::Inside,
+                );
+                ui.painter().text(
+                    drop_rect.center(),
+                    egui::Align2::CENTER_CENTER,
+                    "Drop tab to pin",
+                    egui::FontId::proportional(11.5),
+                    if drag_pin_hover {
+                        p.accent
+                    } else {
+                        p.ink_muted
+                    },
+                );
+            } else {
+                for chunk in favorites.chunks(cols) {
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = gap;
+                        for bm in chunk {
+                            let is_current = bm.url == current_url;
+                            let (tile_rect, resp) = ui.allocate_exact_size(
+                                egui::vec2(tile_w, tile_h),
+                                egui::Sense::click(),
+                            );
+                            pin_zone_rect = if pin_zone_rect == egui::Rect::NOTHING {
+                                tile_rect
+                            } else {
+                                pin_zone_rect.union(tile_rect)
+                            };
+                            let ht = motion::snappy_hover_t(ctx, resp.id.with("pin_h"), resp.hovered());
+                            let lift_rect = tile_rect.translate(egui::vec2(0.0, -ht * 1.4));
+                            let fill = if is_current {
+                                p.surface_active
+                            } else {
+                                lerp_color(p.surface, p.surface_hover, ht)
+                            };
+                            let border = if is_current {
+                                p.accent
+                            } else {
+                                lerp_color(p.border, p.accent.gamma_multiply(0.55), ht)
+                            };
+                            paint_elevated_pill(
+                                ui.painter(),
+                                lift_rect,
+                                10.0,
+                                fill,
+                                border,
+                                if is_current { 0.35 } else { ht * 0.25 },
+                            );
+
+                            paint_real_favicon(
+                                ui.painter(),
+                                lift_rect.center(),
+                                18.0,
+                                &bm.url,
+                                false,
+                                &self.favicon_textures,
+                                &self.favicon_loader,
+                                &mut self.favicon_requested,
+                                p,
+                            );
+
+                            if is_current {
+                                ui.painter().circle_filled(
+                                    egui::pos2(lift_rect.center().x, lift_rect.max.y - 4.0),
+                                    1.8,
+                                    p.accent,
+                                );
+                            }
+
+                            let bm_url = bm.url.clone();
+                            let resp = resp.on_hover_text(format!("{}\n{}", bm.title, bm.url));
+                            if resp.clicked() {
+                                fav_nav = Some(bm_url.clone());
+                            }
+                            if resp.middle_clicked() {
+                                fav_new_tab = Some(bm_url.clone());
+                            }
+                            resp.context_menu(|ui| {
+                                if ui.button("Open in New Tab").clicked() {
+                                    fav_new_tab = Some(bm_url.clone());
+                                    ui.close_menu();
+                                }
+                                if ui.button("Open in Split View").clicked() {
+                                    fav_split = Some(bm_url.clone());
+                                    ui.close_menu();
+                                }
+                                if ui.button("Unpin").clicked() {
+                                    fav_unpin = Some(bm_url.clone());
+                                    ui.close_menu();
+                                }
+                            });
+                        }
+                    });
+                    ui.add_space(gap);
+                }
+
+                if drag_pin_hover {
+                    let ring = pin_zone_rect.expand(3.0);
+                    ui.painter().rect_stroke(
+                        ring,
+                        12.0,
+                        egui::Stroke::new(1.5_f32, p.accent),
+                        egui::StrokeKind::Outside,
+                    );
+                }
+            }
+        }
+
+        if let Some(url) = fav_nav {
+            if let Some(existing_id) = self.state.tabs.iter().find(|t| t.url == url).map(|t| t.id) {
+                self.switch_to_tab(existing_id);
+                self.ensure_tab_loaded(existing_id, frame, self.last_pane_rect);
+            } else {
+                self.navigate_tab(focused_id, &url, frame);
+            }
+        }
+        if let Some(url) = fav_new_tab {
+            let id = self.open_new_tab(&url, true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        }
+        if let Some(url) = fav_split {
+            let primary = self.state.active_tab_id;
+            let sec_id = self.open_new_tab(&url, false);
+            self.ensure_tab_loaded(sec_id, frame, self.last_pane_rect);
+            self.activate_split_with(primary, sec_id);
+        }
+        if let Some(url) = fav_unpin {
+            self.state.bookmarks.retain(|b| b.url != url);
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+
+        ui.add_space(6.0);
+        let div_rect = ui.available_rect_before_wrap();
+        ui.painter().line_segment(
+            [
+                egui::pos2(div_rect.min.x + 2.0, div_rect.min.y),
+                egui::pos2(div_rect.min.x + inner_w - 2.0, div_rect.min.y),
+            ],
+            egui::Stroke::new(1.0_f32, p.hairline),
+        );
+        ui.add_space(10.0);
+
+        let active_media = if self.state.show_media_pill {
+            self.active_media_tab()
+        } else {
+            None
+        };
+        let media_h = if active_media.is_some() { 76.0_f32 } else { 0.0 };
+        let dock_h = 38.0_f32;
+        let middle_h = (ui.available_height() - dock_h - media_h - 8.0).max(80.0);
+
+        let mut nav_to: Option<String> = None;
+        let mut switch_to: Option<u64> = None;
+        let mut close_id: Option<u64> = None;
+        let mut open_new = false;
+        let mut open_new_private = false;
+        let mut folders_changed = false;
+        let mut remove_folder: Option<usize> = None;
+        let mut add_current_to_folder: Option<usize> = None;
+        let mut remove_folder_item: Option<(usize, usize)> = None;
+        let mut submit_folder = false;
+        let mut tab_rects: Vec<(usize, u64, egui::Rect)> = Vec::new();
+        let mut group_header_rects: Vec<(u64, egui::Rect)> = Vec::new();
+        let mut drag_started: Option<(u64, egui::Pos2)> = None;
+        let mut toggle_group_collapse: Option<u64> = None;
+        let mut cycle_group_color: Option<u64> = None;
+        let mut new_tab_in_group: Option<u64> = None;
+        let mut remove_group_id: Option<u64> = None;
+        let mut submit_group = false;
+
+        egui::ScrollArea::vertical()
+            .id_salt("vane_sidebar_scroll")
+            .max_height(middle_h)
+            .auto_shrink([false, false])
+            .show(ui, |ui| {
+                ui.set_max_width(inner_w);
+
+                // Compact Folders header (always accessible via +)
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Folders")
+                            .size(11.0)
+                            .strong()
+                            .color(p.ink_muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (pr, presp) = ui.allocate_exact_size(
+                            egui::vec2(20.0, 18.0),
+                            egui::Sense::click(),
+                        );
+                        if presp.hovered() {
+                            ui.painter().rect_filled(pr, 5.0, p.surface_hover);
+                        }
+                        draw_plus_icon(
+                            ui.painter(),
+                            pr.center(),
+                            3.6,
+                            if presp.hovered() { p.ink } else { p.ink_muted },
+                        );
+                        if presp.on_hover_text("New folder").clicked() {
+                            self.creating_folder = !self.creating_folder;
+                            if self.creating_folder {
+                                self.focus_folder_input = true;
+                            } else {
+                                self.new_folder_name.clear();
+                            }
+                        }
+                    });
+                });
+
+                if self.creating_folder {
+                    ui.add_space(4.0);
+                    ui.horizontal(|ui| {
+                        let fw = (inner_w - 48.0).max(80.0);
+                        let fresp = ui.add_sized(
+                            [fw, 24.0],
+                            egui::TextEdit::singleline(&mut self.new_folder_name)
+                                .clip_text(true)
+                                .hint_text("Folder name"),
+                        );
+                        if self.focus_folder_input {
+                            fresp.request_focus();
+                            self.focus_folder_input = false;
+                        }
+                        if fresp.clicked() {
+                            focus_native_window(frame);
+                        }
+                        if (fresp.lost_focus() || fresp.has_focus())
+                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                        {
+                            submit_folder = true;
+                        }
+                        if ui.small_button("Add").clicked() {
+                            submit_folder = true;
+                        }
+                    });
+                }
+
+                if !self.state.folders.is_empty() {
+                    ui.add_space(3.0);
+                    for (fi, folder) in self.state.folders.iter_mut().enumerate() {
+                        let (f_rect, f_resp) =
+                            ui.allocate_exact_size(egui::vec2(inner_w, 29.0), egui::Sense::click());
+                        let open_t = motion::pop_t(
+                            ctx,
+                            egui::Id::new(("fld_rot", folder.id)),
+                            !folder.collapsed,
+                        );
+                        let add_rect = egui::Rect::from_center_size(
+                            egui::pos2(f_rect.max.x - 34.0, f_rect.center().y),
+                            egui::vec2(18.0, 18.0),
+                        );
+                        let del_rect = egui::Rect::from_center_size(
+                            egui::pos2(f_rect.max.x - 14.0, f_rect.center().y),
+                            egui::vec2(18.0, 18.0),
+                        );
+                        let add_resp = ui
+                            .interact(
+                                add_rect,
+                                ui.id().with(("fld_add", folder.id)),
+                                egui::Sense::click(),
+                            )
+                            .on_hover_text("Add active tab");
+                        let del_resp = ui
+                            .interact(
+                                del_rect,
+                                ui.id().with(("fld_del", folder.id)),
+                                egui::Sense::click(),
+                            )
+                            .on_hover_text("Delete folder");
+                        let show_actions =
+                            f_resp.hovered() || add_resp.hovered() || del_resp.hovered();
+                        let f_ht = motion::hover_t(ctx, f_resp.id.with("fld_h"), show_actions);
+                        if f_ht > 0.01 {
+                            ui.painter().rect_filled(
+                                f_rect,
+                                8.0,
+                                lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, f_ht),
+                            );
+                        }
+                        draw_animated_chevron(
+                            ui.painter(),
+                            egui::pos2(f_rect.min.x + 11.0, f_rect.center().y),
+                            open_t,
+                            p.ink_muted,
+                        );
+
+                        let label_max = ((f_rect.max.x
+                            - if show_actions { 52.0 } else { 28.0 }
+                            - f_rect.min.x
+                            - 24.0)
+                            / 6.7)
+                            .floor()
+                            .max(6.0) as usize;
+                        ui.painter().text(
+                            egui::pos2(f_rect.min.x + 24.0, f_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(&folder.name, label_max),
+                            egui::FontId::proportional(12.4),
+                            p.ink,
+                        );
+
+                        if show_actions {
+                            draw_plus_icon(ui.painter(), add_rect.center(), 3.4, p.ink_muted);
+                            draw_close_x(ui.painter(), del_rect.center(), 3.0, p.ink_muted);
+                        } else {
+                            ui.painter().text(
+                                egui::pos2(f_rect.max.x - 10.0, f_rect.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                folder.items.len().to_string(),
+                                egui::FontId::proportional(11.0),
+                                p.ink_muted,
+                            );
+                        }
+
+                        if add_resp.clicked() {
+                            add_current_to_folder = Some(fi);
+                        } else if del_resp.clicked() {
+                            remove_folder = Some(fi);
+                        } else if f_resp.clicked() {
+                            folder.collapsed = !folder.collapsed;
+                            folders_changed = true;
+                        }
+
+                        if !folder.collapsed {
+                            for (ii, item) in folder.items.iter().enumerate() {
+                                let (i_rect, i_resp) = ui.allocate_exact_size(
+                                    egui::vec2(inner_w, 26.0),
+                                    egui::Sense::click(),
+                                );
+                                let rm_rect = egui::Rect::from_center_size(
+                                    egui::pos2(i_rect.max.x - 14.0, i_rect.center().y),
+                                    egui::vec2(18.0, 18.0),
+                                );
+                                let rm_resp = ui.interact(
+                                    rm_rect,
+                                    ui.id().with(("fld_item_rm", folder.id, ii)),
+                                    egui::Sense::click(),
+                                );
+                                let item_hov = i_resp.hovered() || rm_resp.hovered();
+                                let iht = motion::snappy_hover_t(
+                                    ctx,
+                                    i_resp.id.with("fld_item_h"),
+                                    item_hov,
+                                );
+                                if iht > 0.01 {
+                                    ui.painter().rect_filled(
+                                        i_rect,
+                                        7.0,
+                                        lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, iht),
+                                    );
+                                }
+                                let max_c = ((i_rect.max.x - 30.0 - (i_rect.min.x + 24.0)) / 6.7)
+                                    .floor()
+                                    .max(6.0) as usize;
+                                ui.painter().text(
+                                    egui::pos2(i_rect.min.x + 24.0, i_rect.center().y),
+                                    egui::Align2::LEFT_CENTER,
+                                    truncate_chars(&item.title, max_c),
+                                    egui::FontId::proportional(12.0),
+                                    p.ink_muted,
+                                );
+                                if item_hov {
+                                    draw_close_x(ui.painter(), rm_rect.center(), 2.8, p.ink_muted);
+                                }
+                                if rm_resp.clicked() {
+                                    remove_folder_item = Some((fi, ii));
+                                } else if i_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(&item.url)
+                                    .clicked()
+                                {
+                                    nav_to = Some(item.url.clone());
+                                }
+                            }
+                        }
+                    }
+                }
+
+                ui.add_space(10.0);
+
+                // Today vertical tabs with Tab Groups, drag-to-reorder, drag-to-group, drag-to-split, and drag-to-pin
+                ui.horizontal(|ui| {
+                    ui.label(
+                        egui::RichText::new("Today")
+                            .size(11.0)
+                            .strong()
+                            .color(p.ink_muted),
+                    );
+                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                        let (gr, gresp) = ui.allocate_exact_size(
+                            egui::vec2(20.0, 18.0),
+                            egui::Sense::click(),
+                        );
+                        if gresp.hovered() {
+                            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            ui.painter().rect_filled(gr, 5.0, p.surface_hover);
+                        }
+                        draw_group_icon(
+                            ui.painter(),
+                            gr.center(),
+                            if gresp.hovered() || self.creating_group {
+                                p.accent
+                            } else {
+                                p.ink_muted
+                            },
+                        );
+                        if gresp.on_hover_text("New tab group").clicked() {
+                            self.creating_group = !self.creating_group;
+                            if self.creating_group {
+                                self.focus_group_input = true;
+                            } else {
+                                self.new_group_name.clear();
+                            }
+                        }
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new(self.state.tabs.len().to_string())
+                                .size(11.0)
+                                .color(p.ink_muted),
+                        );
+                    });
+                });
+
+                if self.creating_group {
+                    ui.add_space(4.0);
+                    let gf_rect = egui::Rect::from_min_size(
+                        ui.cursor().min,
+                        egui::vec2(inner_w, 56.0),
+                    );
+                    ui.painter().rect_filled(gf_rect, 10.0, p.surface);
+                    ui.painter().rect_stroke(
+                        gf_rect,
+                        10.0,
+                        egui::Stroke::new(1.0_f32, p.border),
+                        egui::StrokeKind::Inside,
+                    );
+                    let b = egui::UiBuilder::new().max_rect(gf_rect.shrink(6.0));
+                    ui.scope_builder(b, |ui| {
+                        ui.horizontal(|ui| {
+                            let gw = (ui.available_width() - 48.0).max(70.0);
+                            let g_in = ui.add_sized(
+                                [gw, 22.0],
+                                egui::TextEdit::singleline(&mut self.new_group_name)
+                                    .frame(false)
+                                    .clip_text(true)
+                                    .hint_text("Group name..."),
+                            );
+                            if self.focus_group_input {
+                                g_in.request_focus();
+                                self.focus_group_input = false;
+                            }
+                            if (g_in.lost_focus() || g_in.has_focus())
+                                && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                            {
+                                submit_group = true;
+                            }
+                            if ui.small_button("Add").clicked() {
+                                submit_group = true;
+                            }
+                        });
+                        ui.add_space(4.0);
+                        ui.horizontal(|ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let dark = self.dark_mode();
+                            for c in TabGroupColor::ALL {
+                                let (cr, cresp) = ui.allocate_exact_size(
+                                    egui::vec2(14.0, 14.0),
+                                    egui::Sense::click(),
+                                );
+                                let col = tab_group_color(c, dark);
+                                ui.painter().circle_filled(cr.center(), 5.0, col);
+                                if self.new_group_color == c {
+                                    ui.painter().circle_stroke(
+                                        cr.center(),
+                                        6.6,
+                                        egui::Stroke::new(1.3_f32, p.ink),
+                                    );
+                                }
+                                if cresp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .on_hover_text(c.label())
+                                    .clicked()
+                                {
+                                    self.new_group_color = c;
+                                }
+                            }
+                        });
+                    });
+                    ui.allocate_exact_size(egui::vec2(inner_w, 56.0), egui::Sense::hover());
+                    ui.add_space(4.0);
+                }
+
+                ui.add_space(5.0);
+
+                let secondary_id = if self.state.split_view.enabled {
+                    self.state.split_view.secondary_tab_id
+                } else {
+                    None
+                };
+
+                let drag_snapshot = self.dragging_tab.clone();
+                let dark_now = self.dark_mode();
+                let groups_snap: Vec<TabGroup> = self.state.tab_groups.clone();
+                let tabs_light: Vec<(u64, String, String, bool, bool, bool, Option<u64>)> = self
+                    .state
+                    .tabs
+                    .iter()
+                    .map(|t| {
+                        let gid = t
+                            .group_id
+                            .filter(|id| groups_snap.iter().any(|g| g.id == *id));
+                        (
+                            t.id,
+                            t.title.clone(),
+                            t.url.clone(),
+                            t.loading,
+                            t.suspended,
+                            t.is_private,
+                            gid,
+                        )
+                    })
+                    .collect();
+                let tab_count = tabs_light.len();
+
+                // Build ordered render sequence: each group (header + member tabs), then ungrouped tabs
+                let mut render_items: Vec<(usize, u64, String, String, bool, bool, bool, Option<egui::Color32>)> = Vec::new();
+                for g in &groups_snap {
+                    let gcol = tab_group_color(g.color, dark_now);
+                    let member_count = tabs_light.iter().filter(|t| t.6 == Some(g.id)).count();
+                    let (g_rect, g_resp) =
+                        ui.allocate_exact_size(egui::vec2(inner_w, 29.0), egui::Sense::click());
+                    group_header_rects.push((g.id, g_rect));
+                    let is_drop_grp = self.drag_group_target == Some(g.id);
+                    let dot_r = egui::Rect::from_center_size(
+                        egui::pos2(g_rect.min.x + 12.0, g_rect.center().y),
+                        egui::vec2(14.0, 14.0),
+                    );
+                    let dot_resp = ui
+                        .interact(
+                            dot_r,
+                            ui.id().with(("tgrp_dot", g.id)),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_text("Click to change group color");
+                    let gadd_r = egui::Rect::from_center_size(
+                        egui::pos2(g_rect.max.x - 32.0, g_rect.center().y),
+                        egui::vec2(18.0, 18.0),
+                    );
+                    let gdel_r = egui::Rect::from_center_size(
+                        egui::pos2(g_rect.max.x - 13.0, g_rect.center().y),
+                        egui::vec2(18.0, 18.0),
+                    );
+                    let gadd_resp = ui
+                        .interact(
+                            gadd_r,
+                            ui.id().with(("tgrp_add", g.id)),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_text("New tab in group");
+                    let gdel_resp = ui
+                        .interact(
+                            gdel_r,
+                            ui.id().with(("tgrp_del", g.id)),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_text("Ungroup tabs");
+                    let g_hov = g_resp.hovered()
+                        || dot_resp.hovered()
+                        || gadd_resp.hovered()
+                        || gdel_resp.hovered()
+                        || is_drop_grp;
+                    let g_ht = motion::snappy_hover_t(ctx, g_resp.id.with("tgrp_h"), g_hov);
+                    if is_drop_grp {
+                        ui.painter().rect_filled(g_rect, 8.0, gcol.gamma_multiply(0.18));
+                        ui.painter().rect_stroke(
+                            g_rect,
+                            8.0,
+                            egui::Stroke::new(1.2_f32, gcol),
+                            egui::StrokeKind::Inside,
+                        );
+                    } else if g_ht > 0.01 {
+                        ui.painter().rect_filled(
+                            g_rect,
+                            8.0,
+                            lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, g_ht),
+                        );
+                    }
+                    ui.painter().circle_filled(dot_r.center(), 4.6, gcol);
+                    let open_t = motion::pop_t(
+                        ctx,
+                        egui::Id::new(("tgrp_rot", g.id)),
+                        !g.collapsed,
+                    );
+                    draw_animated_chevron(
+                        ui.painter(),
+                        egui::pos2(g_rect.min.x + 25.0, g_rect.center().y),
+                        open_t,
+                        p.ink_muted,
+                    );
+                    let g_label_max = ((g_rect.max.x
+                        - if g_hov { 48.0 } else { 30.0 }
+                        - (g_rect.min.x + 36.0))
+                        / 6.6)
+                        .floor()
+                        .max(5.0) as usize;
+                    ui.painter().text(
+                        egui::pos2(g_rect.min.x + 36.0, g_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        truncate_chars(&g.name, g_label_max),
+                        egui::FontId::proportional(12.2),
+                        p.ink,
+                    );
+                    if g_hov && !is_drop_grp {
+                        if gadd_resp.hovered() {
+                            ui.painter().rect_filled(gadd_r, 5.0, p.surface_active);
+                        }
+                        if gdel_resp.hovered() {
+                            ui.painter().rect_filled(gdel_r, 5.0, p.surface_active);
+                        }
+                        draw_plus_icon(ui.painter(), gadd_r.center(), 3.2, p.ink_muted);
+                        draw_close_x(ui.painter(), gdel_r.center(), 2.9, p.ink_muted);
+                    } else {
+                        let badge_r = egui::Rect::from_center_size(
+                            egui::pos2(g_rect.max.x - 14.0, g_rect.center().y),
+                            egui::vec2(18.0, 15.0),
+                        );
+                        ui.painter()
+                            .rect_filled(badge_r, 7.5, gcol.gamma_multiply(0.16));
+                        ui.painter().text(
+                            badge_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            member_count.to_string(),
+                            egui::FontId::proportional(10.0),
+                            gcol,
+                        );
+                    }
+                    if dot_resp.clicked() {
+                        cycle_group_color = Some(g.id);
+                    } else if gadd_resp.clicked() {
+                        new_tab_in_group = Some(g.id);
+                    } else if gdel_resp.clicked() {
+                        remove_group_id = Some(g.id);
+                    } else if g_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .clicked()
+                    {
+                        toggle_group_collapse = Some(g.id);
+                    }
+
+                    if !g.collapsed {
+                        for (idx, t) in tabs_light.iter().enumerate() {
+                            if t.6 == Some(g.id) {
+                                render_items.push((
+                                    idx,
+                                    t.0,
+                                    t.1.clone(),
+                                    t.2.clone(),
+                                    t.3,
+                                    t.4,
+                                    t.5,
+                                    Some(gcol),
+                                ));
+                            }
+                        }
+                    }
+                    ui.add_space(3.0);
+                }
+                for (idx, t) in tabs_light.iter().enumerate() {
+                    if t.6.is_none() {
+                        render_items.push((
+                            idx,
+                            t.0,
+                            t.1.clone(),
+                            t.2.clone(),
+                            t.3,
+                            t.4,
+                            t.5,
+                            None,
+                        ));
+                    }
+                }
+
+                for (idx, tid, t_title, t_url, t_loading, t_suspended, t_private, group_col) in
+                    &render_items
+                {
+                    let idx = *idx;
+                    let tid = *tid;
+                    let is_focused = tid == focused_id;
+                    let is_secondary = secondary_id == Some(tid);
+                    let is_dragged = drag_snapshot
+                        .as_ref()
+                        .is_some_and(|d| d.active && d.tab_id == tid);
+                    let is_split_drop = drag_snapshot
+                        .as_ref()
+                        .is_some_and(|d| d.active && d.split_target == Some(tid));
+
+                    let (full_row_rect, row_resp) = ui.allocate_exact_size(
+                        egui::vec2(inner_w, 34.0),
+                        egui::Sense::click_and_drag(),
+                    );
+                    let row_rect = if let Some(gcol) = group_col {
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(full_row_rect.min.x + 8.0, full_row_rect.min.y + 3.0),
+                                egui::pos2(full_row_rect.min.x + 8.0, full_row_rect.max.y - 3.0),
+                            ],
+                            egui::Stroke::new(2.2_f32, gcol.gamma_multiply(0.75)),
+                        );
+                        egui::Rect::from_min_max(
+                            egui::pos2(full_row_rect.min.x + 14.0, full_row_rect.min.y),
+                            full_row_rect.max,
+                        )
+                    } else {
+                        full_row_rect
+                    };
+                    tab_rects.push((idx, tid, row_rect));
+
+                    let close_rect = egui::Rect::from_center_size(
+                        egui::pos2(row_rect.max.x - 14.0, row_rect.center().y),
+                        egui::vec2(20.0, 20.0),
+                    );
+                    let close_resp = ui
+                        .interact(
+                            close_rect,
+                            ui.id().with(("tab_close", tid)),
+                            egui::Sense::click(),
+                        )
+                        .on_hover_text("Close tab (Ctrl+W)");
+                    let row_or_close_hov = row_resp.hovered() || close_resp.hovered();
+                    let ht = motion::snappy_hover_t(
+                        ctx,
+                        row_resp.id.with("tab_h"),
+                        row_or_close_hov || is_focused,
+                    );
+
+                    if is_split_drop {
+                        paint_elevated_pill(
+                            ui.painter(),
+                            row_rect,
+                            10.0,
+                            p.accent_soft,
+                            p.accent,
+                            0.4,
+                        );
+                    } else if is_focused {
+                        paint_elevated_pill(
+                            ui.painter(),
+                            row_rect,
+                            10.0,
+                            p.surface_active,
+                            p.border,
+                            0.35,
+                        );
+                    } else if ht > 0.01 {
+                        ui.painter().rect_filled(
+                            row_rect,
+                            10.0,
+                            lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, ht),
+                        );
+                    } else if is_secondary {
+                        ui.painter().rect_stroke(
+                            row_rect,
+                            10.0,
+                            egui::Stroke::new(1.0_f32, p.border),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+
+                    let alpha = if is_dragged { 0.42 } else { 1.0 };
+                    let mut text_x = row_rect.min.x + 11.0;
+                    if *t_suspended {
+                        ui.painter().text(
+                            egui::pos2(text_x, row_rect.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            "z",
+                            egui::FontId::proportional(10.5),
+                            p.ink_muted.gamma_multiply(alpha),
+                        );
+                        text_x += 14.0;
+                    } else if *t_loading
+                        && !is_vane_url(t_url)
+                        && !t_url.starts_with("chrome-extension://")
+                    {
+                        ui.painter().circle_filled(
+                            egui::pos2(text_x + 4.0, row_rect.center().y),
+                            3.0,
+                            p.accent.gamma_multiply(alpha),
+                        );
+                        text_x += 14.0;
+                    } else {
+                        paint_real_favicon(
+                            ui.painter(),
+                            egui::pos2(text_x + 7.5, row_rect.center().y),
+                            15.5,
+                            t_url,
+                            *t_private,
+                            &self.favicon_textures,
+                            &self.favicon_loader,
+                            &mut self.favicon_requested,
+                            p,
+                        );
+                        text_x += 22.0;
+                    }
+
+                    let show_close = (is_focused || row_or_close_hov) && !is_split_drop;
+
+                    let right_pad = if is_split_drop || is_secondary {
+                        48.0
+                    } else if *t_private && !show_close {
+                        52.0
+                    } else {
+                        28.0
+                    };
+                    let avail_chars =
+                        ((row_rect.max.x - right_pad - text_x) / 6.7).floor().max(6.0) as usize;
+                    ui.painter().text(
+                        egui::pos2(text_x, row_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        truncate_chars(t_title, avail_chars),
+                        egui::FontId::proportional(12.5),
+                        lerp_color(p.ink_muted, p.ink, ht).gamma_multiply(alpha),
+                    );
+
+                    if *t_private && !is_split_drop && !show_close {
+                        ui.painter().text(
+                            egui::pos2(row_rect.max.x - 10.0, row_rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "Private",
+                            egui::FontId::proportional(10.0),
+                            p.accent,
+                        );
+                    }
+
+                    if is_split_drop {
+                        let badge_rect = egui::Rect::from_center_size(
+                            egui::pos2(row_rect.max.x - 24.0, row_rect.center().y),
+                            egui::vec2(38.0, 18.0),
+                        );
+                        ui.painter().rect_filled(badge_rect, 6.0, p.accent);
+                        ui.painter().text(
+                            badge_rect.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Split",
+                            egui::FontId::proportional(10.0),
+                            p.accent_on,
+                        );
+                    } else if is_secondary {
+                        ui.painter().text(
+                            egui::pos2(close_rect.min.x - 6.0, row_rect.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "R",
+                            egui::FontId::proportional(10.0),
+                            p.accent,
+                        );
+                    }
+
+                    if close_resp.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if show_close {
+                        if close_resp.hovered() {
+                            ui.painter().rect_filled(close_rect, 5.0, p.surface_hover);
+                        }
+                        draw_close_x(
+                            ui.painter(),
+                            close_rect.center(),
+                            3.2,
+                            if close_resp.hovered() {
+                                p.ink
+                            } else {
+                                p.ink_muted
+                            },
+                        );
+                    }
+
+                    if let Some(d) = &drag_snapshot {
+                        if d.active && d.split_target.is_none() && d.split_drop_side.is_none() {
+                            if d.insert_index == Some(idx) {
+                                let y = row_rect.min.y - 1.5;
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(row_rect.min.x + 6.0, y),
+                                        egui::pos2(row_rect.max.x - 6.0, y),
+                                    ],
+                                    egui::Stroke::new(2.0_f32, p.accent),
+                                );
+                                ui.painter().circle_filled(
+                                    egui::pos2(row_rect.min.x + 6.0, y),
+                                    3.0,
+                                    p.accent,
+                                );
+                            } else if idx + 1 == tab_count
+                                && d.insert_index == Some(tab_count)
+                            {
+                                let y = row_rect.max.y + 1.5;
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(row_rect.min.x + 6.0, y),
+                                        egui::pos2(row_rect.max.x - 6.0, y),
+                                    ],
+                                    egui::Stroke::new(2.0_f32, p.accent),
+                                );
+                                ui.painter().circle_filled(
+                                    egui::pos2(row_rect.min.x + 6.0, y),
+                                    3.0,
+                                    p.accent,
+                                );
+                            }
+                        }
+                    }
+
+                    let row_resp = row_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                    if row_resp.drag_started() && !close_resp.is_pointer_button_down_on() {
+                        if let Some(pos) = pointer_pos {
+                            drag_started = Some((tid, pos));
+                        }
+                    } else if close_resp.clicked() {
+                        close_id = Some(tid);
+                    } else if row_resp.secondary_clicked() {
+                        let root_origin = ctx
+                            .input(|i| i.viewport().inner_rect)
+                            .map(|r| r.min)
+                            .unwrap_or(egui::pos2(120.0, 80.0));
+                        let sw = self.state.sidebar_width.clamp(220.0, 360.0);
+                        let pos = egui::pos2(
+                            root_origin.x + sw + 10.0,
+                            root_origin.y + row_rect.min.y,
+                        );
+                        self.close_transient_overlays();
+                        self.tab_action_menu = Some((tid, pos));
+                        self.tab_action_opened_at = Some(Instant::now());
+                        self.tab_action_was_focused = false;
+                    } else if row_resp.clicked() {
+                        if tid == focused_id {
+                            let root_origin = ctx
+                                .input(|i| i.viewport().inner_rect)
+                                .map(|r| r.min)
+                                .unwrap_or(egui::pos2(120.0, 80.0));
+                            let sw = self.state.sidebar_width.clamp(220.0, 360.0);
+                            let pos = egui::pos2(
+                                root_origin.x + sw + 10.0,
+                                root_origin.y + row_rect.min.y,
+                            );
+                            if self.tab_action_menu.as_ref().is_some_and(|(id, _)| *id == tid) {
+                                self.tab_action_menu = None;
+                            } else {
+                                self.close_transient_overlays();
+                                self.tab_action_menu = Some((tid, pos));
+                                self.tab_action_opened_at = Some(Instant::now());
+                                self.tab_action_was_focused = false;
+                            }
+                        } else {
+                            switch_to = Some(tid);
+                        }
+                    }
+
+                    ui.add_space(3.0);
+                }
+
+                ui.add_space(3.0);
+                ui.horizontal(|ui| {
+                    ui.spacing_mut().item_spacing.x = 4.0;
+                    let new_w = (inner_w - 36.0).max(80.0);
+                    let (new_rect, new_resp) =
+                        ui.allocate_exact_size(egui::vec2(new_w, 32.0), egui::Sense::click());
+                    let nt = motion::snappy_hover_t(
+                        ctx,
+                        new_resp.id.with("new_tab_h"),
+                        new_resp.hovered(),
+                    );
+                    if nt > 0.01 {
+                        ui.painter().rect_filled(
+                            new_rect,
+                            10.0,
+                            lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, nt),
+                        );
+                    }
+                    let nt_col = lerp_color(p.ink_muted, p.ink, nt);
+                    draw_plus_icon(
+                        ui.painter(),
+                        egui::pos2(new_rect.min.x + 15.0, new_rect.center().y),
+                        4.0,
+                        nt_col,
+                    );
+                    ui.painter().text(
+                        egui::pos2(new_rect.min.x + 27.0, new_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "New Tab",
+                        egui::FontId::proportional(12.3),
+                        nt_col,
+                    );
+                    if new_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("New tab (Ctrl+T)")
+                        .clicked()
+                    {
+                        open_new = true;
+                    }
+
+                    let (pr_rect, pr_resp) =
+                        ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+                    let pt = motion::snappy_hover_t(
+                        ctx,
+                        pr_resp.id.with("new_priv_h"),
+                        pr_resp.hovered(),
+                    );
+                    if pt > 0.01 {
+                        ui.painter().rect_filled(
+                            pr_rect,
+                            10.0,
+                            lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, pt),
+                        );
+                    }
+                    draw_private_icon(
+                        ui.painter(),
+                        pr_rect.center(),
+                        lerp_color(p.ink_muted, p.accent, pt),
+                    );
+                    if pr_resp
+                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                        .on_hover_text("New Private Tab (Ctrl+Shift+N)")
+                        .clicked()
+                    {
+                        open_new_private = true;
+                    }
+                });
+            });
+
+        // Begin or update tab drag state for reorder / drag-to-split / drag-to-pin
+        if let Some((tab_id, press_pos)) = drag_started {
+            self.dragging_tab = Some(TabDragState {
+                tab_id,
+                press_pos,
+                active: false,
+                insert_index: None,
+                split_target: None,
+                split_drop_side: None,
+                pin_hover: false,
+            });
+        }
+
+        if let Some(mut drag) = self.dragging_tab.take() {
+            if let Some(pos) = pointer_pos {
+                if !drag.active && pos.distance(drag.press_pos) > 5.0 {
+                    drag.active = true;
+                }
+                if drag.active {
+                    ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+                    drag.insert_index = None;
+                    drag.split_target = None;
+                    drag.split_drop_side = None;
+                    self.drag_group_target = None;
+                    drag.pin_hover = pin_zone_rect != egui::Rect::NOTHING
+                        && pin_zone_rect.expand(4.0).contains(pos);
+
+                    let vp = self.last_viewport_logical_rect;
+                    if vp.contains(pos) {
+                        drag.split_drop_side = if pos.x < vp.center().x {
+                            Some(SplitDropSide::Left)
+                        } else {
+                            Some(SplitDropSide::Right)
+                        };
+                    } else if !drag.pin_hover && pos.x <= vp.min.x {
+                        for (gid, grect) in &group_header_rects {
+                            if grect.contains(pos) {
+                                self.drag_group_target = Some(*gid);
+                                break;
+                            }
+                        }
+                        if self.drag_group_target.is_none() {
+                            for (idx, tid, rect) in &tab_rects {
+                                if pos.y >= rect.min.y - 2.0 && pos.y <= rect.max.y + 2.0 {
+                                    let rel = ((pos.y - rect.min.y) / rect.height().max(1.0))
+                                        .clamp(0.0, 1.0);
+                                    if *tid != drag.tab_id && rel > 0.25 && rel < 0.75 {
+                                        drag.split_target = Some(*tid);
+                                    } else if rel <= 0.5 {
+                                        drag.insert_index = Some(*idx);
+                                    } else {
+                                        drag.insert_index = Some(*idx + 1);
+                                    }
+                                    break;
+                                }
+                            }
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+            }
+
+            if any_down {
+                self.dragging_tab = Some(drag);
+            } else if drag.active {
+                let drop_group = self.drag_group_target.take();
+                let prev_active = self.state.active_tab_id;
+                if let Some(gid) = drop_group {
+                    if let Some(idx) = self.tab_index(drag.tab_id) {
+                        self.state.tabs[idx].group_id = Some(gid);
+                        self.persist();
+                    }
+                } else if let Some(side) = drag.split_drop_side {
+                    if drag.tab_id != prev_active {
+                        match side {
+                            SplitDropSide::Left => self.activate_split_with(drag.tab_id, prev_active),
+                            SplitDropSide::Right => self.activate_split_with(prev_active, drag.tab_id),
+                        }
+                        self.ensure_tab_loaded(prev_active, frame, self.last_pane_rect);
+                        self.ensure_tab_loaded(drag.tab_id, frame, self.last_pane_rect);
+                    }
+                } else if let Some(target_id) = drag.split_target {
+                    self.activate_split_with(target_id, drag.tab_id);
+                    self.ensure_tab_loaded(target_id, frame, self.last_pane_rect);
+                    self.ensure_tab_loaded(drag.tab_id, frame, self.last_pane_rect);
+                } else if drag.pin_hover {
+                    if let Some(idx) = self.tab_index(drag.tab_id) {
+                        let title = self.state.tabs[idx].title.clone();
+                        let url = self.state.tabs[idx].url.clone();
+                        self.pin_url(title, url);
+                    }
+                } else if let Some(dest) = drag.insert_index {
+                    if let Some(from) = self.tab_index(drag.tab_id) {
+                        let item = self.state.tabs.remove(from);
+                        let target_idx = if dest > from { dest - 1 } else { dest };
+                        let clamped = target_idx.min(self.state.tabs.len());
+                        self.state.tabs.insert(clamped, item);
+                        self.persist();
+                    }
+                }
+            }
+        }
+
+        if submit_group {
+            let trimmed = self.new_group_name.trim().to_string();
+            if !trimmed.is_empty() {
+                let gid = self.create_tab_group(trimmed, self.new_group_color);
+                if let Some(idx) = self.tab_index(focused_id) {
+                    self.state.tabs[idx].group_id = Some(gid);
+                    self.persist();
+                }
+                self.new_group_name.clear();
+                self.creating_group = false;
+            }
+        }
+        if let Some(gid) = toggle_group_collapse {
+            if let Some(g) = self.state.tab_groups.iter_mut().find(|g| g.id == gid) {
+                g.collapsed = !g.collapsed;
+                self.persist();
+            }
+        }
+        if let Some(gid) = cycle_group_color {
+            if let Some(g) = self.state.tab_groups.iter_mut().find(|g| g.id == gid) {
+                g.color = g.color.next();
+                self.persist();
+            }
+        }
+        if let Some(gid) = new_tab_in_group {
+            let new_id = self.open_new_tab("vane://newtab", true);
+            if let Some(idx) = self.tab_index(new_id) {
+                self.state.tabs[idx].group_id = Some(gid);
+                self.persist();
+            }
+            self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+        }
+        if let Some(gid) = remove_group_id {
+            self.remove_tab_group(gid);
+        }
+        if submit_folder {
+            self.create_folder();
+        }
+        if let Some(fi) = add_current_to_folder {
+            if let Some(idx) = self.tab_index(focused_id) {
+                let bm = Bookmark {
+                    title: self.state.tabs[idx].title.clone(),
+                    url: self.state.tabs[idx].url.clone(),
+                };
+                if let Some(folder) = self.state.folders.get_mut(fi) {
+                    if !folder.items.iter().any(|x| x.url == bm.url) {
+                        folder.items.push(bm);
+                        folder.collapsed = false;
+                        folders_changed = true;
+                    }
+                }
+            }
+        }
+        if let Some((fi, ii)) = remove_folder_item {
+            if let Some(folder) = self.state.folders.get_mut(fi) {
+                if ii < folder.items.len() {
+                    folder.items.remove(ii);
+                    folders_changed = true;
+                }
+            }
+        }
+        if let Some(fi) = remove_folder {
+            if fi < self.state.folders.len() {
+                self.state.folders.remove(fi);
+                folders_changed = true;
+            }
+        }
+        if folders_changed {
+            self.persist();
+        }
+        if let Some(url) = nav_to {
+            self.navigate_tab(focused_id, &url, frame);
+        }
+        if let Some(id) = switch_to {
+            self.switch_to_tab(id);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        }
+        if let Some(id) = close_id {
+            self.close_tab(id);
+        }
+        if open_new {
+            let new_id = self.open_new_tab("vane://newtab", true);
+            self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+        }
+        if open_new_private {
+            let new_id = self.open_new_tab_with_privacy("vane://newtab", true, true);
+            self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
+        }
+
+        // Arc-style bottom Media Pipe + PiP Card (with seekable progress bar!)
+        if let Some((mtab_id, minfo)) = active_media {
+            ui.add_space(4.0);
+            let card_h = 68.0_f32;
+            let card_rect = egui::Rect::from_min_size(
+                ui.cursor().min,
+                egui::vec2(inner_w, card_h),
+            );
+            ui.allocate_exact_size(egui::vec2(inner_w, card_h), egui::Sense::hover());
+            paint_elevated_pill(
+                ui.painter(),
+                card_rect,
+                12.0,
+                p.surface_active,
+                if minfo.playing || minfo.in_pip {
+                    lerp_color(p.border, p.accent, 0.50)
+                } else {
+                    p.border
+                },
+                0.45,
+            );
+
+            let tab_url = self
+                .tab_index(mtab_id)
+                .map(|i| self.state.tabs[i].url.clone())
+                .unwrap_or_default();
+            let tab_priv = self
+                .tab_index(mtab_id)
+                .is_some_and(|i| self.state.tabs[i].is_private);
+            let sub = if minfo.in_pip {
+                "Picture in Picture".to_string()
+            } else if !minfo.artist.trim().is_empty() {
+                minfo.artist.clone()
+            } else {
+                host_short(&tab_url)
+            };
+            let title_clean = strip_title_badge(&minfo.title);
+            let controls_w = 104.0_f32;
+            let content_cy = card_rect.min.y + 27.0;
+            let jump_rect = egui::Rect::from_min_size(
+                card_rect.min,
+                egui::vec2((card_rect.width() - controls_w).max(70.0), card_rect.height() - 14.0),
+            );
+            let jump_resp = ui
+                .interact(
+                    jump_rect,
+                    ui.id().with(("media_jump", mtab_id)),
+                    egui::Sense::click(),
+                )
+                .on_hover_cursor(egui::CursorIcon::PointingHand)
+                .on_hover_text("Jump to playing tab");
+            paint_real_favicon(
+                ui.painter(),
+                egui::pos2(card_rect.min.x + 18.0, content_cy),
+                20.0,
+                &tab_url,
+                tab_priv,
+                &self.favicon_textures,
+                &self.favicon_loader,
+                &mut self.favicon_requested,
+                p,
+            );
+            if minfo.playing {
+                ui.painter().circle_filled(
+                    egui::pos2(card_rect.min.x + 26.0, content_cy + 8.0),
+                    3.2,
+                    p.accent,
+                );
+            }
+            let text_left = card_rect.min.x + 34.0;
+            let text_max = (jump_rect.max.x - text_left - 4.0).max(36.0);
+            let max_c = (text_max / 6.6).floor().max(6.0) as usize;
+            ui.painter().text(
+                egui::pos2(text_left, content_cy - 7.5),
+                egui::Align2::LEFT_CENTER,
+                truncate_chars(&title_clean, max_c),
+                egui::FontId::proportional(11.6),
+                p.ink,
+            );
+            ui.painter().text(
+                egui::pos2(text_left, content_cy + 8.0),
+                egui::Align2::LEFT_CENTER,
+                truncate_chars(&sub, max_c),
+                egui::FontId::proportional(10.3),
+                if minfo.in_pip { p.accent } else { p.ink_muted },
+            );
+            if jump_resp.clicked() {
+                self.switch_to_tab(mtab_id);
+                self.ensure_tab_loaded(mtab_id, frame, self.last_pane_rect);
+            }
+
+            let mk_btn = |cx: f32, id_tag: &'static str, tip: &'static str| -> (egui::Rect, egui::Response) {
+                let r = egui::Rect::from_center_size(
+                    egui::pos2(cx, content_cy),
+                    egui::vec2(20.0, 22.0),
+                );
+                let resp = ui
+                    .interact(r, ui.id().with((id_tag, mtab_id)), egui::Sense::click())
+                    .on_hover_text(tip)
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if resp.hovered() {
+                    ui.painter().rect_filled(r, 6.0, p.surface_hover);
+                }
+                (r, resp)
+            };
+            let (prev_r, prev_resp) = mk_btn(card_rect.max.x - 94.0, "m_prev", "Previous");
+            draw_prev_track_icon(
+                ui.painter(),
+                prev_r.center(),
+                if prev_resp.hovered() { p.ink } else { p.ink_muted },
+            );
+            if prev_resp.clicked() {
+                self.engine.media_prev(mtab_id);
+            }
+
+            let (pp_r, pp_resp) = mk_btn(
+                card_rect.max.x - 73.0,
+                "m_pp",
+                if minfo.playing { "Pause" } else { "Play" },
+            );
+            let pp_col = if minfo.playing || pp_resp.hovered() {
+                p.accent
+            } else {
+                p.ink
+            };
+            if minfo.playing {
+                draw_pause_icon(ui.painter(), pp_r.center(), pp_col);
+            } else {
+                draw_play_icon(ui.painter(), pp_r.center(), pp_col);
+            }
+            if pp_resp.clicked() {
+                self.engine.media_toggle_play(mtab_id);
+            }
+
+            let (next_r, next_resp) = mk_btn(card_rect.max.x - 52.0, "m_next", "Next");
+            draw_next_track_icon(
+                ui.painter(),
+                next_r.center(),
+                if next_resp.hovered() { p.ink } else { p.ink_muted },
+            );
+            if next_resp.clicked() {
+                self.engine.media_next(mtab_id);
+            }
+
+            let (pip_r, pip_resp) = mk_btn(
+                card_rect.max.x - 31.0,
+                "m_pip",
+                if minfo.in_pip {
+                    "Exit Picture-in-Picture (Alt+P)"
+                } else {
+                    "Picture-in-Picture (Alt+P)"
+                },
+            );
+            if minfo.in_pip {
+                ui.painter().rect_filled(pip_r, 6.0, p.accent_soft);
+            }
+            draw_pip_icon(
+                ui.painter(),
+                pip_r.center(),
+                minfo.in_pip,
+                if minfo.in_pip || pip_resp.hovered() {
+                    p.accent
+                } else {
+                    p.ink_muted
+                },
+            );
+            if pip_resp.clicked() {
+                self.engine.media_toggle_pip(mtab_id);
+            }
+
+            let (vol_r, vol_resp) = mk_btn(
+                card_rect.max.x - 11.0,
+                "m_vol",
+                if minfo.muted { "Unmute" } else { "Mute" },
+            );
+            draw_volume_icon(
+                ui.painter(),
+                vol_r.center(),
+                minfo.muted,
+                if minfo.muted {
+                    p.error
+                } else if vol_resp.hovered() {
+                    p.ink
+                } else {
+                    p.ink_muted
+                },
+            );
+            if vol_resp.clicked() {
+                self.engine.media_toggle_mute(mtab_id);
+            }
+
+            // Slim interactive progress seek bar at bottom of media card
+            let bar_rect = egui::Rect::from_min_max(
+                egui::pos2(card_rect.min.x + 12.0, card_rect.max.y - 12.0),
+                egui::pos2(card_rect.max.x - 12.0, card_rect.max.y - 8.5),
+            );
+            let bar_hit = bar_rect.expand2(egui::vec2(0.0, 4.0));
+            let bar_resp = ui
+                .interact(bar_hit, ui.id().with(("m_seek", mtab_id)), egui::Sense::click())
+                .on_hover_cursor(if minfo.duration > 0.0 {
+                    egui::CursorIcon::PointingHand
+                } else {
+                    egui::CursorIcon::Default
+                });
+            ui.painter().rect_filled(bar_rect, 2.0, p.border);
+            let ratio = if minfo.duration > 0.5 {
+                (minfo.current_time / minfo.duration).clamp(0.0, 1.0) as f32
+            } else if minfo.playing {
+                0.0
+            } else {
+                0.0
+            };
+            if ratio > 0.002 {
+                let fill_r = egui::Rect::from_min_max(
+                    bar_rect.min,
+                    egui::pos2(bar_rect.min.x + bar_rect.width() * ratio, bar_rect.max.y),
+                );
+                ui.painter().rect_filled(fill_r, 2.0, p.accent);
+            }
+            if bar_resp.clicked() && minfo.duration > 0.5 {
+                if let Some(pos) = bar_resp.interact_pointer_pos() {
+                    let r = ((pos.x - bar_rect.min.x) / bar_rect.width().max(1.0)).clamp(0.0, 1.0);
+                    self.engine.media_seek(mtab_id, r as f64);
+                }
+            }
+
+            // Entertainment Audio FX pill + collapsible tray (Volume Boost 100-300%, Dolby 3D, Auto-PiP)
+            ui.add_space(4.0);
+            let fx_active = self.state.audio_boost_pct > 100
+                || self.state.audio_spatial_mode != AudioSpatialMode::Off;
+            let fx_label = if fx_active {
+                if self.state.audio_spatial_mode != AudioSpatialMode::Off {
+                    format!(
+                        "Audio FX · {}% · {}",
+                        self.state.audio_boost_pct,
+                        self.state.audio_spatial_mode.short_label()
+                    )
+                } else {
+                    format!("Audio FX · {}%", self.state.audio_boost_pct)
+                }
+            } else {
+                "Audio FX · Boost & 3D".to_string()
+            };
+            ui.horizontal(|ui| {
+                let (fxr, fx_resp) =
+                    ui.allocate_exact_size(egui::vec2(inner_w, 22.0), egui::Sense::click());
+                if fx_resp.hovered() {
+                    ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                }
+                ui.painter().rect_filled(
+                    fxr,
+                    7.0,
+                    if self.audio_panel_open || fx_active {
+                        p.accent_soft
+                    } else if fx_resp.hovered() {
+                        p.surface_hover
+                    } else {
+                        p.surface
+                    },
+                );
+                ui.painter().text(
+                    egui::pos2(fxr.min.x + 10.0, fxr.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    fx_label,
+                    egui::FontId::proportional(10.8),
+                    if fx_active || self.audio_panel_open {
+                        p.accent
+                    } else {
+                        p.ink_muted
+                    },
+                );
+                ui.painter().text(
+                    egui::pos2(fxr.max.x - 10.0, fxr.center().y),
+                    egui::Align2::RIGHT_CENTER,
+                    if self.audio_panel_open { "−" } else { "+" },
+                    egui::FontId::proportional(11.5),
+                    p.ink_muted,
+                );
+                if fx_resp.clicked() {
+                    self.audio_panel_open = !self.audio_panel_open;
+                }
+            });
+            if self.audio_panel_open {
+                ui.add_space(4.0);
+                egui::Frame::new()
+                    .fill(p.surface)
+                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                    .corner_radius(egui::CornerRadius::same(10))
+                    .inner_margin(egui::Margin::symmetric(9, 8))
+                    .show(ui, |ui| {
+                        ui.set_width((inner_w - 18.0).max(120.0));
+                        let mut changed = false;
+                        ui.horizontal(|ui| {
+                            ui.label(
+                                egui::RichText::new(format!("Boost {}%", self.state.audio_boost_pct))
+                                    .size(10.8)
+                                    .color(p.ink),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let mut ap = self.state.auto_pip_on_switch;
+                                if ui.checkbox(&mut ap, egui::RichText::new("Auto-PiP").size(10.4)).changed() {
+                                    self.state.auto_pip_on_switch = ap;
+                                    self.persist();
+                                }
+                            });
+                        });
+                        let mut bf = self.state.audio_boost_pct as f32;
+                        if ui
+                            .add(egui::Slider::new(&mut bf, 100.0..=300.0).step_by(25.0).show_value(false))
+                            .changed()
+                        {
+                            self.state.audio_boost_pct = bf.round() as u16;
+                            changed = true;
+                        }
+                        ui.add_space(3.0);
+                        ui.horizontal_wrapped(|ui| {
+                            ui.spacing_mut().item_spacing = egui::vec2(4.0, 4.0);
+                            for mode in AudioSpatialMode::ALL {
+                                if ui
+                                    .selectable_label(
+                                        self.state.audio_spatial_mode == mode,
+                                        egui::RichText::new(mode.short_label()).size(10.2),
+                                    )
+                                    .clicked()
+                                {
+                                    self.state.audio_spatial_mode = mode;
+                                    changed = true;
+                                }
+                            }
+                        });
+                        if changed {
+                            self.engine.set_audio_enhance_all(
+                                self.state.audio_boost_pct,
+                                self.state.audio_spatial_mode.id(),
+                            );
+                            self.refresh_open_internal_tabs();
+                            self.persist();
+                        }
+                    });
+            }
+        }
+
+        // Single-row clean Bottom Sidebar Dock: Pip mascot logo | Split | Downloads | Plugins | ... | Settings Gear
+        ui.add_space(4.0);
+        let fdiv = ui.available_rect_before_wrap();
+        ui.painter().line_segment(
+            [
+                egui::pos2(fdiv.min.x + 2.0, fdiv.min.y),
+                egui::pos2(fdiv.min.x + inner_w - 2.0, fdiv.min.y),
+            ],
+            egui::Stroke::new(1.0_f32, p.hairline),
+        );
+        ui.add_space(5.0);
+
+        let has_active_dl = self
+            .state
+            .downloads
+            .iter()
+            .any(|d| d.status == DownloadStatus::InProgress);
+        ui.allocate_ui_with_layout(
+            egui::vec2(inner_w, 30.0),
+            egui::Layout::left_to_right(egui::Align::Center),
+            |ui| {
+                ui.spacing_mut().item_spacing.x = 6.0;
+                if draw_vane_logo(ui, 22.0, p)
+                    .on_hover_text("Vane New Tab")
+                    .clicked()
+                {
+                    self.open_or_focus_internal_tab("vane://newtab", frame);
+                }
+                ui.label(egui::RichText::new("Vane").size(12.5).strong().color(p.ink));
+
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    ui.spacing_mut().item_spacing.x = 1.0;
+                    if draw_dock_icon_btn(
+                        ui,
+                        DockIcon::Gear,
+                        self.settings_window_open,
+                        p,
+                        Some("Settings (Ctrl+,)"),
+                    )
+                    .clicked()
+                    {
+                        self.toggle_settings_window();
+                    }
+                    let more_resp = draw_dock_icon_btn(
+                        ui,
+                        DockIcon::MoreDots,
+                        self.more_menu_open,
+                        p,
+                        Some("More"),
+                    );
+                    self.more_menu_anchor = Some(more_resp.rect);
+                    if more_resp.clicked() {
+                        let next = !self.more_menu_open;
+                        self.close_transient_overlays();
+                        self.more_menu_open = next;
+                    }
+                    if draw_dock_icon_btn(
+                        ui,
+                        DockIcon::Plugins,
+                        self.plugins_popover_open,
+                        p,
+                        Some("Plugins (Ctrl+Shift+E)"),
+                    )
+                    .clicked()
+                    {
+                        self.toggle_plugins_popover();
+                    }
+                    let dl_resp = draw_dock_icon_btn(
+                        ui,
+                        DockIcon::Downloads,
+                        self.downloads_popover_open,
+                        p,
+                        Some("Downloads (Ctrl+J)"),
+                    );
+                    if has_active_dl {
+                        ui.painter().circle_filled(
+                            egui::pos2(dl_resp.rect.max.x - 5.0, dl_resp.rect.min.y + 5.0),
+                            2.8,
+                            p.accent,
+                        );
+                    }
+                    if dl_resp.clicked() {
+                        self.toggle_downloads_popover();
+                    }
+                    if draw_dock_icon_btn(
+                        ui,
+                        DockIcon::Split,
+                        self.state.split_view.enabled,
+                        p,
+                        Some("Split View (Ctrl+\\)"),
+                    )
+                    .clicked()
+                    {
+                        self.more_menu_open = false;
+                        self.toggle_split_view();
+                    }
+                });
+            },
+        );
+    }
+
+    /// Opaque split-drop overlay rendered over the active webpage during tab drag.
+    fn render_split_drop_overlay(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        root_any_down: bool,
+    ) {
+        let vp = self.last_viewport_logical_rect;
+        if vp.width() < 200.0 || vp.height() < 160.0 {
+            return;
+        }
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let ov_x = (root_origin.x + vp.min.x).round();
+        let ov_y = (root_origin.y + vp.min.y).round();
+        let ov_w = vp.width().round();
+        let ov_h = vp.height().round();
+
+        let mut overlay_side: Option<SplitDropSide> = self
+            .dragging_tab
+            .as_ref()
+            .and_then(|d| d.split_drop_side);
+        let mut overlay_released = false;
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+
+        let ov_id = egui::ViewportId::from_hash_of("vane_split_drop_overlay");
+        let ov_builder = egui::ViewportBuilder::default()
+            .with_title("Vane Split Drop")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(ov_x, ov_y))
+            .with_inner_size(egui::vec2(ov_w, ov_h));
+
+        ctx.show_viewport_immediate(ov_id, ov_builder, |ov_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Split Drop", dark, border_rgb);
+            let (ov_pos, ov_down) =
+                ov_ctx.input(|i| (i.pointer.hover_pos(), i.pointer.any_down()));
+            if let Some(pos) = ov_pos {
+                overlay_side = if pos.x < ov_w * 0.5 {
+                    Some(SplitDropSide::Left)
+                } else {
+                    Some(SplitDropSide::Right)
+                };
+            }
+            if !ov_down && !root_any_down {
+                overlay_released = true;
+            }
+
+            let backdrop = p.frame_bg;
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(backdrop))
+                .show(ov_ctx, |ui| {
+                    let full = ov_ctx.screen_rect();
+                    ui.painter().text(
+                        egui::pos2(full.center().x, full.min.y + 24.0),
+                        egui::Align2::CENTER_CENTER,
+                        "Drop onto either half to split view",
+                        egui::FontId::proportional(12.5),
+                        p.ink_muted,
+                    );
+
+                    let pad = 20.0_f32;
+                    let top_y = full.min.y + 44.0;
+                    let gap = 14.0_f32;
+                    let half_w = ((full.width() - pad * 2.0 - gap) * 0.5).max(80.0);
+                    let card_h = (full.max.y - pad - top_y).max(80.0);
+
+                    let left_card = egui::Rect::from_min_size(
+                        egui::pos2(full.min.x + pad, top_y),
+                        egui::vec2(half_w, card_h),
+                    );
+                    let right_card = egui::Rect::from_min_size(
+                        egui::pos2(left_card.max.x + gap, top_y),
+                        egui::vec2(half_w, card_h),
+                    );
+
+                    for (side, rect, idle_label, active_label) in [
+                        (SplitDropSide::Left, left_card, "Split Left", "Drop to Split Left"),
+                        (SplitDropSide::Right, right_card, "Split Right", "Drop to Split Right"),
+                    ] {
+                        let active = overlay_side == Some(side);
+                        let t = motion::hover_t(
+                            ov_ctx,
+                            egui::Id::new(("split_zone_anim", side as u8)),
+                            active,
+                        );
+                        let fill = if dark {
+                            lerp_color(p.surface, lerp_color(p.surface, p.accent, 0.16), t)
+                        } else {
+                            let idle_fill = lerp_color(egui::Color32::WHITE, p.frame_bg, 0.55);
+                            let active_fill = lerp_color(egui::Color32::WHITE, p.accent, 0.08);
+                            lerp_color(idle_fill, active_fill, t)
+                        };
+                        let border = lerp_color(p.border, p.accent, t);
+                        ui.painter().rect_filled(rect, 12.0, fill);
+                        ui.painter().rect_stroke(
+                            rect,
+                            12.0,
+                            egui::Stroke::new(if active { 2.0_f32 } else { 1.0_f32 }, border),
+                            egui::StrokeKind::Inside,
+                        );
+
+                        let icon_stroke = lerp_color(p.ink_muted, p.accent, t);
+                        let icon_fill =
+                            lerp_color(p.border, p.accent.gamma_multiply(0.28), t);
+                        draw_split_side_icon(
+                            ui.painter(),
+                            rect.center() - egui::vec2(0.0, 22.0),
+                            side == SplitDropSide::Left,
+                            icon_stroke,
+                            icon_fill,
+                        );
+
+                        let label_center = rect.center() + egui::vec2(0.0, 14.0);
+                        if active {
+                            let badge_rect = egui::Rect::from_center_size(
+                                label_center,
+                                egui::vec2(164.0, 34.0),
+                            );
+                            ui.painter().rect_filled(badge_rect, 8.0, p.accent);
+                            ui.painter().text(
+                                badge_rect.center(),
+                                egui::Align2::CENTER_CENTER,
+                                active_label,
+                                egui::FontId::proportional(13.0),
+                                p.accent_on,
+                            );
+                        } else {
+                            ui.painter().text(
+                                label_center,
+                                egui::Align2::CENTER_CENTER,
+                                idle_label,
+                                egui::FontId::proportional(13.0),
+                                p.ink_muted,
+                            );
+                        }
+                    }
+                });
+        });
+
+        if let Some(drag) = &mut self.dragging_tab {
+            drag.split_drop_side = overlay_side;
+        }
+        if overlay_released {
+            if let Some(drag) = self.dragging_tab.take() {
+                if let Some(side) = overlay_side {
+                    let prev_active = self.state.active_tab_id;
+                    if drag.tab_id != prev_active {
+                        match side {
+                            SplitDropSide::Left => self.activate_split_with(drag.tab_id, prev_active),
+                            SplitDropSide::Right => self.activate_split_with(prev_active, drag.tab_id),
+                        }
+                        self.ensure_tab_loaded(prev_active, frame, self.last_pane_rect);
+                        self.ensure_tab_loaded(drag.tab_id, frame, self.last_pane_rect);
+                    }
+                }
+            }
+            self.set_drag_blur(None);
+        }
+    }
+
+    /// Floating opaque popover menu for the collapsed 40px rail's lower `...` button.
+    fn render_rail_more_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+    ) {
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let root_h = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.height())
+            .unwrap_or(820.0);
+        let pop_w = 224.0_f32;
+        let pop_h = 330.0_f32;
+        let pop_x = (root_origin.x + 48.0).round();
+        let pop_y = (root_origin.y + root_h - pop_h - 16.0)
+            .max(root_origin.y + 32.0)
+            .round();
+
+        let mut close_pop = false;
+        let mut open_settings = false;
+        let mut open_history = false;
+        let mut open_downloads = false;
+        let mut open_plugins = false;
+        let mut open_inspector = false;
+        let mut open_private = false;
+        let mut open_devtools = false;
+        let mut toggle_theme = false;
+        let mut pick_accent: Option<AccentTheme> = None;
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let in_grace = self
+            .popover_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_rail_more_popover");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Menu")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Menu", dark, border_rgb);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused {
+                self.popover_was_focused = true;
+            }
+            if esc || (self.popover_was_focused && !focused && !in_grace) {
+                close_pop = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let inner = pop_ctx.screen_rect().shrink(10.0);
+                    let builder = egui::UiBuilder::new().max_rect(inner);
+                    ui.scope_builder(builder, |ui| {
+                        ui.spacing_mut().item_spacing.y = 3.0;
+
+                        // Accent swatches row
+                        ui.horizontal(|ui| {
+                            ui.add_space(6.0);
+                            ui.label(egui::RichText::new("Accent").size(11.0).color(p.ink_muted));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                ui.spacing_mut().item_spacing.x = 6.0;
+                                for accent in AccentTheme::ALL.iter().rev() {
+                                    let (sr, sresp) = ui.allocate_exact_size(
+                                        egui::vec2(16.0, 16.0),
+                                        egui::Sense::click(),
+                                    );
+                                    ui.painter().circle_filled(
+                                        sr.center(),
+                                        6.0,
+                                        swatch_color(*accent, self.dark_mode()),
+                                    );
+                                    if *accent == self.state.accent {
+                                        ui.painter().circle_stroke(
+                                            sr.center(),
+                                            7.5,
+                                            egui::Stroke::new(1.4_f32, p.ink),
+                                        );
+                                    }
+                                    if sresp.on_hover_text(accent.label()).clicked() {
+                                        pick_accent = Some(*accent);
+                                    }
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        let sep = ui.available_rect_before_wrap();
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(sep.min.x + 4.0, sep.min.y),
+                                egui::pos2(sep.max.x - 4.0, sep.min.y),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.hairline),
+                        );
+                        ui.add_space(4.0);
+
+                        let is_dark = self.dark_mode();
+                        let draw_item = |ui: &mut egui::Ui, label: &str, kind: u8| -> bool {
+                            let (r, resp) = ui.allocate_exact_size(
+                                egui::vec2(ui.available_width(), 32.0),
+                                egui::Sense::click(),
+                            );
+                            if resp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                ui.painter().rect_filled(r, 8.0, p.surface_hover);
+                            }
+                            let ic = egui::pos2(r.min.x + 15.0, r.center().y);
+                            let col = if resp.hovered() { p.accent } else { p.ink_muted };
+                            match kind {
+                                0 => draw_settings_icon(ui.painter(), ic, SettingsIcon::General, col),
+                                1 => draw_clock_icon(ui.painter(), ic, 5.4, col),
+                                2 => draw_download_icon(ui.painter(), ic, col),
+                                3 => draw_settings_icon(ui.painter(), ic, SettingsIcon::Extensions, col),
+                                4 => draw_theme_icon(ui.painter(), ic, is_dark, col),
+                                6 => draw_private_icon(ui.painter(), ic, col),
+                                _ => draw_code_icon(ui.painter(), ic, col),
+                            }
+                            ui.painter().text(
+                                egui::pos2(r.min.x + 32.0, r.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                label,
+                                egui::FontId::proportional(13.0),
+                                p.ink,
+                            );
+                            resp.clicked()
+                        };
+
+                        if draw_item(ui, "New Private Tab", 6) {
+                            open_private = true;
+                        }
+                        if draw_item(ui, "Settings", 0) {
+                            open_settings = true;
+                        }
+                        if draw_item(ui, "History", 1) {
+                            open_history = true;
+                        }
+                        if draw_item(ui, "Downloads", 2) {
+                            open_downloads = true;
+                        }
+                        if draw_item(ui, "Plugins", 3) {
+                            open_plugins = true;
+                        }
+                        if draw_item(ui, "Runtime Inspector", 5) {
+                            open_inspector = true;
+                        }
+                        if draw_item(ui, if is_dark { "Switch to Light" } else { "Switch to Dark" }, 4) {
+                            toggle_theme = true;
+                        }
+                        if draw_item(ui, "Developer Tools", 5) {
+                            open_devtools = true;
+                        }
+                    });
+                });
+        });
+
+        if let Some(a) = pick_accent {
+            self.set_accent(ctx, a);
+        }
+        if toggle_theme {
+            self.set_theme(
+                ctx,
+                if self.dark_mode() {
+                    ThemeMode::Paper
+                } else {
+                    ThemeMode::Ink
+                },
+            );
+        }
+        if open_private {
+            self.rail_more_open = false;
+            let id = self.open_new_tab_with_privacy("vane://newtab", true, true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        } else if open_settings {
+            self.rail_more_open = false;
+            self.toggle_settings_window();
+        } else if open_history {
+            self.rail_more_open = false;
+            self.toggle_history_popover();
+        } else if open_downloads {
+            self.rail_more_open = false;
+            self.toggle_downloads_popover();
+        } else if open_plugins {
+            self.rail_more_open = false;
+            self.toggle_plugins_popover();
+        } else if open_inspector {
+            self.rail_more_open = false;
+            self.open_or_focus_internal_tab("vane://inspector", frame);
+        } else if open_devtools {
+            self.rail_more_open = false;
+            self.engine.open_devtools(focused_id);
+        } else if close_pop {
+            self.rail_more_open = false;
+        }
+        let _ = frame;
+    }
+
+    fn render_more_menu_area(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+    ) {
+        let more_t = motion::snappy_pop_t(ctx, egui::Id::new("more_menu_anim"), self.more_menu_open);
+        if more_t <= 0.01 {
+            return;
+        }
+        let anchor = self.more_menu_anchor.unwrap_or_else(|| {
+            egui::Rect::from_min_size(egui::pos2(190.0, 760.0), egui::vec2(28.0, 28.0))
+        });
+        let menu_w = 220.0_f32;
+        let menu_h = 290.0_f32;
+        let x = (anchor.max.x - menu_w).max(10.0);
+        let y = (anchor.min.y - menu_h - 8.0).max(10.0) + (1.0 - more_t) * 3.0;
+
+        let area_resp = egui::Area::new(egui::Id::new("vane_more_popover"))
+            .order(egui::Order::Foreground)
+            .fixed_pos(egui::pos2(x, y))
+            .show(ctx, |ui| {
+                let frame_rect =
+                    egui::Rect::from_min_size(ui.cursor().min, egui::vec2(menu_w, menu_h));
+                paint_elevated_pill(
+                    ui.painter(),
+                    frame_rect,
+                    12.0,
+                    p.surface_elevated.gamma_multiply(more_t),
+                    p.border.gamma_multiply(more_t),
+                    more_t,
+                );
+                let builder = egui::UiBuilder::new().max_rect(frame_rect.shrink(8.0));
+                ui.scope_builder(builder, |ui| {
+                    ui.spacing_mut().item_spacing.y = 2.0;
+
+                    ui.horizontal(|ui| {
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new("Accent")
+                                .size(11.0)
+                                .color(p.ink_muted.gamma_multiply(more_t)),
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.spacing_mut().item_spacing.x = 6.0;
+                            let mut pick = None;
+                            for accent in AccentTheme::ALL.iter().rev() {
+                                let (sr, sresp) = ui.allocate_exact_size(
+                                    egui::vec2(16.0, 16.0),
+                                    egui::Sense::click(),
+                                );
+                                let sw = swatch_color(*accent, self.dark_mode());
+                                ui.painter().circle_filled(
+                                    sr.center(),
+                                    6.0,
+                                    sw.gamma_multiply(more_t),
+                                );
+                                if *accent == self.state.accent {
+                                    ui.painter().circle_stroke(
+                                        sr.center(),
+                                        7.5,
+                                        egui::Stroke::new(1.5_f32, p.ink.gamma_multiply(more_t)),
+                                    );
+                                }
+                                if sresp.on_hover_text(accent.label()).clicked() {
+                                    pick = Some(*accent);
+                                }
+                            }
+                            if let Some(a) = pick {
+                                self.set_accent(ctx, a);
+                            }
+                        });
+                    });
+                    ui.add_space(4.0);
+                    let sep = ui.available_rect_before_wrap();
+                    ui.painter().line_segment(
+                        [
+                            egui::pos2(sep.min.x + 4.0, sep.min.y),
+                            egui::pos2(sep.max.x - 4.0, sep.min.y),
+                        ],
+                        egui::Stroke::new(1.0_f32, p.hairline.gamma_multiply(more_t)),
+                    );
+                    ui.add_space(4.0);
+
+                    let is_dark = self.dark_mode();
+                    let draw_row = |ui: &mut egui::Ui, label: &str, kind: u8| -> bool {
+                        let (r, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 28.0),
+                            egui::Sense::click(),
+                        );
+                        if resp.hovered() {
+                            ui.painter().rect_filled(r, 7.0, p.surface_hover);
+                        }
+                        let ic = egui::pos2(r.min.x + 14.0, r.center().y);
+                        let col = p.ink_muted.gamma_multiply(more_t);
+                        match kind {
+                            0 => draw_clock_icon(ui.painter(), ic, 5.2, col),
+                            1 => draw_download_icon(ui.painter(), ic, col),
+                            2 => draw_theme_icon(ui.painter(), ic, is_dark, col),
+                            3 => draw_plus_icon(ui.painter(), ic, 4.0, col),
+                            4 => draw_sleep_icon(ui.painter(), ic, col),
+                            5 => draw_code_icon(ui.painter(), ic, col),
+                            _ => draw_open_tab_icon(ui.painter(), ic, col),
+                        }
+                        ui.painter().text(
+                            egui::pos2(r.min.x + 28.0, r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            label,
+                            egui::FontId::proportional(12.5),
+                            p.ink.gamma_multiply(more_t),
+                        );
+                        resp.clicked()
+                    };
+
+                    if draw_row(ui, "History", 0) {
+                        self.toggle_history_popover();
+                    }
+                    if draw_row(ui, "Downloads", 1) {
+                        self.toggle_downloads_popover();
+                    }
+                    if draw_row(
+                        ui,
+                        if is_dark {
+                            "Switch to Light"
+                        } else {
+                            "Switch to Dark"
+                        },
+                        2,
+                    ) {
+                        self.set_theme(
+                            ctx,
+                            if is_dark {
+                                ThemeMode::Paper
+                            } else {
+                                ThemeMode::Ink
+                            },
+                        );
+                    }
+                    if draw_row(ui, "New Folder", 3) {
+                        self.creating_folder = true;
+                        self.focus_folder_input = true;
+                        self.more_menu_open = false;
+                    }
+                    if draw_row(ui, "Sleep Idle Tabs", 4) {
+                        self.run_idle_suspension(true);
+                        self.more_menu_open = false;
+                    }
+                    if draw_row(ui, "Runtime Inspector", 5) {
+                        self.more_menu_open = false;
+                        self.open_or_focus_internal_tab("vane://inspector", frame);
+                    }
+                    if draw_row(ui, "Developer Tools", 5) {
+                        self.engine.open_devtools(focused_id);
+                        self.more_menu_open = false;
+                    }
+                    if draw_row(ui, "Open Settings Tab", 6) {
+                        self.more_menu_open = false;
+                        self.open_or_focus_internal_tab("vane://settings", frame);
+                    }
+                });
+            });
+
+        if self.more_menu_open && ctx.input(|i| i.pointer.primary_pressed()) {
+            if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
+                let on_menu = area_resp.response.rect.contains(pos);
+                let on_anchor = anchor.contains(pos);
+                if !on_menu && !on_anchor {
+                    self.more_menu_open = false;
+                }
+            }
+        }
+    }
+
+    /// Floating opaque top-center search bar with History & Live Suggestions.
+    #[allow(clippy::too_many_arguments)]
+    fn render_top_search_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+        current_url: &str,
+        content_left: f32,
+        content_right: f32,
+        content_w: f32,
+        in_top_center_zone: bool,
+    ) {
+        if !self.top_bar_open {
+            return;
+        }
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let show_suggest = !self.suggest_dismissed && self.top_bar_focused;
+        let suggestions = if show_suggest {
+            self.collect_suggestions(&self.url_input, focused_id)
+        } else {
+            Vec::new()
+        };
+        let row_h = 34.0_f32;
+        let bar_h = 42.0_f32;
+        let suggest_h = if suggestions.is_empty() {
+            0.0
+        } else {
+            8.0 + (suggestions.len() as f32) * row_h + 6.0
+        };
+        let pill_w = (content_w - 48.0).min(540.0).max(320.0).round();
+        let pill_h = (bar_h + suggest_h).round();
+        let popup_w = pill_w;
+        let popup_h = pill_h;
+        let popup_x =
+            (root_origin.x + (content_left + content_right) * 0.5 - popup_w * 0.5).round();
+        let popup_y = (root_origin.y + 12.0).max(6.0).round();
+
+        let is_bookmarked = self.state.bookmarks.iter().any(|b| b.url == current_url);
+        let ublock_idx = self.ublock_extension_index();
+        let ublock_on = ublock_idx.is_some_and(|i| self.extensions[i].enabled);
+        let shield_active = if ublock_idx.is_some() {
+            ublock_on
+        } else {
+            self.state.shield.enabled
+        };
+
+        let mut submit_top = false;
+        let mut chosen_action: Option<SuggestionAction> = None;
+        let mut close_top = false;
+        let mut toggle_bm = false;
+        let mut toggle_shield = false;
+        let mut open_history = false;
+        let mut popup_hovered = false;
+        let dark = self.dark_mode();
+        let border_rgb = if self.top_bar_focused {
+            [p.accent.r(), p.accent.g(), p.accent.b()]
+        } else {
+            theme::border_rgb(self.state.theme, self.state.accent)
+        };
+
+        let popup_id = egui::ViewportId::from_hash_of("vane_floating_search_bar");
+        let popup_builder = egui::ViewportBuilder::default()
+            .with_title("Vane Search")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(self.focus_top_bar)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(popup_x, popup_y))
+            .with_inner_size(egui::vec2(popup_w, popup_h));
+
+        ctx.show_viewport_immediate(popup_id, popup_builder, |popup_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Search", dark, border_rgb);
+            let (hov, esc, enter, down, up) = popup_ctx.input(|i| {
+                (
+                    i.pointer.hover_pos().is_some(),
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::ArrowDown),
+                    i.key_pressed(egui::Key::ArrowUp),
+                )
+            });
+            popup_hovered = hov;
+            if esc {
+                if !suggestions.is_empty() && !self.suggest_dismissed {
+                    self.suggest_dismissed = true;
+                    self.suggest_selected = None;
+                } else {
+                    close_top = true;
+                }
+            } else if down && !suggestions.is_empty() {
+                self.suggest_selected = Some(match self.suggest_selected {
+                    Some(i) => (i + 1) % suggestions.len(),
+                    None => 0,
+                });
+            } else if up && !suggestions.is_empty() {
+                self.suggest_selected = Some(match self.suggest_selected {
+                    Some(0) | None => suggestions.len() - 1,
+                    Some(i) => i - 1,
+                });
+            }
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(popup_ctx, |ui| {
+                    let pill_rect = popup_ctx.screen_rect();
+                    let top_row = egui::Rect::from_min_size(
+                        egui::pos2(pill_rect.min.x + 12.0, pill_rect.min.y),
+                        egui::vec2((pill_rect.width() - 24.0).max(160.0), bar_h),
+                    );
+                    let builder = egui::UiBuilder::new().max_rect(top_row);
+                    ui.scope_builder(builder, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 7.0;
+                            let (sh_rect, sh_resp) = ui.allocate_exact_size(
+                                egui::vec2(28.0, 28.0),
+                                egui::Sense::click(),
+                            );
+                            if sh_resp.hovered() {
+                                ui.painter().rect_filled(sh_rect, 14.0, p.surface_hover);
+                            }
+                            draw_shield_icon(ui.painter(), sh_rect.center(), shield_active, p);
+                            if sh_resp.clicked() {
+                                toggle_shield = true;
+                            }
+
+                            let right_w = 88.0_f32;
+                            let text_w = (ui.available_width() - right_w).max(90.0);
+                            let resp = ui.add_sized(
+                                [text_w, 24.0],
+                                egui::TextEdit::singleline(&mut self.url_input)
+                                    .frame(false)
+                                    .clip_text(true)
+                                    .hint_text("Search or enter website"),
+                            );
+                            if resp.gained_focus() || self.select_top_bar_all {
+                                select_all_text(popup_ctx, resp.id, &self.url_input);
+                                self.select_top_bar_all = false;
+                                self.suggest_dismissed = false;
+                                self.suggest_selected = None;
+                            }
+                            self.top_bar_focused = resp.has_focus();
+                            if self.focus_top_bar {
+                                resp.request_focus();
+                                self.focus_top_bar = false;
+                            }
+                            if (resp.lost_focus() || resp.has_focus()) && enter {
+                                if let Some(sel) = self.suggest_selected {
+                                    if let Some(item) = suggestions.get(sel) {
+                                        chosen_action = Some(item.action.clone());
+                                    } else {
+                                        submit_top = true;
+                                    }
+                                } else {
+                                    submit_top = true;
+                                }
+                            }
+
+                            let (hi_rect, hi_resp) = ui.allocate_exact_size(
+                                egui::vec2(26.0, 26.0),
+                                egui::Sense::click(),
+                            );
+                            if hi_resp.hovered() {
+                                ui.painter().rect_filled(hi_rect, 13.0, p.surface_hover);
+                            }
+                            draw_clock_icon(
+                                ui.painter(),
+                                hi_rect.center(),
+                                5.5,
+                                if hi_resp.hovered() {
+                                    p.ink
+                                } else {
+                                    p.ink_muted
+                                },
+                            );
+                            if hi_resp.clicked() {
+                                open_history = true;
+                            }
+
+                            let (st_rect, st_resp) = ui.allocate_exact_size(
+                                egui::vec2(26.0, 26.0),
+                                egui::Sense::click(),
+                            );
+                            if st_resp.hovered() {
+                                ui.painter().rect_filled(st_rect, 13.0, p.surface_hover);
+                            }
+                            draw_star_icon(
+                                ui.painter(),
+                                st_rect.center(),
+                                5.9,
+                                is_bookmarked,
+                                if is_bookmarked {
+                                    p.warning
+                                } else if st_resp.hovered() {
+                                    p.ink
+                                } else {
+                                    p.ink_muted
+                                },
+                            );
+                            if st_resp.clicked() {
+                                toggle_bm = true;
+                            }
+
+                            let (cl_rect, cl_resp) = ui.allocate_exact_size(
+                                egui::vec2(24.0, 24.0),
+                                egui::Sense::click(),
+                            );
+                            if cl_resp.hovered() {
+                                ui.painter().rect_filled(cl_rect, 12.0, p.surface_hover);
+                            }
+                            draw_close_x(
+                                ui.painter(),
+                                cl_rect.center(),
+                                3.4,
+                                if cl_resp.hovered() {
+                                    p.ink
+                                } else {
+                                    p.ink_muted
+                                },
+                            );
+                            if cl_resp.clicked() {
+                                close_top = true;
+                            }
+                        });
+                    });
+
+                    if !suggestions.is_empty() {
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(pill_rect.min.x + 14.0, pill_rect.min.y + 42.0),
+                                egui::pos2(pill_rect.max.x - 14.0, pill_rect.min.y + 42.0),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.hairline),
+                        );
+                        let list_rect = egui::Rect::from_min_max(
+                            egui::pos2(pill_rect.min.x + 6.0, pill_rect.min.y + 46.0),
+                            egui::pos2(pill_rect.max.x - 6.0, pill_rect.max.y - 6.0),
+                        );
+                        if let Some(act) = render_suggestion_rows(
+                            ui,
+                            popup_ctx,
+                            list_rect,
+                            &suggestions,
+                            self.suggest_selected,
+                            p,
+                            &mut None,
+                        ) {
+                            chosen_action = Some(act);
+                        }
+                    }
+                });
+        });
+
+        if toggle_shield {
+            self.toggle_shield(focused_id, current_url, frame);
+        }
+        if open_history {
+            self.toggle_history_popover();
+            close_top = true;
+        }
+        if toggle_bm {
+            self.toggle_bookmark_focused();
+        }
+        if let Some(act) = chosen_action {
+            self.execute_suggestion(focused_id, act, frame);
+        } else if submit_top {
+            let input = self.url_input.clone();
+            self.navigate_tab(focused_id, &input, frame);
+            self.top_bar_open = false;
+            self.top_bar_focused = false;
+            self.top_bar_left_at = None;
+            self.top_bar_opened_at = None;
+            self.suggest_dismissed = true;
+        } else if close_top {
+            self.top_bar_open = false;
+            self.top_bar_focused = false;
+            self.top_bar_left_at = None;
+            self.top_bar_opened_at = None;
+            self.suggest_selected = None;
+        } else if self.top_bar_open {
+            let in_open_grace = self
+                .top_bar_opened_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(420));
+            let keep_open =
+                self.top_bar_focused || popup_hovered || in_top_center_zone || in_open_grace;
+            if keep_open {
+                self.top_bar_left_at = None;
+                if in_open_grace {
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                }
+            } else {
+                let started = self.top_bar_left_at.get_or_insert_with(Instant::now);
+                if started.elapsed() >= Duration::from_millis(260) {
+                    self.top_bar_open = false;
+                    self.top_bar_left_at = None;
+                    self.top_bar_opened_at = None;
+                    ctx.request_repaint();
+                } else {
+                    ctx.request_repaint_after(Duration::from_millis(120));
+                }
+            }
+        }
+    }
+
+    /// Floating opaque suggestions dropdown below the sidebar address bar.
+    fn render_sidebar_suggestions_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+        sidebar_visible: bool,
+    ) {
+        if !sidebar_visible
+            || !self.omnibox_focused
+            || self.suggest_dismissed
+            || self.sidebar_addr_rect == egui::Rect::NOTHING
+        {
+            return;
+        }
+        let suggestions = self.collect_suggestions(&self.url_input, focused_id);
+        if suggestions.is_empty() {
+            return;
+        }
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let card_w = self.sidebar_addr_rect.width().max(340.0).round();
+        let card_h = (12.0 + (suggestions.len() as f32) * 34.0).round();
+        let pop_w = card_w;
+        let pop_h = card_h;
+        let pop_x = (root_origin.x + self.sidebar_addr_rect.min.x).round();
+        let pop_y = (root_origin.y + self.sidebar_addr_rect.max.y + 6.0).round();
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let mut chosen: Option<SuggestionAction> = None;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_sidebar_suggestions");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Suggestions")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Suggestions", dark, border_rgb);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let list_rect = pop_ctx.screen_rect().shrink(6.0);
+                    if let Some(act) = render_suggestion_rows(
+                        ui,
+                        pop_ctx,
+                        list_rect,
+                        &suggestions,
+                        self.suggest_selected,
+                        p,
+                        &mut None,
+                    ) {
+                        chosen = Some(act);
+                    }
+                });
+        });
+
+        if let Some(act) = chosen {
+            self.execute_suggestion(focused_id, act, frame);
+        }
+    }
+
+    /// Safari / Arc-style rounded History popover with search + Open Full History tab.
+    fn render_history_popover_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+        sidebar_visible: bool,
+        sidebar_w: f32,
+    ) {
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let pop_x = (root_origin.x + if sidebar_visible { sidebar_w + 14.0 } else { 48.0 }).round();
+        let pop_y = (root_origin.y + 46.0).round();
+        let pop_w = 368.0_f32;
+        let pop_h = 448.0_f32;
+
+        let mut close_pop = false;
+        let mut open_full = false;
+        let mut clear_hist = false;
+        let mut nav_url: Option<String> = None;
+        let mut new_tab_url: Option<String> = None;
+        let mut remove_hist: Option<(String, u64)> = None;
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let in_grace = self
+            .popover_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_history_popover");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane History")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane History", dark, border_rgb);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused {
+                self.popover_was_focused = true;
+            }
+            if esc || (self.popover_was_focused && !focused && !in_grace) {
+                close_pop = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let builder = egui::UiBuilder::new().max_rect(pop_ctx.screen_rect().shrink(14.0));
+                    ui.scope_builder(builder, |ui| {
+                        ui.horizontal(|ui| {
+                            draw_clock_icon(
+                                ui.painter(),
+                                ui.cursor().min + egui::vec2(8.0, 10.0),
+                                5.6,
+                                p.accent,
+                            );
+                            ui.add_space(20.0);
+                            ui.label(egui::RichText::new("History").size(15.0).strong().color(p.ink));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let (cr, cresp) = ui.allocate_exact_size(
+                                    egui::vec2(22.0, 22.0),
+                                    egui::Sense::click(),
+                                );
+                                if cresp.hovered() {
+                                    ui.painter().rect_filled(cr, 6.0, p.surface_hover);
+                                }
+                                draw_close_x(
+                                    ui.painter(),
+                                    cr.center(),
+                                    3.6,
+                                    if cresp.hovered() {
+                                        p.ink
+                                    } else {
+                                        p.ink_muted
+                                    },
+                                );
+                                if cresp.clicked() {
+                                    close_pop = true;
+                                }
+                            });
+                        });
+                        ui.add_space(10.0);
+
+                        let srect = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            egui::vec2(ui.available_width(), 32.0),
+                        );
+                        paint_elevated_pill(ui.painter(), srect, 10.0, p.surface, p.border, 0.0);
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(ui.available_width(), 32.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add_space(10.0);
+                                draw_search_icon(
+                                    ui.painter(),
+                                    ui.cursor().min + egui::vec2(6.0, 16.0),
+                                    5.5,
+                                    p.ink_muted,
+                                );
+                                ui.add_space(18.0);
+                                let qresp = ui.add_sized(
+                                    [ui.available_width() - 8.0, 22.0],
+                                    egui::TextEdit::singleline(&mut self.history_query)
+                                        .frame(false)
+                                        .hint_text("Filter history..."),
+                                );
+                                if self.focus_history_search {
+                                    qresp.request_focus();
+                                    self.focus_history_search = false;
+                                }
+                            },
+                        );
+                        ui.add_space(10.0);
+
+                        let q = self.history_query.trim().to_ascii_lowercase();
+                        let list_h = (ui.available_height() - 40.0).max(80.0);
+                        egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                            let filtered: Vec<&HistoryEntry> = self
+                                .state
+                                .history
+                                .iter()
+                                .filter(|h| {
+                                    q.is_empty()
+                                        || h.title.to_ascii_lowercase().contains(&q)
+                                        || h.url.to_ascii_lowercase().contains(&q)
+                                })
+                                .take(60)
+                                .collect();
+                            if filtered.is_empty() {
+                                ui.add_space(24.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(if q.is_empty() {
+                                            "No browsing history yet."
+                                        } else {
+                                            "No matching visits."
+                                        })
+                                        .color(p.ink_muted),
+                                    );
+                                });
+                            } else {
+                                for entry in filtered {
+                                    let (r, resp) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 42.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let rm_r = egui::Rect::from_center_size(
+                                        egui::pos2(r.max.x - 14.0, r.center().y),
+                                        egui::vec2(20.0, 20.0),
+                                    );
+                                    let rm_resp = ui.interact(
+                                        rm_r,
+                                        ui.id().with(("hp_rm", entry.timestamp_secs, &entry.url)),
+                                        egui::Sense::click(),
+                                    );
+                                    let hov = resp.hovered() || rm_resp.hovered();
+                                    if hov {
+                                        ui.painter().rect_filled(r, 8.0, p.surface_hover);
+                                    }
+                                    paint_real_favicon(
+                                        ui.painter(),
+                                        egui::pos2(r.min.x + 18.0, r.center().y),
+                                        16.0,
+                                        &entry.url,
+                                        false,
+                                        &self.favicon_textures,
+                                        &self.favicon_loader,
+                                        &mut self.favicon_requested,
+                                        p,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(r.min.x + 36.0, r.center().y - 6.5),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(&entry.title, 28),
+                                        egui::FontId::proportional(12.5),
+                                        p.ink,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(r.min.x + 36.0, r.center().y + 7.5),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(&host_short(&entry.url), 24),
+                                        egui::FontId::proportional(11.0),
+                                        p.ink_muted,
+                                    );
+                                    if hov {
+                                        if rm_resp.hovered() {
+                                            ui.painter().rect_filled(rm_r, 5.0, p.surface_active);
+                                        }
+                                        draw_close_x(
+                                            ui.painter(),
+                                            rm_r.center(),
+                                            3.0,
+                                            if rm_resp.hovered() { p.error } else { p.ink_muted },
+                                        );
+                                    } else {
+                                        ui.painter().text(
+                                            egui::pos2(r.max.x - 10.0, r.center().y),
+                                            egui::Align2::RIGHT_CENTER,
+                                            format_relative_time(entry.timestamp_secs),
+                                            egui::FontId::proportional(10.5),
+                                            p.ink_muted,
+                                        );
+                                    }
+                                    let resp = resp.on_hover_text(&entry.url);
+                                    if rm_resp.on_hover_text("Remove from history").clicked() {
+                                        remove_hist = Some((entry.url.clone(), entry.timestamp_secs));
+                                    } else if resp.clicked() {
+                                        nav_url = Some(entry.url.clone());
+                                    } else if resp.middle_clicked() {
+                                        new_tab_url = Some(entry.url.clone());
+                                    }
+                                    ui.add_space(2.0);
+                                }
+                            }
+                        });
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Open Full History").clicked() {
+                                open_full = true;
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if !self.state.history.is_empty() && ui.button("Clear").clicked() {
+                                    clear_hist = true;
+                                }
+                            });
+                        });
+                    });
+                });
+        });
+
+        if let Some((u, ts)) = remove_hist {
+            if let Some(pos) = self
+                .state
+                .history
+                .iter()
+                .position(|h| h.url == u && h.timestamp_secs == ts)
+            {
+                self.state.history.remove(pos);
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
+        }
+        if close_pop {
+            self.history_popover_open = false;
+        }
+        if open_full {
+            self.history_popover_open = false;
+            self.open_or_focus_internal_tab("vane://history", frame);
+        }
+        if clear_hist {
+            self.state.history.clear();
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if let Some(url) = nav_url {
+            self.history_popover_open = false;
+            self.navigate_tab(focused_id, &url, frame);
+        }
+        if let Some(url) = new_tab_url {
+            self.history_popover_open = false;
+            let id = self.open_new_tab(&url, true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        }
+    }
+
+    /// Rounded floating Downloads popover (`Ctrl+J`, rail `...`, sidebar `...`).
+    fn render_downloads_popover_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        sidebar_visible: bool,
+        sidebar_w: f32,
+    ) {
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let pop_x = (root_origin.x + if sidebar_visible { sidebar_w + 14.0 } else { 48.0 }).round();
+        let pop_y = (root_origin.y + 84.0).round();
+        let pop_w = 376.0_f32;
+        let pop_h = 418.0_f32;
+
+        let mut close_pop = false;
+        let mut open_full = false;
+        let mut open_folder = false;
+        let mut clear_dl = false;
+        let mut open_file_path: Option<String> = None;
+        let mut reveal_file_path: Option<String> = None;
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let in_grace = self
+            .popover_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_downloads_popover");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Downloads")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Downloads", dark, border_rgb);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused {
+                self.popover_was_focused = true;
+            }
+            if esc || (self.popover_was_focused && !focused && !in_grace) {
+                close_pop = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let builder = egui::UiBuilder::new().max_rect(pop_ctx.screen_rect().shrink(14.0));
+                    ui.scope_builder(builder, |ui| {
+                        ui.horizontal(|ui| {
+                            draw_download_icon(
+                                ui.painter(),
+                                ui.cursor().min + egui::vec2(8.0, 10.0),
+                                p.accent,
+                            );
+                            ui.add_space(20.0);
+                            ui.label(
+                                egui::RichText::new("Downloads")
+                                    .size(15.0)
+                                    .strong()
+                                    .color(p.ink),
+                            );
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let (cr, cresp) = ui.allocate_exact_size(
+                                    egui::vec2(22.0, 22.0),
+                                    egui::Sense::click(),
+                                );
+                                if cresp.hovered() {
+                                    ui.painter().rect_filled(cr, 6.0, p.surface_hover);
+                                }
+                                draw_close_x(
+                                    ui.painter(),
+                                    cr.center(),
+                                    3.6,
+                                    if cresp.hovered() {
+                                        p.ink
+                                    } else {
+                                        p.ink_muted
+                                    },
+                                );
+                                if cresp.clicked() {
+                                    close_pop = true;
+                                }
+                            });
+                        });
+                        ui.add_space(10.0);
+
+                        let list_h = (ui.available_height() - 40.0).max(80.0);
+                        egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                            if self.state.downloads.is_empty() {
+                                ui.add_space(24.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("No downloads yet.").color(p.ink_muted),
+                                    );
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Files saved in Vane appear here automatically.",
+                                        )
+                                        .size(11.5)
+                                        .color(p.ink_muted),
+                                    );
+                                });
+                            } else {
+                                for d in self.state.downloads.iter().take(40) {
+                                    let (r, resp) = ui.allocate_exact_size(
+                                        egui::vec2(ui.available_width(), 48.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let folder_r = egui::Rect::from_center_size(
+                                        egui::pos2(r.max.x - 32.0, r.center().y),
+                                        egui::vec2(48.0, 22.0),
+                                    );
+                                    let folder_resp = if !d.path.is_empty() {
+                                        Some(ui.interact(
+                                            folder_r,
+                                            ui.id().with(("dl_pop_f", d.id)),
+                                            egui::Sense::click(),
+                                        ))
+                                    } else {
+                                        None
+                                    };
+                                    let is_done =
+                                        d.status == DownloadStatus::Completed && !d.path.is_empty();
+                                    let hov = resp.hovered()
+                                        || folder_resp.as_ref().is_some_and(|fr| fr.hovered());
+                                    ui.painter().rect_filled(
+                                        r,
+                                        9.0,
+                                        if hov { p.surface_hover } else { p.surface },
+                                    );
+                                    let status_col = match d.status {
+                                        DownloadStatus::Completed => p.shield_green,
+                                        DownloadStatus::Failed => p.error,
+                                        DownloadStatus::InProgress => p.accent,
+                                    };
+                                    draw_download_icon(
+                                        ui.painter(),
+                                        egui::pos2(r.min.x + 18.0, r.center().y),
+                                        status_col,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(r.min.x + 36.0, r.center().y - 7.5),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(&d.filename, 26),
+                                        egui::FontId::proportional(12.3),
+                                        p.ink,
+                                    );
+                                    let sz = format_bytes(d.size_bytes);
+                                    let sub = if sz.is_empty() {
+                                        format!("{} · {}", d.status.label(), host_short(&d.url))
+                                    } else {
+                                        format!(
+                                            "{} · {} · {}",
+                                            d.status.label(),
+                                            sz,
+                                            host_short(&d.url)
+                                        )
+                                    };
+                                    ui.painter().text(
+                                        egui::pos2(r.min.x + 36.0, r.center().y + 7.5),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(&sub, 34),
+                                        egui::FontId::proportional(10.8),
+                                        p.ink_muted,
+                                    );
+                                    if let Some(fr) = folder_resp {
+                                        ui.painter().rect_filled(
+                                            folder_r,
+                                            6.0,
+                                            if fr.hovered() {
+                                                p.surface_active
+                                            } else {
+                                                p.surface_elevated
+                                            },
+                                        );
+                                        ui.painter().rect_stroke(
+                                            folder_r,
+                                            6.0,
+                                            egui::Stroke::new(1.0_f32, p.border),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        ui.painter().text(
+                                            folder_r.center(),
+                                            egui::Align2::CENTER_CENTER,
+                                            "Folder",
+                                            egui::FontId::proportional(10.5),
+                                            p.ink,
+                                        );
+                                        if fr.on_hover_text("Show in folder").clicked() {
+                                            reveal_file_path = Some(d.path.clone());
+                                        }
+                                    }
+                                    if is_done
+                                        && resp
+                                            .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                            .on_hover_text(&d.path)
+                                            .clicked()
+                                    {
+                                        open_file_path = Some(d.path.clone());
+                                    }
+                                    ui.add_space(4.0);
+                                }
+                            }
+                        });
+
+                        ui.add_space(8.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Open Downloads Tab").clicked() {
+                                open_full = true;
+                            }
+                            if ui.button("Explorer").clicked() {
+                                open_folder = true;
+                            }
+                            let mut ask = self.state.ask_download_location;
+                            if ui.checkbox(&mut ask, "Ask").on_hover_text("Ask where to save each file").changed() {
+                                self.state.ask_download_location = ask;
+                                self.engine.set_ask_download_location(ask);
+                                self.refresh_open_internal_tabs();
+                                self.persist();
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if !self.state.downloads.is_empty() && ui.button("Clear").clicked()
+                                {
+                                    clear_dl = true;
+                                }
+                            });
+                        });
+                    });
+                });
+        });
+
+        if let Some(path) = open_file_path {
+            open_downloaded_file(&path);
+        }
+        if let Some(path) = reveal_file_path {
+            reveal_in_folder(&path);
+        }
+        if open_folder {
+            let dir = effective_download_dir(&self.state.download_dir);
+            open_directory_in_explorer(&dir);
+        }
+        if close_pop {
+            self.downloads_popover_open = false;
+        }
+        if open_full {
+            self.downloads_popover_open = false;
+            self.open_or_focus_internal_tab("vane://downloads", frame);
+        }
+        if clear_dl {
+            self.state.downloads.clear();
+            self.download_toast = None;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+    }
+
+    fn render_plugins_popover_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+        sidebar_visible: bool,
+        sidebar_w: f32,
+    ) {
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let root_h = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.height())
+            .unwrap_or(820.0);
+        let pop_w = 340.0_f32;
+        let pop_h = 360.0_f32;
+        let pop_x = (root_origin.x + if sidebar_visible { sidebar_w + 14.0 } else { 48.0 }).round();
+        let pop_y = (root_origin.y + root_h - pop_h - 46.0)
+            .max(root_origin.y + 32.0)
+            .round();
+
+        let mut close_pop = false;
+        let mut manage_in_tab = false;
+        let mut do_rescan = false;
+        let mut do_reload = false;
+        let mut toggle_ext_id: Option<String> = None;
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let in_grace = self
+            .popover_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_plugins_popover");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Plugins")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Plugins", dark, border_rgb);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused {
+                self.popover_was_focused = true;
+            }
+            if esc || (self.popover_was_focused && !focused && !in_grace) {
+                close_pop = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let builder = egui::UiBuilder::new().max_rect(pop_ctx.screen_rect().shrink(14.0));
+                    ui.scope_builder(builder, |ui| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new("Plugins").size(15.0).strong().color(p.ink));
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let (cr, cresp) = ui.allocate_exact_size(
+                                    egui::vec2(22.0, 22.0),
+                                    egui::Sense::click(),
+                                );
+                                if cresp.hovered() {
+                                    ui.painter().rect_filled(cr, 6.0, p.surface_hover);
+                                }
+                                draw_close_x(
+                                    ui.painter(),
+                                    cr.center(),
+                                    3.6,
+                                    if cresp.hovered() {
+                                        p.ink
+                                    } else {
+                                        p.ink_muted
+                                    },
+                                );
+                                if cresp.clicked() {
+                                    close_pop = true;
+                                }
+                                if ui.small_button("Rescan").clicked() {
+                                    do_rescan = true;
+                                }
+                            });
+                        });
+                        ui.add_space(4.0);
+                        ui.label(
+                            egui::RichText::new("Unpacked Chromium MV2 / MV3 extensions")
+                                .size(11.5)
+                                .color(p.ink_muted),
+                        );
+                        if self.extensions_dirty {
+                            ui.add_space(6.0);
+                            if ui.button("Reload Active Tab to Apply").clicked() {
+                                do_reload = true;
+                            }
+                        }
+                        ui.add_space(10.0);
+
+                        let list_h = (ui.available_height() - 40.0).max(80.0);
+                        egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                            if self.extensions.is_empty() && self.extension_errors.is_empty() {
+                                ui.label(
+                                    egui::RichText::new(
+                                        "No unpacked extensions found inside extensions/.",
+                                    )
+                                    .color(p.ink_muted),
+                                );
+                            }
+                            for ext in &self.extensions {
+                                egui::Frame::new()
+                                    .fill(p.surface)
+                                    .stroke(egui::Stroke::new(1.0_f32, p.border))
+                                    .corner_radius(egui::CornerRadius::same(10))
+                                    .inner_margin(egui::Margin::same(10))
+                                    .show(ui, |ui| {
+                                        ui.horizontal(|ui| {
+                                            let mut enabled = ext.enabled;
+                                            if ui.checkbox(&mut enabled, "").changed() {
+                                                toggle_ext_id = Some(ext.id.clone());
+                                            }
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(&ext.manifest.name).strong(),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "MV{} | v{}",
+                                                        ext.manifest.manifest_version,
+                                                        ext.manifest.version
+                                                    ))
+                                                    .size(11.0)
+                                                    .color(p.ink_muted),
+                                                );
+                                            });
+                                        });
+                                    });
+                                ui.add_space(6.0);
+                            }
+                            for err in &self.extension_errors {
+                                ui.label(
+                                    egui::RichText::new(format!("{}: {}", err.folder, err.message))
+                                        .size(11.5)
+                                        .color(p.error),
+                                );
+                            }
+                        });
+
+                        ui.add_space(6.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Manage in Tab").clicked() {
+                                manage_in_tab = true;
+                            }
+                            if ui.button("Check Updates").clicked() {
+                                let ver = self
+                                    .ublock_extension_index()
+                                    .map(|i| self.extensions[i].manifest.version.clone())
+                                    .unwrap_or_default();
+                                self.adblock_status.message = "Checking...".to_string();
+                                self.adblock_checker.check(ver);
+                            }
+                        });
+                        ui.add_space(2.0);
+                        ui.label(
+                            egui::RichText::new(&self.adblock_status.message)
+                                .size(10.8)
+                                .color(if self.adblock_status.update_available {
+                                    p.warning
+                                } else {
+                                    p.ink_muted
+                                }),
+                        );
+                    });
+                });
+        });
+
+        if close_pop {
+            self.plugins_popover_open = false;
+        }
+        if do_rescan {
+            self.rescan_extensions();
+        }
+        if do_reload {
+            self.extensions_dirty = false;
+            self.reload_tab_fresh(focused_id, frame);
+        }
+        if let Some(id) = toggle_ext_id {
+            self.toggle_extension_by_id(&id);
+        }
+        if manage_in_tab {
+            self.plugins_popover_open = false;
+            self.open_or_focus_internal_tab("vane://extensions", frame);
+        }
+    }
+
+    /// Proper Chrome / Edge / Safari-grade Settings window using TopBottomPanel + SidePanel + CentralPanel.
+    fn render_settings_window_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+    ) {
+        let root_rect = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or_else(|| {
+                egui::Rect::from_min_size(egui::pos2(120.0, 80.0), egui::vec2(1320.0, 820.0))
+            });
+        let win_w = 900.0_f32;
+        let win_h = 620.0_f32;
+        let pos_x = (root_rect.center().x - win_w * 0.5).max(40.0).round();
+        let pos_y = (root_rect.center().y - win_h * 0.5).max(40.0).round();
+
+        let mut close_win = false;
+        let mut open_in_tab = false;
+        let mut set_mode: Option<ThemeMode> = None;
+        let mut set_accent: Option<AccentTheme> = None;
+        let mut set_engine: Option<SearchEngine> = None;
+        let mut set_dns: Option<DnsProvider> = None;
+        let mut apply_proxy = false;
+        let mut clear_proxy = false;
+        let mut toggle_dnt = false;
+        let mut toggle_cookies = false;
+        let mut toggle_drm = false;
+        let mut toggle_media_pill = false;
+        let mut open_private = false;
+        let mut clear_cache = false;
+        let mut set_startup: Option<StartupMode> = None;
+        let mut toggle_pins = false;
+        let mut toggle_recent = false;
+        let mut toggle_sidebar = false;
+        let mut apply_dl_dir = false;
+        let mut reset_dl_dir = false;
+        let mut open_dl_panel = false;
+        let mut open_dl_tab = false;
+        let mut clear_hist = false;
+        let mut clear_dl = false;
+        let mut toggle_shield = false;
+        let mut add_block_host = false;
+        let mut rm_block_host: Option<usize> = None;
+        let mut set_idle_secs: Option<u64> = None;
+        let mut reset_split_ratio = false;
+        let mut toggle_ext_id: Option<String> = None;
+        let mut do_rescan = false;
+        let mut do_reload = false;
+        let mut open_ext_tab = false;
+        let mut zoom_delta: Option<Option<f64>> = None;
+        let mut sleep_now = false;
+        let mut open_devtools = false;
+        let mut sidebar_w_changed = false;
+
+        let zoom_pct = self
+            .tab_index(focused_id)
+            .map(|i| (self.state.tabs[i].zoom * 100.0).round() as i32)
+            .unwrap_or(100);
+        let cur_url = self
+            .tab_index(focused_id)
+            .map(|i| self.state.tabs[i].url.clone())
+            .unwrap_or_else(|| "vane://newtab".to_string());
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_settings_window");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Settings")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(true)
+            .with_active(true)
+            .with_position(egui::pos2(pos_x, pos_y))
+            .with_inner_size(egui::vec2(win_w, win_h));
+
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        ctx.show_viewport_immediate(vp_id, builder, |win_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Settings", dark, border_rgb);
+            if win_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close_win = true;
+            }
+
+            // Header panel (Pip logo, title, search settings filter, Open in Tab, Close)
+            egui::TopBottomPanel::top("settings_hdr")
+                .resizable(false)
+                .exact_height(54.0)
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.frame_bg)
+                        .stroke(egui::Stroke::new(1.0_f32, p.hairline))
+                        .inner_margin(egui::Margin::symmetric(16, 10)),
+                )
+                .show(win_ctx, |ui| {
+                    ui.horizontal_centered(|ui| {
+                        draw_vane_logo(ui, 22.0, p);
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("Settings").size(15.5).strong().color(p.ink));
+                        ui.add_space(16.0);
+
+                        // Live Settings search bar
+                        let search_w = 240.0_f32;
+                        let srect = egui::Rect::from_min_size(
+                            ui.cursor().min,
+                            egui::vec2(search_w, 30.0),
+                        );
+                        paint_elevated_pill(
+                            ui.painter(),
+                            srect,
+                            15.0,
+                            p.surface_active,
+                            p.border,
+                            0.0,
+                        );
+                        ui.allocate_ui_with_layout(
+                            egui::vec2(search_w, 30.0),
+                            egui::Layout::left_to_right(egui::Align::Center),
+                            |ui| {
+                                ui.add_space(10.0);
+                                draw_search_icon(
+                                    ui.painter(),
+                                    ui.cursor().min + egui::vec2(6.0, 15.0),
+                                    5.2,
+                                    p.ink_muted,
+                                );
+                                ui.add_space(18.0);
+                                ui.add_sized(
+                                    [search_w - 42.0, 22.0],
+                                    egui::TextEdit::singleline(&mut self.settings_search)
+                                        .frame(false)
+                                        .hint_text("Search settings..."),
+                                );
+                            },
+                        );
+
+                        // Draggable spacer
+                        let drag_w = (ui.available_width() - 134.0).max(16.0);
+                        let (_, drag_r) =
+                            ui.allocate_exact_size(egui::vec2(drag_w, 30.0), egui::Sense::drag());
+                        if drag_r.drag_started() {
+                            win_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        }
+
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            if draw_win_caption_btn(ui, WinBtn::Close, 28.0, 28.0, p).clicked() {
+                                close_win = true;
+                            }
+                            ui.add_space(6.0);
+                            if ui.button("Open in Tab").clicked() {
+                                open_in_tab = true;
+                            }
+                        });
+                    });
+                });
+
+            // Left category rail with proper vector icons
+            egui::SidePanel::left("settings_rail")
+                .resizable(false)
+                .exact_width(206.0)
+                .show_separator_line(false)
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.frame_bg)
+                        .inner_margin(egui::Margin::symmetric(12, 14)),
+                )
+                .show(win_ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for (sec, icon, label) in [
+                        (SettingsSection::General, SettingsIcon::General, "General & Startup"),
+                        (SettingsSection::Appearance, SettingsIcon::Appearance, "Appearance"),
+                        (SettingsSection::Privacy, SettingsIcon::Privacy, "Privacy & Security"),
+                        (SettingsSection::Media, SettingsIcon::Media, "Media & Streaming"),
+                        (SettingsSection::Downloads, SettingsIcon::Downloads, "Downloads"),
+                        (SettingsSection::Tabs, SettingsIcon::Tabs, "Tabs & Performance"),
+                        (SettingsSection::Extensions, SettingsIcon::Extensions, "Extensions"),
+                        (SettingsSection::About, SettingsIcon::About, "About Vane"),
+                    ] {
+                        let active = self.settings_search.trim().is_empty()
+                            && self.settings_section == sec;
+                        let (r, resp) = ui.allocate_exact_size(
+                            egui::vec2(ui.available_width(), 34.0),
+                            egui::Sense::click(),
+                        );
+                        if resp.hovered() {
+                            win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if active {
+                            paint_elevated_pill(
+                                ui.painter(),
+                                r,
+                                9.0,
+                                p.surface_active,
+                                p.border,
+                                0.4,
+                            );
+                        } else if resp.hovered() {
+                            ui.painter().rect_filled(r, 9.0, p.surface_hover);
+                        }
+                        draw_settings_icon(
+                            ui.painter(),
+                            egui::pos2(r.min.x + 16.0, r.center().y),
+                            icon,
+                            if active { p.accent } else { p.ink_muted },
+                        );
+                        ui.painter().text(
+                            egui::pos2(r.min.x + 34.0, r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            label,
+                            egui::FontId::proportional(13.0),
+                            if active { p.accent } else { p.ink },
+                        );
+                        if resp.clicked() {
+                            self.settings_search.clear();
+                            self.settings_section = sec;
+                        }
+                    }
+                });
+
+            // Right content pane (always clean vertical layout!)
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.surface_elevated)
+                        .inner_margin(egui::Margin::same(24)),
+                )
+                .show(win_ctx, |ui| {
+                    let q = self.settings_search.trim().to_ascii_lowercase();
+                    let searching = !q.is_empty();
+                    let active_section = self.settings_section;
+                    let show_sec = |sec: SettingsSection, keywords: &str| -> bool {
+                        if !searching {
+                            active_section == sec
+                        } else {
+                            keywords.contains(&q)
+                        }
+                    };
+
+                    let card = |ui: &mut egui::Ui, body: &mut dyn FnMut(&mut egui::Ui)| {
+                        egui::Frame::new()
+                            .fill(p.surface)
+                            .stroke(egui::Stroke::new(1.0_f32, p.border))
+                            .corner_radius(egui::CornerRadius::same(11))
+                            .inner_margin(egui::Margin::symmetric(16, 13))
+                            .show(ui, |ui| {
+                                ui.set_width(ui.available_width());
+                                body(ui);
+                            });
+                        ui.add_space(10.0);
+                    };
+
+                    egui::ScrollArea::vertical().show(ui, |ui| {
+                        ui.vertical(|ui| {
+                            if show_sec(
+                                SettingsSection::General,
+                                "general search engine google duckduckgo bing brave startpage startup restore newtab pins recent",
+                            ) {
+                                ui.label(
+                                    egui::RichText::new("General & Startup")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(12.0);
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Default Search Engine").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Used when searching from the sidebar or floating pill.",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for engine in SearchEngine::ALL {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.search_engine == engine,
+                                                    engine.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                set_engine = Some(engine);
+                                            }
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("On Startup").strong());
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        for mode in [StartupMode::RestoreSession, StartupMode::NewTab] {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.startup_mode == mode,
+                                                    mode.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                set_startup = Some(mode);
+                                            }
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("New Tab Page").strong());
+                                    ui.add_space(6.0);
+                                    let mut pins = self.state.show_newtab_pins;
+                                    if ui
+                                        .checkbox(&mut pins, "Show logo-only pinned favorites")
+                                        .changed()
+                                    {
+                                        toggle_pins = true;
+                                    }
+                                    let mut rec = self.state.show_newtab_recent;
+                                    if ui.checkbox(&mut rec, "Show recent visits").changed() {
+                                        toggle_recent = true;
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    let ve = detect_vengine_status(
+                                        &self.app_root,
+                                        self.state.engine_backend,
+                                        &self.webview2_version,
+                                    );
+                                    ui.label(egui::RichText::new("vEngine Backend").strong());
+                                    ui.label(
+                                        egui::RichText::new(ve.summary)
+                                            .size(11.5)
+                                            .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for backend in VEngineBackend::ALL {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.engine_backend == backend,
+                                                    backend.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.state.engine_backend = backend;
+                                                self.refresh_open_internal_tabs();
+                                                self.persist();
+                                            }
+                                        }
+                                        if ui.small_button("Open CEF Folder").clicked() {
+                                            let cef_dir = default_cef_runtime_dir(&self.app_root);
+                                            let _ = std::fs::create_dir_all(&cef_dir);
+                                            open_directory_in_explorer(&cef_dir);
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Start Page Media Insights").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Zero-tracking Tech, World & Culture RSS feed.",
+                                        )
+                                        .size(11.5)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        for mode in NewsFeedMode::ALL {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.news_feed_mode == mode,
+                                                    mode.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.state.news_feed_mode = mode;
+                                                if mode != NewsFeedMode::Off && self.news_items.is_empty() {
+                                                    self.news_fetcher.request_refresh();
+                                                }
+                                                self.refresh_open_internal_tabs();
+                                                self.persist();
+                                            }
+                                        }
+                                        if ui.small_button("Refresh").clicked() {
+                                            self.news_fetcher.request_refresh();
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Universal Search (Ctrl+Space)").strong());
+                                    ui.add_space(4.0);
+                                    let mut qsh = self.state.quick_search_show_history;
+                                    if ui.checkbox(&mut qsh, "Show history suggestions").changed() {
+                                        self.state.quick_search_show_history = qsh;
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                    let mut qss = self.state.quick_search_site_default;
+                                    if ui.checkbox(&mut qss, "Default to active tab site search (e.g. YouTube)").changed() {
+                                        self.state.quick_search_site_default = qss;
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Appearance,
+                                "appearance theme light dark accent cloud blossom sage lavender paper sidebar width zoom",
+                            ) {
+                                if searching {
+                                    ui.add_space(6.0);
+                                }
+                                ui.label(
+                                    egui::RichText::new("Appearance")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(12.0);
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Theme Mode").strong());
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .selectable_label(
+                                                self.state.theme == ThemeMode::Paper,
+                                                "Light",
+                                            )
+                                            .clicked()
+                                        {
+                                            set_mode = Some(ThemeMode::Paper);
+                                        }
+                                        if ui
+                                            .selectable_label(
+                                                self.state.theme == ThemeMode::Ink,
+                                                "Dark",
+                                            )
+                                            .clicked()
+                                        {
+                                            set_mode = Some(ThemeMode::Ink);
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Arc Accent Frame").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Colors the sidebar frame and active controls.",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(10.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 8.0);
+                                        for accent in AccentTheme::ALL {
+                                            let selected = self.state.accent == accent;
+                                            let (sr, sresp) = ui.allocate_exact_size(
+                                                egui::vec2(98.0, 36.0),
+                                                egui::Sense::click(),
+                                            );
+                                            paint_elevated_pill(
+                                                ui.painter(),
+                                                sr,
+                                                9.0,
+                                                if selected {
+                                                    p.surface_active
+                                                } else {
+                                                    p.canvas
+                                                },
+                                                if selected { p.accent } else { p.border },
+                                                if selected { 0.4 } else { 0.0 },
+                                            );
+                                            ui.painter().circle_filled(
+                                                egui::pos2(sr.min.x + 16.0, sr.center().y),
+                                                7.0,
+                                                swatch_color(accent, self.dark_mode()),
+                                            );
+                                            ui.painter().text(
+                                                egui::pos2(sr.min.x + 30.0, sr.center().y),
+                                                egui::Align2::LEFT_CENTER,
+                                                accent.label(),
+                                                egui::FontId::proportional(12.5),
+                                                p.ink,
+                                            );
+                                            if sresp.clicked() {
+                                                set_accent = Some(accent);
+                                            }
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Sidebar").strong());
+                                    ui.add_space(6.0);
+                                    let mut sb_open = self.state.sidebar_open;
+                                    if ui
+                                        .checkbox(&mut sb_open, "Show expanded sidebar")
+                                        .changed()
+                                    {
+                                        toggle_sidebar = true;
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "Width: {:.0} px",
+                                                self.state.sidebar_width
+                                            ))
+                                            .size(12.5)
+                                            .color(p.ink_muted),
+                                        );
+                                        if ui
+                                            .add(
+                                                egui::Slider::new(
+                                                    &mut self.state.sidebar_width,
+                                                    220.0..=360.0,
+                                                )
+                                                .show_value(false),
+                                            )
+                                            .changed()
+                                        {
+                                            sidebar_w_changed = true;
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Active Tab Zoom").strong());
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.button("-").clicked() {
+                                            zoom_delta = Some(Some(-0.1));
+                                        }
+                                        ui.label(format!("{zoom_pct}%"));
+                                        if ui.button("+").clicked() {
+                                            zoom_delta = Some(Some(0.1));
+                                        }
+                                        if ui.button("Reset").clicked() {
+                                            zoom_delta = Some(None);
+                                        }
+                                    });
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Privacy,
+                                "privacy shield ublock adblock tracker ad block domain clear history browsing data",
+                            ) {
+                                if searching {
+                                    ui.add_space(6.0);
+                                }
+                                ui.label(
+                                    egui::RichText::new("Privacy & Shield")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(12.0);
+                                let ublock_idx = self.ublock_extension_index();
+                                let ublock_on = ublock_idx.is_some_and(|i| self.extensions[i].enabled);
+                                if let Some(idx) = ublock_idx {
+                                    let ext_name = self.extensions[idx].manifest.name.clone();
+                                    let ext_ver = self.extensions[idx].manifest.version.clone();
+                                    let ext_id = self.extensions[idx].id.clone();
+                                    card(ui, &mut |ui| {
+                                        let mut en = ublock_on;
+                                        if ui
+                                            .checkbox(
+                                                &mut en,
+                                                format!("Official Adblocker: {ext_name} (v{ext_ver})"),
+                                            )
+                                            .changed()
+                                        {
+                                            toggle_ext_id = Some(ext_id.clone());
+                                        }
+                                        ui.horizontal(|ui| {
+                                            if ui.small_button("Check for Updates").clicked() {
+                                                self.adblock_status.message = "Checking GitHub...".to_string();
+                                                self.adblock_checker.check(ext_ver.clone());
+                                            }
+                                            ui.label(
+                                                egui::RichText::new(&self.adblock_status.message)
+                                                    .size(11.0)
+                                                    .color(if self.adblock_status.update_available {
+                                                        p.warning
+                                                    } else {
+                                                        p.ink_muted
+                                                    }),
+                                            );
+                                        });
+                                        ui.label(
+                                            egui::RichText::new(if ublock_on {
+                                                "Built-in JS Shield is automatically disabled while uBlock Origin Lite is active."
+                                            } else {
+                                                "uBlock Origin Lite is paused; built-in Vane Shield is used as fallback."
+                                            })
+                                            .size(12.0)
+                                            .color(p.ink_muted),
+                                        );
+                                    });
+                                }
+                                card(ui, &mut |ui| {
+                                    let mut shield_on = self.state.shield.enabled;
+                                    if ui
+                                        .checkbox(
+                                            &mut shield_on,
+                                            if ublock_on {
+                                                "Fallback JS Shield (auto-paused by uBlock)"
+                                            } else {
+                                                "Block ads and tracker requests"
+                                            },
+                                        )
+                                        .changed()
+                                    {
+                                        toggle_shield = true;
+                                    }
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} tracker request(s) blocked by built-in Shield.",
+                                            self.state.total_blocked
+                                        ))
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(
+                                        egui::RichText::new("Custom Blocked Domains").strong(),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        let r = ui.add_sized(
+                                            [260.0, 28.0],
+                                            egui::TextEdit::singleline(&mut self.new_block_host)
+                                                .hint_text("tracker.example"),
+                                        );
+                                        if (r.has_focus() || r.lost_focus())
+                                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
+                                        {
+                                            add_block_host = true;
+                                        }
+                                        if ui.button("Block").clicked() {
+                                            add_block_host = true;
+                                        }
+                                    });
+                                    ui.add_space(6.0);
+                                    if self.state.shield.custom_blocked_hosts.is_empty() {
+                                        ui.label(
+                                            egui::RichText::new("No custom domains added.")
+                                                .size(12.0)
+                                                .color(p.ink_muted),
+                                        );
+                                    } else {
+                                        for (i, host) in self
+                                            .state
+                                            .shield
+                                            .custom_blocked_hosts
+                                            .iter()
+                                            .enumerate()
+                                        {
+                                            ui.horizontal(|ui| {
+                                                ui.label(host);
+                                                if ui.small_button("Remove").clicked() {
+                                                    rm_block_host = Some(i);
+                                                }
+                                            });
+                                        }
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Encrypted DNS (DoH)").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Prevents local ISP DNS tampering and filtering (restart Vane to apply).",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for dns in DnsProvider::ALL {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.dns_provider == dns,
+                                                    dns.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                set_dns = Some(dns);
+                                            }
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Network Proxy (Optional)").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Route traffic through an HTTP or SOCKS5 proxy to bypass region/ISP filtering (restart Vane to apply).",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized(
+                                            [290.0, 28.0],
+                                            egui::TextEdit::singleline(&mut self.proxy_input)
+                                                .hint_text("socks5://127.0.0.1:1080"),
+                                        );
+                                        if ui.button("Apply").clicked() {
+                                            apply_proxy = true;
+                                        }
+                                        if ui.button("Clear").clicked() {
+                                            clear_proxy = true;
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Tracking & Cookies").strong());
+                                    ui.add_space(6.0);
+                                    let mut blk_ck = self.state.block_third_party_cookies;
+                                    if ui
+                                        .checkbox(
+                                            &mut blk_ck,
+                                            "Block third-party cookies (restart Vane to apply)",
+                                        )
+                                        .changed()
+                                    {
+                                        toggle_cookies = true;
+                                    }
+                                    let mut dnt = self.state.send_dnt;
+                                    if ui.checkbox(&mut dnt, "Send Do Not Track header").changed() {
+                                        toggle_dnt = true;
+                                    }
+                                    ui.add_space(6.0);
+                                    if ui.button("Open Private Tab (Ctrl+Shift+N)").clicked() {
+                                        open_private = true;
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Clear Browsing Data").strong());
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if ui
+                                            .button(format!(
+                                                "Clear History ({})",
+                                                self.state.history.len()
+                                            ))
+                                            .clicked()
+                                        {
+                                            clear_hist = true;
+                                        }
+                                        if ui
+                                            .button(format!(
+                                                "Clear Downloads ({})",
+                                                self.state.downloads.len()
+                                            ))
+                                            .clicked()
+                                        {
+                                            clear_dl = true;
+                                        }
+                                        if ui.button("Clear Cache & Cookies").clicked() {
+                                            clear_cache = true;
+                                        }
+                                    });
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Media,
+                                "media streaming playback pill drm widevine playready netflix spotify disney youtube autoplay",
+                            ) {
+                                if searching {
+                                    ui.add_space(6.0);
+                                }
+                                ui.label(
+                                    egui::RichText::new("Media & Streaming")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(12.0);
+                                card(ui, &mut |ui| {
+                                    ui.label(
+                                        egui::RichText::new("Sidebar Media & Auto-PiP").strong(),
+                                    );
+                                    ui.add_space(6.0);
+                                    let mut mp = self.state.show_media_pill;
+                                    if ui
+                                        .checkbox(
+                                            &mut mp,
+                                            "Show Arc-style mini-player at bottom of sidebar",
+                                        )
+                                        .changed()
+                                    {
+                                        toggle_media_pill = true;
+                                    }
+                                    let mut ap = self.state.auto_pip_on_switch;
+                                    if ui
+                                        .checkbox(
+                                            &mut ap,
+                                            "Auto-PiP playing video when switching tabs",
+                                        )
+                                        .changed()
+                                    {
+                                        self.state.auto_pip_on_switch = ap;
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(
+                                        egui::RichText::new("Volume Boost & 3D / Dolby Audio").strong(),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Web Audio API gain boost (up to 300%) with soft limiter & spatial crossfeed.",
+                                        )
+                                        .size(11.5)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    let mut changed_audio = false;
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("Boost: {}%", self.state.audio_boost_pct));
+                                        let mut bf = self.state.audio_boost_pct as f32;
+                                        if ui
+                                            .add(egui::Slider::new(&mut bf, 100.0..=300.0).step_by(25.0).show_value(false))
+                                            .changed()
+                                        {
+                                            self.state.audio_boost_pct = bf.round() as u16;
+                                            changed_audio = true;
+                                        }
+                                    });
+                                    ui.add_space(4.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for mode in AudioSpatialMode::ALL {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.audio_spatial_mode == mode,
+                                                    mode.label(),
+                                                )
+                                                .clicked()
+                                            {
+                                                self.state.audio_spatial_mode = mode;
+                                                changed_audio = true;
+                                            }
+                                        }
+                                    });
+                                    if changed_audio {
+                                        self.engine.set_audio_enhance_all(
+                                            self.state.audio_boost_pct,
+                                            self.state.audio_spatial_mode.id(),
+                                        );
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(
+                                        egui::RichText::new("Protected Media (DRM)").strong(),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Automatically allows Widevine / PlayReady streaming on Netflix, Spotify, Disney+, Prime Video, and Twitch.",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    let mut drm = self.state.enable_drm;
+                                    if ui
+                                        .checkbox(
+                                            &mut drm,
+                                            "Allow DRM & protected streaming playback (restart to apply)",
+                                        )
+                                        .changed()
+                                    {
+                                        toggle_drm = true;
+                                    }
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Downloads,
+                                "downloads folder path location save files",
+                            ) {
+                                if searching {
+                                    ui.add_space(6.0);
+                                }
+                                ui.label(
+                                    egui::RichText::new("Downloads")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(12.0);
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Download Location").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Leave blank to use your system Downloads folder.",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized(
+                                            [300.0, 28.0],
+                                            egui::TextEdit::singleline(&mut self.download_dir_input)
+                                                .hint_text("System Downloads folder"),
+                                        );
+                                        if ui.button("Apply").clicked() {
+                                            apply_dl_dir = true;
+                                        }
+                                        if ui.button("Default").clicked() {
+                                            reset_dl_dir = true;
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "{} download item(s) recorded.",
+                                            self.state.downloads.len()
+                                        ))
+                                        .size(12.5)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    let mut ask_dl = self.state.ask_download_location;
+                                    if ui
+                                        .checkbox(&mut ask_dl, "Ask where to save each file")
+                                        .changed()
+                                    {
+                                        self.state.ask_download_location = ask_dl;
+                                        self.engine.set_ask_download_location(ask_dl);
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        if ui.button("Open Downloads Panel").clicked() {
+                                            open_dl_panel = true;
+                                        }
+                                        if ui.button("Open Downloads Tab").clicked() {
+                                            open_dl_tab = true;
+                                        }
+                                        if ui.button("Open in Explorer").clicked() {
+                                            let dir = effective_download_dir(&self.state.download_dir);
+                                            open_directory_in_explorer(&dir);
+                                        }
+                                    });
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Tabs,
+                                "tabs performance sleep idle suspend memory split ratio reset zoom",
+                            ) {
+                                if searching {
+                                    ui.add_space(6.0);
+                                }
+                                ui.label(
+                                    egui::RichText::new("Tabs & Performance")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(12.0);
+                                card(ui, &mut |ui| {
+                                    ui.label(
+                                        egui::RichText::new("Idle Tab Auto-Sleep").strong(),
+                                    );
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Unloads inactive background tabs to reduce RAM usage.",
+                                        )
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(8.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (lbl, secs) in [
+                                            ("1 min", 60u64),
+                                            ("5 min", 300),
+                                            ("15 min", 900),
+                                            ("30 min", 1800),
+                                            ("Never", 0),
+                                        ] {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.idle_suspend_secs == secs,
+                                                    lbl,
+                                                )
+                                                .clicked()
+                                            {
+                                                set_idle_secs = Some(secs);
+                                            }
+                                        }
+                                    });
+                                    ui.add_space(8.0);
+                                    if ui.button("Sleep Idle Tabs Now").clicked() {
+                                        sleep_now = true;
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Split View").strong());
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "Current divider split: {:.0}% / {:.0}%",
+                                            self.state.split_ratio * 100.0,
+                                            (1.0 - self.state.split_ratio) * 100.0
+                                        ))
+                                        .size(12.0)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    if ui.button("Reset Split to 50 / 50").clicked() {
+                                        reset_split_ratio = true;
+                                    }
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Extensions,
+                                "extensions plugins chrome mv3 mv2 rescan",
+                            ) {
+                                if searching {
+                                    ui.add_space(6.0);
+                                }
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new("Extensions")
+                                            .size(19.0)
+                                            .strong()
+                                            .color(p.ink),
+                                    );
+                                    ui.with_layout(
+                                        egui::Layout::right_to_left(egui::Align::Center),
+                                        |ui| {
+                                            if ui.button("Rescan").clicked() {
+                                                do_rescan = true;
+                                            }
+                                            if ui.button("Open Tab").clicked() {
+                                                open_ext_tab = true;
+                                            }
+                                        },
+                                    );
+                                });
+                                ui.add_space(12.0);
+                                if self.extensions_dirty {
+                                    if ui.button("Reload Active Tab to Apply").clicked() {
+                                        do_reload = true;
+                                    }
+                                    ui.add_space(8.0);
+                                }
+                                if self.extensions.is_empty() {
+                                    card(ui, &mut |ui| {
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "No unpacked extensions found inside extensions/.",
+                                            )
+                                            .color(p.ink_muted),
+                                        );
+                                    });
+                                } else {
+                                    for ext in &self.extensions {
+                                        card(ui, &mut |ui| {
+                                            ui.horizontal(|ui| {
+                                                let mut en = ext.enabled;
+                                                if ui
+                                                    .checkbox(&mut en, &ext.manifest.name)
+                                                    .changed()
+                                                {
+                                                    toggle_ext_id = Some(ext.id.clone());
+                                                }
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "MV{} v{}",
+                                                        ext.manifest.manifest_version,
+                                                        ext.manifest.version
+                                                    ))
+                                                    .size(11.5)
+                                                    .color(p.ink_muted),
+                                                );
+                                            });
+                                        });
+                                    }
+                                }
+                            }
+
+                            if show_sec(
+                                SettingsSection::About,
+                                "about vane version webview2 chromium shortcuts devtools",
+                            ) {
+                                if searching {
+                                    ui.add_space(6.0);
+                                }
+                                ui.label(
+                                    egui::RichText::new("About Vane")
+                                        .size(19.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(12.0);
+                                card(ui, &mut |ui| {
+                                    ui.label("Version: 1.0.0");
+                                    ui.label(format!(
+                                        "Engine: vEngine ({} · Chromium {})",
+                                        self.state.engine_backend.label(),
+                                        self.webview2_version
+                                    ));
+                                    ui.label(format!(
+                                        "Open tabs: {} | Pinned: {} | History: {} | Downloads: {}",
+                                        self.state.tabs.len(),
+                                        self.state.bookmarks.len(),
+                                        self.state.history.len(),
+                                        self.state.downloads.len()
+                                    ));
+                                    ui.add_space(6.0);
+                                    if ui.button("Open Developer Tools (F12)").clicked() {
+                                        open_devtools = true;
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Keyboard Shortcuts").strong());
+                                    ui.add_space(6.0);
+                                    for (key, desc) in [
+                                        ("Ctrl+S", "Show / hide sidebar"),
+                                        ("Ctrl+K / Ctrl+L", "Focus floating / sidebar address bar"),
+                                        ("Ctrl+T / Ctrl+W", "New tab / Close tab"),
+                                        ("Ctrl+H / Ctrl+Shift+H", "History popover / tab"),
+                                        ("Ctrl+J", "Downloads popover"),
+                                        ("Ctrl+,", "Settings window"),
+                                        ("Ctrl+Shift+E", "Plugins popover"),
+                                        ("Ctrl+\\", "Toggle Split View"),
+                                    ] {
+                                        ui.horizontal(|ui| {
+                                            ui.label(
+                                                egui::RichText::new(key)
+                                                    .monospace()
+                                                    .color(p.accent),
+                                            );
+                                            ui.label(
+                                                egui::RichText::new(desc)
+                                                    .size(12.5)
+                                                    .color(p.ink_muted),
+                                            );
+                                        });
+                                    }
+                                });
+                            }
+                        });
+                    });
+                });
+        });
+
+        if close_win {
+            self.settings_window_open = false;
+        }
+        if open_in_tab {
+            self.settings_window_open = false;
+            self.open_or_focus_internal_tab("vane://settings", frame);
+        }
+        if let Some(m) = set_mode {
+            self.set_theme(ctx, m);
+        }
+        if let Some(a) = set_accent {
+            self.set_accent(ctx, a);
+        }
+        if let Some(eng) = set_engine {
+            self.state.search_engine = eng;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if let Some(dns) = set_dns {
+            self.state.dns_provider = dns;
+            self.refresh_open_internal_tabs();
+            self.persist();
+            self.notice = Some((
+                format!("Encrypted DNS set to {}. Restart Vane to apply.", dns.label()),
+                false,
+            ));
+        }
+        if apply_proxy {
+            self.state.proxy_url = self.proxy_input.trim().to_string();
+            self.refresh_open_internal_tabs();
+            self.persist();
+            self.notice = Some((
+                if self.state.proxy_url.is_empty() {
+                    "Proxy cleared. Restart Vane to apply.".to_string()
+                } else {
+                    format!(
+                        "Proxy set to {}. Restart Vane to apply.",
+                        self.state.proxy_url
+                    )
+                },
+                false,
+            ));
+        }
+        if clear_proxy {
+            self.proxy_input.clear();
+            self.state.proxy_url.clear();
+            self.refresh_open_internal_tabs();
+            self.persist();
+            self.notice = Some(("Proxy cleared. Restart Vane to apply.".to_string(), false));
+        }
+        if toggle_dnt {
+            self.state.send_dnt = !self.state.send_dnt;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if toggle_cookies {
+            self.state.block_third_party_cookies = !self.state.block_third_party_cookies;
+            self.refresh_open_internal_tabs();
+            self.persist();
+            self.notice = Some((
+                "Cookie policy updated. Restart Vane to apply.".to_string(),
+                false,
+            ));
+        }
+        if toggle_drm {
+            self.state.enable_drm = !self.state.enable_drm;
+            self.refresh_open_internal_tabs();
+            self.persist();
+            self.notice = Some((
+                "DRM setting updated. Restart Vane to apply.".to_string(),
+                false,
+            ));
+        }
+        if toggle_media_pill {
+            self.state.show_media_pill = !self.state.show_media_pill;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if open_private {
+            self.settings_window_open = false;
+            let id = self.open_new_tab_with_privacy("vane://newtab", true, true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        }
+        if clear_cache {
+            match self.engine.clear_browsing_data() {
+                Ok(()) => {
+                    self.notice = Some(("Cleared Chromium cache and cookies.".to_string(), false));
+                }
+                Err(e) => self.notice = Some((e, true)),
+            }
+        }
+        if let Some(mode) = set_startup {
+            self.state.startup_mode = mode;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if toggle_pins {
+            self.state.show_newtab_pins = !self.state.show_newtab_pins;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if toggle_recent {
+            self.state.show_newtab_recent = !self.state.show_newtab_recent;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if toggle_sidebar {
+            self.state.sidebar_open = !self.state.sidebar_open;
+            self.persist();
+        }
+        if sidebar_w_changed {
+            self.persist();
+        }
+        if apply_dl_dir {
+            self.state.download_dir = self.download_dir_input.trim().to_string();
+            self.engine
+                .set_download_dir(effective_download_dir(&self.state.download_dir));
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if reset_dl_dir {
+            self.download_dir_input.clear();
+            self.state.download_dir.clear();
+            self.engine
+                .set_download_dir(effective_download_dir(&self.state.download_dir));
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if open_dl_panel {
+            self.settings_window_open = false;
+            self.toggle_downloads_popover();
+        }
+        if open_dl_tab {
+            self.settings_window_open = false;
+            self.open_or_focus_internal_tab("vane://downloads", frame);
+        }
+        if clear_hist {
+            self.state.history.clear();
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if clear_dl {
+            self.state.downloads.clear();
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if toggle_shield {
+            self.toggle_shield(focused_id, &cur_url, frame);
+        }
+        if add_block_host {
+            let h = self.new_block_host.trim().to_ascii_lowercase();
+            if !h.is_empty() && !self.state.shield.custom_blocked_hosts.contains(&h) {
+                self.state.shield.custom_blocked_hosts.push(h);
+                self.new_block_host.clear();
+                self.persist();
+                self.refresh_open_internal_tabs();
+            }
+        }
+        if let Some(i) = rm_block_host {
+            if i < self.state.shield.custom_blocked_hosts.len() {
+                self.state.shield.custom_blocked_hosts.remove(i);
+                self.persist();
+                self.refresh_open_internal_tabs();
+            }
+        }
+        if let Some(secs) = set_idle_secs {
+            self.state.idle_suspend_secs = secs;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if reset_split_ratio {
+            self.state.split_ratio = 0.5;
+            self.persist();
+        }
+        if let Some(id) = toggle_ext_id {
+            self.toggle_extension_by_id(&id);
+        }
+        if do_rescan {
+            self.rescan_extensions();
+        }
+        if do_reload {
+            self.extensions_dirty = false;
+            self.reload_tab_fresh(focused_id, frame);
+        }
+        if open_ext_tab {
+            self.settings_window_open = false;
+            self.open_or_focus_internal_tab("vane://extensions", frame);
+        }
+        if let Some(zd) = zoom_delta {
+            self.adjust_zoom(focused_id, zd);
+        }
+        if sleep_now {
+            self.run_idle_suspension(true);
+        }
+        if open_devtools {
+            self.engine.open_devtools(focused_id);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn draw_pane_header(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: theme::Palette,
+        rect: egui::Rect,
+        tab_id: u64,
+        kind: PaneFocus,
+        show_swap: bool,
+        do_swap: &mut bool,
+        close_pane: &mut Option<PaneFocus>,
+    ) {
+        let is_focused = self.state.split_view.focused_pane == kind;
+        let (title, url) = self
+            .tab_index(tab_id)
+            .map(|i| (self.state.tabs[i].title.clone(), self.state.tabs[i].url.clone()))
+            .unwrap_or_else(|| ("Tab".to_string(), "vane://newtab".to_string()));
+        let bg_rest = if is_focused {
+            p.canvas
+        } else {
+            lerp_color(p.frame_bg, p.surface, 0.35)
+        };
+        let fg = if is_focused { p.ink } else { p.ink_muted };
+        let right_controls_w = if show_swap { 64.0 } else { 36.0 };
+
+        let builder = egui::UiBuilder::new().max_rect(rect);
+        ui.scope_builder(builder, |ui| {
+            let click_rect = egui::Rect::from_min_size(
+                rect.min,
+                egui::vec2((rect.width() - right_controls_w).max(40.0), rect.height()),
+            );
+            let resp = ui.interact(
+                click_rect,
+                ui.id().with(("pane_hdr", tab_id)),
+                egui::Sense::click(),
+            );
+            let bg = if !is_focused && resp.hovered() {
+                p.surface_hover
+            } else {
+                bg_rest
+            };
+            let hdr_corners = egui::CornerRadius {
+                nw: 9,
+                ne: 9,
+                sw: 0,
+                se: 0,
+            };
+            ui.painter().rect_filled(rect, hdr_corners, bg);
+            ui.painter().line_segment(
+                [
+                    egui::pos2(rect.min.x, rect.max.y - 0.5),
+                    egui::pos2(rect.max.x, rect.max.y - 0.5),
+                ],
+                egui::Stroke::new(1.0_f32, p.hairline),
+            );
+
+            let (emblem_x, text_x) = if is_focused {
+                ui.painter().circle_filled(
+                    egui::pos2(rect.min.x + 13.0, rect.center().y),
+                    3.0,
+                    p.accent,
+                );
+                (rect.min.x + 28.0, rect.min.x + 41.0)
+            } else {
+                (rect.min.x + 16.0, rect.min.x + 29.0)
+            };
+
+            let is_priv = self.tab_index(tab_id).is_some_and(|i| self.state.tabs[i].is_private);
+            paint_real_favicon(
+                ui.painter(),
+                egui::pos2(emblem_x, rect.center().y),
+                15.0,
+                &url,
+                is_priv,
+                &self.favicon_textures,
+                &self.favicon_loader,
+                &mut self.favicon_requested,
+                p,
+            );
+
+            let avail_text_w = (rect.max.x - right_controls_w - text_x - 6.0).max(24.0);
+            let show_host = rect.width() > 340.0 && !is_vane_url(&url);
+            let host_str = if show_host { host_short(&url) } else { String::new() };
+            let title_font = egui::FontId::proportional(12.5);
+            let host_font = egui::FontId::proportional(11.5);
+            let host_w = if show_host {
+                ui.painter()
+                    .layout_no_wrap(host_str.clone(), host_font.clone(), p.ink_muted)
+                    .size()
+                    .x
+                    + 10.0
+            } else {
+                0.0
+            };
+            let title_budget = (avail_text_w - host_w).max(24.0);
+            let max_c = (title_budget / 6.9).floor().max(6.0) as usize;
+            let disp_title = truncate_chars(&title, max_c);
+            let title_galley = ui.painter().layout_no_wrap(disp_title, title_font, fg);
+            let title_end_x = text_x + title_galley.size().x;
+            ui.painter().galley(
+                egui::pos2(text_x, rect.center().y - title_galley.size().y * 0.5),
+                title_galley,
+                fg,
+            );
+            if show_host && title_end_x + host_w <= rect.max.x - right_controls_w {
+                ui.painter().text(
+                    egui::pos2(title_end_x + 8.0, rect.center().y),
+                    egui::Align2::LEFT_CENTER,
+                    host_str,
+                    host_font,
+                    p.ink_muted.gamma_multiply(0.75),
+                );
+            }
+
+            if resp.clicked() && !is_focused {
+                self.state.split_view.focused_pane = kind;
+                self.sync_omnibox_to_focused();
+            }
+
+            let close_r = egui::Rect::from_center_size(
+                egui::pos2(rect.max.x - 18.0, rect.center().y),
+                egui::vec2(24.0, 24.0),
+            );
+            if show_swap {
+                let swap_r = egui::Rect::from_center_size(
+                    egui::pos2(close_r.min.x - 16.0, rect.center().y),
+                    egui::vec2(24.0, 24.0),
+                );
+                let sr = ui
+                    .interact(
+                        swap_r,
+                        ui.id().with(("pane_swap", tab_id)),
+                        egui::Sense::click(),
+                    )
+                    .on_hover_text("Swap left and right")
+                    .on_hover_cursor(egui::CursorIcon::PointingHand);
+                if sr.hovered() {
+                    ui.painter().rect_filled(swap_r, 6.0, p.surface_hover);
+                }
+                draw_swap_icon(
+                    ui.painter(),
+                    swap_r.center(),
+                    if sr.hovered() { p.accent } else { p.ink_muted },
+                );
+                if sr.clicked() {
+                    *do_swap = true;
+                }
+            }
+
+            let cr = ui
+                .interact(
+                    close_r,
+                    ui.id().with(("pane_close", tab_id)),
+                    egui::Sense::click(),
+                )
+                .on_hover_text("Close pane")
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            if cr.hovered() {
+                ui.painter().rect_filled(close_r, 6.0, p.surface_hover);
+            }
+            draw_close_x(
+                ui.painter(),
+                close_r.center(),
+                3.2,
+                if cr.hovered() { p.ink } else { p.ink_muted },
+            );
+            if cr.clicked() {
+                *close_pane = Some(kind);
+            }
+        });
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    fn render_pane(
+        &mut self,
+        ui: &mut egui::Ui,
+        frame: &eframe::Frame,
+        p: theme::Palette,
+        ppp: f32,
+        tab_id: u64,
+        egui_rect: egui::Rect,
+        is_focused: bool,
+        visible_panes: &mut Vec<(u64, ContentRect)>,
+        retry_tab: &mut Option<u64>,
+        home_tab: &mut Option<u64>,
+    ) {
+        let content_rect = ContentRect::from_logical(
+            egui_rect.min.x,
+            egui_rect.min.y,
+            egui_rect.width(),
+            egui_rect.height(),
+            ppp,
+        );
+        if is_focused {
+            self.last_pane_rect = content_rect;
+        }
+        self.ensure_tab_loaded(tab_id, frame, content_rect);
+
+        let Some(idx) = self.tab_index(tab_id) else {
+            return;
+        };
+        if let Some(error_msg) = self.state.tabs[idx].error.clone() {
+            let builder = egui::UiBuilder::new().max_rect(egui_rect);
+            ui.scope_builder(builder, |ui| {
+                egui::Frame::new()
+                    .fill(p.canvas)
+                    .inner_margin(egui::Margin::same(28))
+                    .show(ui, |ui| {
+                        ui.label(
+                            egui::RichText::new("Unable to load page")
+                                .size(18.0)
+                                .strong()
+                                .color(p.ink),
+                        );
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(error_msg).color(p.error));
+                        ui.add_space(14.0);
+                        ui.horizontal(|ui| {
+                            if ui.button("Retry").clicked() {
+                                *retry_tab = Some(tab_id);
+                            }
+                            if ui.button("Back to New Tab").clicked() {
+                                *home_tab = Some(tab_id);
+                            }
+                        });
+                    });
+            });
+            return;
+        }
+
+        visible_panes.push((tab_id, content_rect));
+    }
+}
+
+fn sort_extensions_ublock_first(exts: &mut [LoadedExtension]) {
+    exts.sort_by(|a, b| {
+        let a_ub = a.id.to_ascii_lowercase().contains("ublock")
+            || a.manifest.name.to_ascii_lowercase().contains("ublock");
+        let b_ub = b.id.to_ascii_lowercase().contains("ublock")
+            || b.manifest.name.to_ascii_lowercase().contains("ublock");
+        b_ub.cmp(&a_ub).then_with(|| a.manifest.name.cmp(&b.manifest.name))
+    });
+}
+
+fn render_suggestion_rows(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    rect: egui::Rect,
+    items: &[SuggestionItem],
+    selected: Option<usize>,
+    p: theme::Palette,
+    deleted_history_url: &mut Option<String>,
+) -> Option<SuggestionAction> {
+    let mut picked = None;
+    let builder = egui::UiBuilder::new().max_rect(rect);
+    ui.scope_builder(builder, |ui| {
+        ui.spacing_mut().item_spacing.y = 0.0;
+        for (idx, item) in items.iter().enumerate() {
+            let (r, resp) = ui.allocate_exact_size(
+                egui::vec2(rect.width(), 34.0),
+                egui::Sense::click(),
+            );
+            let is_hist = matches!(item.kind, SuggestionKind::History);
+            let del_r = egui::Rect::from_center_size(
+                egui::pos2(r.max.x - 16.0, r.center().y),
+                egui::vec2(20.0, 20.0),
+            );
+            let del_resp = if is_hist {
+                Some(ui.interact(
+                    del_r,
+                    ui.id().with(("sug_del", idx)),
+                    egui::Sense::click(),
+                ))
+            } else {
+                None
+            };
+            let is_sel = selected == Some(idx);
+            let row_hov = resp.hovered() || del_resp.as_ref().is_some_and(|d| d.hovered());
+            if row_hov {
+                ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+            }
+            if is_sel {
+                ui.painter().rect_filled(r, 6.0, p.accent_soft);
+            } else if row_hov {
+                ui.painter().rect_filled(r, 6.0, p.surface_hover);
+            }
+            let ic = egui::pos2(r.min.x + 16.0, r.center().y);
+            let ic_col = if is_sel { p.accent } else { p.ink_muted };
+            match item.kind {
+                SuggestionKind::OpenTab => draw_open_tab_icon(ui.painter(), ic, ic_col),
+                SuggestionKind::Bookmark => {
+                    draw_star_icon(ui.painter(), ic, 5.2, true, p.warning);
+                }
+                SuggestionKind::History => draw_clock_icon(ui.painter(), ic, 5.1, ic_col),
+                SuggestionKind::SearchQuery | SuggestionKind::LiveSuggest => {
+                    draw_search_icon(ui.painter(), ic, 4.9, ic_col);
+                }
+            }
+            let right_pad = if is_hist && (row_hov || is_sel) { 30.0 } else { 10.0 };
+            let sub_w = ui
+                .painter()
+                .layout_no_wrap(
+                    item.sublabel.clone(),
+                    egui::FontId::proportional(11.0),
+                    p.ink_muted,
+                )
+                .size()
+                .x
+                .min(130.0);
+            let label_max_w = (r.width() - 38.0 - sub_w - right_pad - 12.0).max(60.0);
+            let max_c = (label_max_w / 6.9).floor().max(8.0) as usize;
+            ui.painter().text(
+                egui::pos2(r.min.x + 34.0, r.center().y),
+                egui::Align2::LEFT_CENTER,
+                truncate_chars(&item.label, max_c),
+                egui::FontId::proportional(12.5),
+                p.ink,
+            );
+            ui.painter().text(
+                egui::pos2(r.max.x - right_pad, r.center().y),
+                egui::Align2::RIGHT_CENTER,
+                truncate_chars(&item.sublabel, 20),
+                egui::FontId::proportional(11.0),
+                if matches!(item.kind, SuggestionKind::OpenTab) {
+                    p.accent
+                } else {
+                    p.ink_muted
+                },
+            );
+            if let Some(dresp) = del_resp {
+                if row_hov || is_sel {
+                    if dresp.hovered() {
+                        ui.painter().rect_filled(del_r, 5.0, p.surface_active);
+                    }
+                    draw_close_x(
+                        ui.painter(),
+                        del_r.center(),
+                        3.0,
+                        if dresp.hovered() { p.error } else { p.ink_muted },
+                    );
+                }
+                if dresp.on_hover_text("Remove from history (Shift+Del)").clicked() {
+                    if let SuggestionAction::Navigate(u) = &item.action {
+                        *deleted_history_url = Some(u.clone());
+                    }
+                    continue;
+                }
+            }
+            if resp.clicked() {
+                picked = Some(item.action.clone());
+            }
+        }
+    });
+    picked
+}
+
+impl VaneApp {
+    /// Apple Liquid Glass right-click webpage context menu popup.
+    fn render_context_menu_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+    ) {
+        let Some((tab_id, info, pos)) = self.context_menu.clone() else {
+            return;
+        };
+        let is_priv = self.tab_index(tab_id).is_some_and(|i| self.state.tabs[i].is_private);
+        let has_link = !info.link_url.trim().is_empty();
+        let has_img = !info.img_url.trim().is_empty();
+        let has_sel = !info.selected_text.trim().is_empty();
+        let sel_short = truncate_chars(info.selected_text.trim(), 18);
+
+        let mut actions: Vec<Option<(&'static str, String, &'static str)>> = Vec::new();
+        if has_link {
+            actions.push(Some(("open_link", "Open Link in New Tab".to_string(), "")));
+            actions.push(Some(("split_link", "Open Link in Split View".to_string(), "")));
+            actions.push(Some(("priv_link", "Open Link in Private Tab".to_string(), "")));
+            actions.push(Some(("copy_link", "Copy Link Address".to_string(), "")));
+            actions.push(None);
+        }
+        if has_img {
+            actions.push(Some(("open_img", "Open Image in New Tab".to_string(), "")));
+            actions.push(Some(("copy_img", "Copy Image URL".to_string(), "")));
+            actions.push(None);
+        }
+        if info.is_editable {
+            actions.push(Some(("cut", "Cut".to_string(), "Ctrl+X")));
+            actions.push(Some(("copy_sel", "Copy".to_string(), "Ctrl+C")));
+            actions.push(Some(("paste", "Paste".to_string(), "Ctrl+V")));
+            actions.push(None);
+        } else if has_sel {
+            actions.push(Some(("copy_sel", "Copy".to_string(), "Ctrl+C")));
+            actions.push(Some((
+                "search_sel",
+                format!("Search {} for \"{sel_short}\"", self.state.search_engine.label()),
+                "",
+            )));
+            actions.push(None);
+        }
+        actions.push(Some(("back", "Back".to_string(), "Alt+←")));
+        actions.push(Some(("forward", "Forward".to_string(), "Alt+→")));
+        actions.push(Some(("reload", "Reload".to_string(), "Ctrl+R")));
+        actions.push(None);
+        actions.push(Some(("new_tab", "New Tab".to_string(), "Ctrl+T")));
+        actions.push(Some(("new_priv", "New Private Tab".to_string(), "Ctrl+Shift+N")));
+        actions.push(None);
+        if !is_vane_url(&info.page_url) && !info.page_url.is_empty() {
+            actions.push(Some(("copy_page", "Copy Page URL".to_string(), "")));
+            actions.push(Some(("print", "Print...".to_string(), "Ctrl+P")));
+            actions.push(Some(("view_source", "View Page Source".to_string(), "")));
+        }
+        actions.push(Some(("inspect", "Inspect Element".to_string(), "F12")));
+
+        let mut height = 14.0_f32;
+        for a in &actions {
+            height += if a.is_some() { 28.0 } else { 9.0 };
+        }
+        let pop_w = 248.0_f32;
+        let pop_h = height.round();
+        let root_rect = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or_else(|| egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0)));
+        let max_x = (root_rect.max.x - pop_w - 4.0).max(root_rect.min.x + 4.0);
+        let max_y = (root_rect.max.y - pop_h - 4.0).max(root_rect.min.y + 4.0);
+        let pop_x = pos.x.clamp(root_rect.min.x + 4.0, max_x).round();
+        let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
+
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let in_grace = self
+            .context_menu_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(120));
+        let mut chosen: Option<&'static str> = None;
+        let mut close_menu = false;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_context_menu");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Context")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Context", dark, border_rgb);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused {
+                self.context_menu_was_focused = true;
+            }
+            if esc || (self.context_menu_was_focused && !focused && !in_grace) {
+                close_menu = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let inner = pop_ctx.screen_rect().shrink2(egui::vec2(6.0, 7.0));
+                    let b = egui::UiBuilder::new().max_rect(inner);
+                    ui.scope_builder(b, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        for entry in &actions {
+                            match entry {
+                                None => {
+                                    let (lr, _) = ui.allocate_exact_size(
+                                        egui::vec2(inner.width(), 9.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(lr.min.x + 8.0, lr.center().y),
+                                            egui::pos2(lr.max.x - 8.0, lr.center().y),
+                                        ],
+                                        egui::Stroke::new(1.0_f32, p.hairline),
+                                    );
+                                }
+                                Some((key, label, shortcut)) => {
+                                    let (r, resp) = ui.allocate_exact_size(
+                                        egui::vec2(inner.width(), 28.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let row_ht = motion::snappy_hover_t(
+                                        pop_ctx,
+                                        resp.id.with(("ctx_h", *key)),
+                                        resp.hovered(),
+                                    );
+                                    if resp.hovered() {
+                                        pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if row_ht > 0.01 {
+                                        ui.painter().rect_filled(
+                                            r,
+                                            7.0,
+                                            lerp_color(
+                                                egui::Color32::TRANSPARENT,
+                                                p.accent_soft,
+                                                row_ht,
+                                            ),
+                                        );
+                                    }
+                                    ui.painter().text(
+                                        egui::pos2(r.min.x + 12.0, r.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(label, 24),
+                                        egui::FontId::proportional(12.5),
+                                        lerp_color(p.ink, p.accent, row_ht),
+                                    );
+                                    if !shortcut.is_empty() {
+                                        ui.painter().text(
+                                            egui::pos2(r.max.x - 10.0, r.center().y),
+                                            egui::Align2::RIGHT_CENTER,
+                                            *shortcut,
+                                            egui::FontId::proportional(10.5),
+                                            p.ink_muted,
+                                        );
+                                    }
+                                    if resp.clicked() {
+                                        chosen = Some(*key);
+                                    }
+                                }
+                            }
+                        }
+                    });
+                });
+        });
+
+        if let Some(key) = chosen {
+            self.context_menu = None;
+            match key {
+                "open_link" => {
+                    let id = self.open_new_tab_with_privacy(&info.link_url, true, is_priv);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "split_link" => {
+                    let id = self.open_new_tab_with_privacy(&info.link_url, false, is_priv);
+                    self.activate_split_with(tab_id, id);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "priv_link" => {
+                    let id = self.open_new_tab_with_privacy(&info.link_url, true, true);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "copy_link" => ctx.copy_text(info.link_url),
+                "open_img" => {
+                    let id = self.open_new_tab_with_privacy(&info.img_url, true, is_priv);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "copy_img" => ctx.copy_text(info.img_url),
+                "copy_sel" => ctx.copy_text(info.selected_text),
+                "cut" => self.engine.eval_js(tab_id, "document.execCommand('cut');"),
+                "paste" => self.engine.eval_js(tab_id, "document.execCommand('paste');"),
+                "search_sel" => {
+                    let id = self.open_new_tab_with_privacy(&info.selected_text, true, is_priv);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "back" => self.go_back(tab_id, frame),
+                "forward" => self.go_forward(tab_id, frame),
+                "reload" => {
+                    let data = self.build_internal_data_for(is_priv);
+                    self.engine.reload(tab_id, &info.page_url, &data);
+                }
+                "new_tab" => {
+                    let id = self.open_new_tab("vane://newtab", true);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "new_priv" => {
+                    let id = self.open_new_tab_with_privacy("vane://newtab", true, true);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "copy_page" => ctx.copy_text(info.page_url),
+                "print" => self.engine.eval_js(tab_id, "window.print();"),
+                "view_source" => {
+                    let src = format!("view-source:{}", info.page_url);
+                    let id = self.open_new_tab_with_privacy(&src, true, is_priv);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "inspect" => self.engine.open_devtools(tab_id),
+                _ => {}
+            }
+        } else if close_menu {
+            self.context_menu = None;
+        }
+    }
+
+    /// Custom hover action panel opened when clicking an already-active tab.
+    fn render_tab_action_menu_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        _sidebar_visible: bool,
+        _sidebar_w: f32,
+    ) {
+        let Some((tab_id, pos)) = self.tab_action_menu else {
+            return;
+        };
+        let Some(idx) = self.tab_index(tab_id) else {
+            self.tab_action_menu = None;
+            return;
+        };
+        let title = self.state.tabs[idx].title.clone();
+        let url = self.state.tabs[idx].url.clone();
+        let is_priv = self.state.tabs[idx].is_private;
+        let is_paired = self.state.tabs[idx].split_partner.is_some();
+        let is_bookmarked = self.state.bookmarks.iter().any(|b| b.url == url);
+        let site_badge = site_search_label(&url);
+        let has_media = self.tab_media.get(&tab_id).is_some_and(|m| m.active);
+        let has_video = self.tab_media.get(&tab_id).is_some_and(|m| m.has_video);
+        let media_in_pip = self.tab_media.get(&tab_id).is_some_and(|m| m.in_pip);
+        let media_playing = self.tab_media.get(&tab_id).is_some_and(|m| m.playing);
+        let media_muted = self.tab_media.get(&tab_id).is_some_and(|m| m.muted);
+        let current_group_id = self.state.tabs[idx].group_id;
+        let groups_for_menu: Vec<(u64, String)> = self
+            .state
+            .tab_groups
+            .iter()
+            .map(|g| (g.id, g.name.clone()))
+            .collect();
+
+        let mut items: Vec<Option<(String, String)>> = Vec::new();
+        let search_label = if let Some(lbl) = site_badge {
+            format!("Search on {lbl} (Ctrl+Space)")
+        } else {
+            "Universal Search (Ctrl+Space)".to_string()
+        };
+        items.push(Some(("quick_search".to_string(), search_label)));
+        items.push(None);
+        items.push(Some(("reload".to_string(), "Reload Tab (Ctrl+R)".to_string())));
+        items.push(Some(("dup".to_string(), "Duplicate Tab".to_string())));
+        if !is_vane_url(&url) {
+            items.push(Some(("copy_url".to_string(), "Copy Page Link".to_string())));
+            items.push(Some((
+                "pin".to_string(),
+                if is_bookmarked {
+                    "Unpin from Favorites".to_string()
+                } else {
+                    "Pin to Favorites".to_string()
+                },
+            )));
+        }
+        items.push(None);
+        items.push(Some(("grp_new".to_string(), "Add to New Group".to_string())));
+        for (gid, gname) in &groups_for_menu {
+            if current_group_id != Some(*gid) {
+                items.push(Some((
+                    format!("grp_add:{gid}"),
+                    format!("Move to {}", truncate_chars(gname, 16)),
+                )));
+            }
+        }
+        if current_group_id.is_some() {
+            items.push(Some(("grp_remove".to_string(), "Remove from Group".to_string())));
+        }
+        if has_media {
+            items.push(None);
+            items.push(Some((
+                "media_play".to_string(),
+                if media_playing {
+                    "Pause Media".to_string()
+                } else {
+                    "Play Media".to_string()
+                },
+            )));
+            if has_video {
+                items.push(Some((
+                    "media_pip".to_string(),
+                    if media_in_pip {
+                        "Exit Picture-in-Picture".to_string()
+                    } else {
+                        "Picture-in-Picture (Alt+P)".to_string()
+                    },
+                )));
+            }
+            items.push(Some((
+                "media_mute".to_string(),
+                if media_muted {
+                    "Unmute Tab".to_string()
+                } else {
+                    "Mute Tab".to_string()
+                },
+            )));
+        }
+        items.push(None);
+        let focused_id = self.focused_tab_id();
+        if is_paired {
+            items.push(Some(("split_unlink".to_string(), "Separate Split View".to_string())));
+        } else if tab_id != focused_id {
+            items.push(Some(("split_with".to_string(), "Split with Active Tab".to_string())));
+        } else {
+            items.push(Some(("split_toggle".to_string(), "Open in Split View (Ctrl+\\)".to_string())));
+        }
+        items.push(Some(("new_tab".to_string(), "New Tab (Ctrl+T)".to_string())));
+        items.push(Some(("new_priv".to_string(), "New Private Tab".to_string())));
+        items.push(None);
+        items.push(Some(("close".to_string(), "Close Tab (Ctrl+W)".to_string())));
+        if self.state.tabs.len() > 1 {
+            items.push(Some(("close_others".to_string(), "Close Other Tabs".to_string())));
+        }
+
+        let header_h = 46.0_f32;
+        let mut h = 14.0 + header_h;
+        for it in &items {
+            h += if it.is_some() { 28.0 } else { 9.0 };
+        }
+        let pop_w = 252.0_f32;
+        let pop_h = h.round();
+        let root_rect = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or_else(|| egui::Rect::from_min_size(egui::pos2(0.0, 0.0), egui::vec2(1280.0, 800.0)));
+        let max_x = (root_rect.max.x - pop_w - 4.0).max(root_rect.min.x + 4.0);
+        let max_y = (root_rect.max.y - pop_h - 4.0).max(root_rect.min.y + 4.0);
+        let pop_x = pos.x.clamp(root_rect.min.x + 4.0, max_x).round();
+        let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
+
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let in_grace = self
+            .tab_action_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
+        let mut chosen: Option<String> = None;
+        let mut close_pop = false;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_tab_action_menu");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Tab Actions")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Tab Actions", dark, border_rgb);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused {
+                self.tab_action_was_focused = true;
+            }
+            if esc || (self.tab_action_was_focused && !focused && !in_grace) {
+                close_pop = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let inner = pop_ctx.screen_rect().shrink2(egui::vec2(8.0, 7.0));
+                    let b = egui::UiBuilder::new().max_rect(inner);
+                    ui.scope_builder(b, |ui| {
+                        ui.spacing_mut().item_spacing.y = 0.0;
+                        let (hdr_r, _) = ui.allocate_exact_size(
+                            egui::vec2(inner.width(), header_h),
+                            egui::Sense::hover(),
+                        );
+                        paint_real_favicon(
+                            ui.painter(),
+                            egui::pos2(hdr_r.min.x + 14.0, hdr_r.center().y),
+                            17.0,
+                            &url,
+                            is_priv,
+                            &self.favicon_textures,
+                            &self.favicon_loader,
+                            &mut self.favicon_requested,
+                            p,
+                        );
+                        ui.painter().text(
+                            egui::pos2(hdr_r.min.x + 30.0, hdr_r.center().y - 7.0),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(&title, 24),
+                            egui::FontId::proportional(12.5),
+                            p.ink,
+                        );
+                        ui.painter().text(
+                            egui::pos2(hdr_r.min.x + 30.0, hdr_r.center().y + 8.0),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(&host_short(&url), 28),
+                            egui::FontId::proportional(11.0),
+                            p.ink_muted,
+                        );
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(hdr_r.min.x + 4.0, hdr_r.max.y - 1.0),
+                                egui::pos2(hdr_r.max.x - 4.0, hdr_r.max.y - 1.0),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.hairline),
+                        );
+
+                        for entry in &items {
+                            match entry {
+                                None => {
+                                    let (lr, _) = ui.allocate_exact_size(
+                                        egui::vec2(inner.width(), 9.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(lr.min.x + 6.0, lr.center().y),
+                                            egui::pos2(lr.max.x - 6.0, lr.center().y),
+                                        ],
+                                        egui::Stroke::new(1.0_f32, p.hairline),
+                                    );
+                                }
+                                Some((key, label)) => {
+                                    let (r, resp) = ui.allocate_exact_size(
+                                        egui::vec2(inner.width(), 28.0),
+                                        egui::Sense::click(),
+                                    );
+                                    let is_close = key == "close" || key == "close_others";
+                                    let row_ht = motion::snappy_hover_t(
+                                        pop_ctx,
+                                        resp.id.with(("tam_h", key.as_str())),
+                                        resp.hovered(),
+                                    );
+                                    if resp.hovered() {
+                                        pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    }
+                                    if row_ht > 0.01 {
+                                        let target_bg = if is_close {
+                                            p.close_hover.gamma_multiply(0.14)
+                                        } else {
+                                            p.accent_soft
+                                        };
+                                        ui.painter().rect_filled(
+                                            r,
+                                            7.0,
+                                            lerp_color(egui::Color32::TRANSPARENT, target_bg, row_ht),
+                                        );
+                                    }
+                                    let text_col = lerp_color(
+                                        p.ink,
+                                        if is_close { p.close_hover } else { p.accent },
+                                        row_ht,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(r.min.x + 10.0, r.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(label, 30),
+                                        egui::FontId::proportional(12.5),
+                                        text_col,
+                                    );
+                                    if resp.clicked() {
+                                        chosen = Some(key.clone());
+                                    }
+                                }
+                            }
+                        }
+                    });
+                });
+        });
+
+        if let Some(key) = chosen {
+            self.tab_action_menu = None;
+            self.tab_action_opened_at = None;
+            self.tab_action_was_focused = false;
+            match key.as_str() {
+                "quick_search" => self.open_quick_search(),
+                "reload" => {
+                    let data = self.build_internal_data_for(is_priv);
+                    self.engine.reload(tab_id, &url, &data);
+                }
+                "dup" => self.duplicate_tab(tab_id, frame),
+                "copy_url" => ctx.copy_text(url),
+                "pin" => {
+                    if is_bookmarked {
+                        self.state.bookmarks.retain(|b| b.url != url);
+                        self.refresh_open_internal_tabs();
+                        self.persist();
+                    } else {
+                        self.pin_url(title, url);
+                    }
+                }
+                "grp_new" => {
+                    let gname = format!("Group {}", self.state.tab_groups.len() + 1);
+                    let gcol = TabGroupColor::ALL
+                        [self.state.tab_groups.len() % TabGroupColor::ALL.len()];
+                    let gid = self.create_tab_group(gname, gcol);
+                    if let Some(i) = self.tab_index(tab_id) {
+                        self.state.tabs[i].group_id = Some(gid);
+                        self.persist();
+                    }
+                }
+                "grp_remove" => {
+                    if let Some(i) = self.tab_index(tab_id) {
+                        self.state.tabs[i].group_id = None;
+                        self.persist();
+                    }
+                }
+                "media_play" => self.engine.media_toggle_play(tab_id),
+                "media_pip" => self.engine.media_toggle_pip(tab_id),
+                "media_mute" => self.engine.media_toggle_mute(tab_id),
+                "split_unlink" => self.unlink_split_pair(tab_id),
+                "split_with" => self.activate_split_with(self.focused_tab_id(), tab_id),
+                "split_toggle" => self.toggle_split_view(),
+                "new_tab" => {
+                    let id = self.open_new_tab("vane://newtab", true);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "new_priv" => {
+                    let id = self.open_new_tab_with_privacy("vane://newtab", true, true);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                "close" => self.close_tab(tab_id),
+                "close_others" => self.close_other_tabs(tab_id),
+                other => {
+                    if let Some(gid_str) = other.strip_prefix("grp_add:") {
+                        if let Ok(gid) = gid_str.parse::<u64>() {
+                            if let Some(i) = self.tab_index(tab_id) {
+                                self.state.tabs[i].group_id = Some(gid);
+                                self.persist();
+                            }
+                        }
+                    }
+                }
+            }
+        } else if close_pop {
+            self.tab_action_menu = None;
+            self.tab_action_opened_at = None;
+            self.tab_action_was_focused = false;
+        }
+    }
+
+    /// Ctrl+Space Universal / Contextual Site Search Launcher (native Win11 rounded card).
+    fn render_quick_search_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+        current_url: &str,
+    ) {
+        if !self.quick_search_open {
+            return;
+        }
+        let root_rect = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or_else(|| egui::Rect::from_min_size(egui::pos2(120.0, 80.0), egui::vec2(1200.0, 760.0)));
+        let focused_is_priv = self
+            .tab_index(focused_id)
+            .is_some_and(|i| self.state.tabs[i].is_private);
+
+        let site_lbl = site_search_label(current_url);
+        let site_active = self.quick_search_site_scoped && site_lbl.is_some();
+        let active_badge = if site_active {
+            site_lbl.clone().unwrap_or_else(|| "Google".to_string())
+        } else {
+            self.state.search_engine.label().to_string()
+        };
+
+        let q_trim = self.quick_search_query.trim();
+        let suggestions: Vec<SuggestionItem> = if q_trim.is_empty() && !focused_is_priv {
+            self.collect_suggestions("", focused_id)
+                .into_iter()
+                .take(4)
+                .collect()
+        } else if !q_trim.is_empty() {
+            let mut list = Vec::new();
+            let resolved_main = resolve_quick_search_url(
+                current_url,
+                q_trim,
+                site_active,
+                self.state.search_engine,
+            );
+            list.push(SuggestionItem {
+                label: if site_active {
+                    format!("Search {} for \"{}\"", active_badge, q_trim)
+                } else {
+                    format!(
+                        "Search {} for \"{}\"",
+                        self.state.search_engine.label(),
+                        q_trim
+                    )
+                },
+                sublabel: if site_active {
+                    "Active tab · Tab switches mode".to_string()
+                } else {
+                    "Enter · Universal".to_string()
+                },
+                kind: SuggestionKind::SearchQuery,
+                action: SuggestionAction::Navigate(resolved_main),
+            });
+            if site_active {
+                let uni_url = resolve_quick_search_url(
+                    "vane://newtab",
+                    q_trim,
+                    false,
+                    self.state.search_engine,
+                );
+                list.push(SuggestionItem {
+                    label: format!(
+                        "Search {} universally for \"{}\"",
+                        self.state.search_engine.label(),
+                        q_trim
+                    ),
+                    sublabel: self.state.search_engine.label().to_string(),
+                    kind: SuggestionKind::SearchQuery,
+                    action: SuggestionAction::Navigate(uni_url),
+                });
+            }
+            for extra in self.collect_suggestions(q_trim, focused_id) {
+                if !matches!(extra.kind, SuggestionKind::SearchQuery) && list.len() < 6 {
+                    list.push(extra);
+                }
+            }
+            list
+        } else {
+            Vec::new()
+        };
+
+        let row_h = 34.0_f32;
+        let top_h = 46.0_f32;
+        let suggest_h = if suggestions.is_empty() {
+            0.0
+        } else {
+            8.0 + (suggestions.len() as f32) * row_h + 6.0
+        };
+        let card_w = (root_rect.width() - 80.0).min(568.0).max(360.0).round();
+        let card_h = (top_h + suggest_h).round();
+        let pop_w = card_w;
+        let pop_h = card_h;
+        let pop_x = (root_rect.center().x - pop_w * 0.5).round();
+        let pop_y = (root_rect.min.y + root_rect.height() * 0.16)
+            .max(root_rect.min.y + 40.0)
+            .round();
+
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let in_grace = self
+            .quick_search_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(160));
+
+        let mut close_qs = false;
+        let mut submit_qs = false;
+        let mut open_in_new_tab = false;
+        let mut chosen_action: Option<SuggestionAction> = None;
+        let mut toggle_scope = false;
+        let mut deleted_history_url: Option<String> = None;
+        let mut open_customize = false;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_quick_search_launcher");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Quick Search")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Quick Search", dark, border_rgb);
+            let (esc, enter, tab_key, down, up, mod_new_tab, shift_del, focused) = pop_ctx.input(|i| {
+                (
+                    i.key_pressed(egui::Key::Escape),
+                    i.key_pressed(egui::Key::Enter),
+                    i.key_pressed(egui::Key::Tab),
+                    i.key_pressed(egui::Key::ArrowDown),
+                    i.key_pressed(egui::Key::ArrowUp),
+                    i.modifiers.ctrl || i.modifiers.shift,
+                    i.modifiers.shift && i.key_pressed(egui::Key::Delete),
+                    i.focused,
+                )
+            });
+            if shift_del {
+                if let Some(sel) = self.quick_search_selected {
+                    if let Some(item) = suggestions.get(sel) {
+                        if matches!(item.kind, SuggestionKind::History) {
+                            if let SuggestionAction::Navigate(u) = &item.action {
+                                deleted_history_url = Some(u.clone());
+                            }
+                        }
+                    }
+                }
+            }
+            if focused {
+                self.quick_search_was_focused = true;
+            }
+            if esc || (self.quick_search_was_focused && !focused && !in_grace) {
+                close_qs = true;
+            } else if tab_key && site_lbl.is_some() {
+                toggle_scope = true;
+            } else if down && !suggestions.is_empty() {
+                self.quick_search_selected = Some(match self.quick_search_selected {
+                    Some(i) => (i + 1) % suggestions.len(),
+                    None => 0,
+                });
+            } else if up && !suggestions.is_empty() {
+                self.quick_search_selected = Some(match self.quick_search_selected {
+                    Some(0) | None => suggestions.len() - 1,
+                    Some(i) => i - 1,
+                });
+            }
+
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let card_rect = pop_ctx.screen_rect();
+                    let row = egui::Rect::from_min_size(
+                        egui::pos2(card_rect.min.x + 14.0, card_rect.min.y),
+                        egui::vec2((card_rect.width() - 28.0).max(200.0), top_h),
+                    );
+                    let b = egui::UiBuilder::new().max_rect(row);
+                    ui.scope_builder(b, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 8.0;
+                            if site_active {
+                                paint_real_favicon(
+                                    ui.painter(),
+                                    egui::pos2(ui.cursor().min.x + 9.0, row.center().y),
+                                    18.0,
+                                    current_url,
+                                    focused_is_priv,
+                                    &self.favicon_textures,
+                                    &self.favicon_loader,
+                                    &mut self.favicon_requested,
+                                    p,
+                                );
+                                ui.add_space(22.0);
+                            } else {
+                                draw_search_icon(
+                                    ui.painter(),
+                                    egui::pos2(ui.cursor().min.x + 9.0, row.center().y),
+                                    6.0,
+                                    p.accent,
+                                );
+                                ui.add_space(20.0);
+                            }
+
+                            let badge_w = ((active_badge.chars().count() as f32) * 6.8 + 18.0)
+                                .clamp(58.0, 128.0);
+                            let (br, bresp) = ui.allocate_exact_size(
+                                egui::vec2(badge_w, 24.0),
+                                egui::Sense::click(),
+                            );
+                            if bresp.hovered() && site_lbl.is_some() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            ui.painter().rect_filled(br, 12.0, p.accent_soft);
+                            ui.painter().text(
+                                br.center(),
+                                egui::Align2::CENTER_CENTER,
+                                truncate_chars(&active_badge, 14),
+                                egui::FontId::proportional(11.5),
+                                p.accent,
+                            );
+                            if site_lbl.is_some()
+                                && bresp
+                                    .on_hover_text("Click or press Tab to switch Site / Google")
+                                    .clicked()
+                            {
+                                toggle_scope = true;
+                            }
+
+                            let hint = if site_active {
+                                format!("Search {active_badge}...")
+                            } else {
+                                format!("Search {} or enter URL...", self.state.search_engine.label())
+                            };
+                            let text_w = (ui.available_width()
+                                - if self.quick_search_query.is_empty() { 58.0 } else { 80.0 })
+                                .max(100.0);
+                            let resp = ui.add_sized(
+                                [text_w, 24.0],
+                                egui::TextEdit::singleline(&mut self.quick_search_query)
+                                    .frame(false)
+                                    .font(egui::FontId::proportional(14.5))
+                                    .clip_text(true)
+                                    .hint_text(hint),
+                            );
+                            if self.quick_search_focus {
+                                resp.request_focus();
+                                self.quick_search_focus = false;
+                            }
+                            if !self.quick_search_query.is_empty() {
+                                let (clr_r, clr_resp) = ui.allocate_exact_size(
+                                    egui::vec2(20.0, 20.0),
+                                    egui::Sense::click(),
+                                );
+                                if clr_resp.hovered() {
+                                    pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                    ui.painter().rect_filled(clr_r, 6.0, p.surface_hover);
+                                }
+                                draw_close_x(ui.painter(), clr_r.center(), 3.2, p.ink_muted);
+                                if clr_resp.on_hover_text("Clear query").clicked() {
+                                    self.quick_search_query.clear();
+                                    self.quick_search_focus = true;
+                                }
+                            }
+                            if enter {
+                                open_in_new_tab = mod_new_tab;
+                                if let Some(sel) = self.quick_search_selected {
+                                    if let Some(item) = suggestions.get(sel) {
+                                        chosen_action = Some(item.action.clone());
+                                    } else {
+                                        submit_qs = true;
+                                    }
+                                } else {
+                                    submit_qs = true;
+                                }
+                            }
+
+                            let (gear_r, gear_resp) = ui.allocate_exact_size(
+                                egui::vec2(22.0, 20.0),
+                                egui::Sense::click(),
+                            );
+                            if gear_resp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                ui.painter().rect_filled(gear_r, 6.0, p.surface_hover);
+                            }
+                            draw_settings_icon(
+                                ui.painter(),
+                                gear_r.center(),
+                                SettingsIcon::General,
+                                if gear_resp.hovered() { p.accent } else { p.ink_muted },
+                            );
+                            if gear_resp.on_hover_text("Customize Universal Search").clicked() {
+                                open_customize = true;
+                            }
+
+                            let (esc_r, esc_resp) = ui.allocate_exact_size(
+                                egui::vec2(32.0, 20.0),
+                                egui::Sense::click(),
+                            );
+                            if esc_resp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            ui.painter().rect_filled(
+                                esc_r,
+                                6.0,
+                                if esc_resp.hovered() {
+                                    p.surface_hover
+                                } else {
+                                    p.surface
+                                },
+                            );
+                            ui.painter().rect_stroke(
+                                esc_r,
+                                6.0,
+                                egui::Stroke::new(0.8_f32, p.border),
+                                egui::StrokeKind::Inside,
+                            );
+                            ui.painter().text(
+                                esc_r.center(),
+                                egui::Align2::CENTER_CENTER,
+                                "Esc",
+                                egui::FontId::proportional(10.0),
+                                p.ink_muted,
+                            );
+                            if esc_resp.on_hover_text("Close (Esc)").clicked() {
+                                close_qs = true;
+                            }
+                        });
+                    });
+
+                    if !suggestions.is_empty() {
+                        ui.painter().line_segment(
+                            [
+                                egui::pos2(card_rect.min.x + 14.0, card_rect.min.y + top_h),
+                                egui::pos2(card_rect.max.x - 14.0, card_rect.min.y + top_h),
+                            ],
+                            egui::Stroke::new(1.0_f32, p.hairline),
+                        );
+                        let list_rect = egui::Rect::from_min_max(
+                            egui::pos2(card_rect.min.x + 6.0, card_rect.min.y + top_h + 4.0),
+                            egui::pos2(card_rect.max.x - 6.0, card_rect.max.y - 6.0),
+                        );
+                        if let Some(act) = render_suggestion_rows(
+                            ui,
+                            pop_ctx,
+                            list_rect,
+                            &suggestions,
+                            self.quick_search_selected,
+                            p,
+                            &mut deleted_history_url,
+                        ) {
+                            chosen_action = Some(act);
+                        }
+                    }
+                });
+        });
+
+        if let Some(del_u) = deleted_history_url {
+            self.state.history.retain(|h| h.url != del_u);
+            self.quick_search_selected = None;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if open_customize {
+            self.quick_search_open = false;
+            self.settings_window_open = true;
+            self.settings_section = SettingsSection::General;
+        } else if toggle_scope {
+            self.quick_search_site_scoped = !self.quick_search_site_scoped;
+            self.quick_search_focus = true;
+            self.quick_search_selected = None;
+        } else if let Some(act) = chosen_action {
+            self.quick_search_open = false;
+            match act {
+                SuggestionAction::Navigate(u) if open_in_new_tab => {
+                    let id = self.open_new_tab_with_privacy(&u, true, focused_is_priv);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                _ => self.execute_suggestion(focused_id, act, frame),
+            }
+        } else if submit_qs {
+            let q = self.quick_search_query.trim().to_string();
+            self.quick_search_open = false;
+            if !q.is_empty() {
+                // Support customizable shortcut prefixes like "yt rust", "gh egui", "rd windows"
+                let mut shortcut_target: Option<String> = None;
+                if let Some((prefix, rest)) = q.split_once(' ') {
+                    let p_low = prefix.to_ascii_lowercase();
+                    let rest_trim = rest.trim();
+                    if !rest_trim.is_empty() {
+                        if let Some((_, tpl)) = self
+                            .state
+                            .quick_search_shortcuts
+                            .iter()
+                            .find(|(k, _)| k.eq_ignore_ascii_case(&p_low))
+                        {
+                            let enc = vane_engine::suggest::percent_encode_query(rest_trim);
+                            shortcut_target = Some(tpl.replace("{q}", &enc));
+                        }
+                    }
+                }
+                let target = shortcut_target.unwrap_or_else(|| {
+                    resolve_quick_search_url(
+                        current_url,
+                        &q,
+                        site_active,
+                        self.state.search_engine,
+                    )
+                });
+                if open_in_new_tab {
+                    let id = self.open_new_tab_with_privacy(&target, true, focused_is_priv);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                } else {
+                    self.navigate_tab(focused_id, &target, frame);
+                }
+            }
+        } else if close_qs {
+            self.quick_search_open = false;
+        }
+    }
+
+    /// Compact non-activating pill anchored at bottom-left of the webpage viewport while loading.
+    fn render_loading_status_pill_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+    ) {
+        let Some(idx) = self.tab_index(focused_id) else {
+            return;
+        };
+        let tab = &self.state.tabs[idx];
+        let is_loading_web = tab.loading
+            && !is_vane_url(&tab.url)
+            && !tab.url.starts_with("chrome-extension://")
+            && tab.url != "about:blank";
+        if !is_loading_web {
+            return;
+        }
+        if let Some(started) = self.tab_loading_since.get(&focused_id) {
+            if started.elapsed() >= Duration::from_secs(12) {
+                self.state.tabs[idx].loading = false;
+                self.tab_loading_since.remove(&focused_id);
+                return;
+            }
+        } else {
+            self.tab_loading_since.insert(focused_id, Instant::now());
+        }
+
+        let host = host_short(&self.state.tabs[idx].url);
+        let label = format!("Loading {}", truncate_chars(&host, 24));
+        let pill_w = (32.0 + (label.chars().count() as f32) * 6.5 + 14.0)
+            .clamp(112.0, 240.0)
+            .round();
+        let pill_h = 28.0_f32;
+        let pop_w = pill_w;
+        let pop_h = pill_h;
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let vp_rect = self.last_viewport_logical_rect;
+        let pop_x = (root_origin.x + vp_rect.min.x + 10.0).round();
+        let pop_y = (root_origin.y + vp_rect.max.y - pop_h - 10.0).round();
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let spin_phase = (ctx.input(|i| i.time) as f32) * 7.0;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_loading_status_pill");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Status")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_mouse_passthrough(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Status", dark, border_rgb);
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let pill_rect = pop_ctx.screen_rect();
+                    let center = egui::pos2(pill_rect.min.x + 15.0, pill_rect.center().y);
+                    let r = 4.6_f32;
+                    ui.painter().circle_stroke(
+                        center,
+                        r,
+                        egui::Stroke::new(1.4_f32, p.border),
+                    );
+                    let pts: Vec<egui::Pos2> = (0..=10)
+                        .map(|i| {
+                            let a = spin_phase + (i as f32 / 10.0) * 2.4;
+                            egui::pos2(center.x + a.cos() * r, center.y + a.sin() * r)
+                        })
+                        .collect();
+                    ui.painter().add(egui::Shape::line(
+                        pts,
+                        egui::Stroke::new(1.6_f32, p.accent),
+                    ));
+                    ui.painter().text(
+                        egui::pos2(pill_rect.min.x + 26.0, pill_rect.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        label.clone(),
+                        egui::FontId::proportional(11.5),
+                        p.ink_muted,
+                    );
+                });
+        });
+        ctx.request_repaint_after(Duration::from_millis(32));
+    }
+
+    /// Floating Download Notification Bar anchored bottom-right of the webpage viewport.
+    fn render_download_toast_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+    ) {
+        let toast_info = self.download_toast.and_then(|(id, changed_at)| {
+            self.state
+                .downloads
+                .iter()
+                .find(|d| d.id == id)
+                .map(|d| (d.clone(), changed_at))
+        });
+        let Some((entry, changed_at)) = toast_info else {
+            return;
+        };
+
+        let card_w = 332.0_f32;
+        let card_h = 62.0_f32;
+        let pop_w = card_w;
+        let pop_h = card_h;
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let vp_rect = self.last_viewport_logical_rect;
+        let pop_x = (root_origin.x + vp_rect.max.x - card_w - 14.0).round();
+        let pop_y = (root_origin.y + vp_rect.max.y - card_h - 14.0).round();
+        let dark = self.dark_mode();
+        let border_col = match entry.status {
+            DownloadStatus::Completed => p.shield_green,
+            DownloadStatus::Failed => p.error,
+            DownloadStatus::InProgress => p.accent,
+        };
+        let border_rgb = [border_col.r(), border_col.g(), border_col.b()];
+
+        let mut hovered_toast = false;
+        let mut dismiss = false;
+        let mut open_file = false;
+        let mut reveal_file = false;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_download_toast");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Download")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Download", dark, border_rgb);
+            hovered_toast = pop_ctx.input(|i| i.pointer.hover_pos().is_some());
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .show(pop_ctx, |ui| {
+                    let card = pop_ctx.screen_rect();
+
+                    let ic = egui::pos2(card.min.x + 22.0, card.center().y);
+                    let ic_bg_col = match entry.status {
+                        DownloadStatus::Completed => p.shield_green,
+                        DownloadStatus::Failed => p.error,
+                        DownloadStatus::InProgress => p.accent,
+                    };
+                    ui.painter().circle_filled(ic, 13.0, ic_bg_col.gamma_multiply(0.14));
+                    draw_download_icon(ui.painter(), ic, ic_bg_col);
+
+                    let text_left = card.min.x + 42.0;
+                    ui.painter().text(
+                        egui::pos2(text_left, card.center().y - 9.0),
+                        egui::Align2::LEFT_CENTER,
+                        truncate_chars(&entry.filename, 24),
+                        egui::FontId::proportional(12.3),
+                        p.ink,
+                    );
+                    let sz = format_bytes(entry.size_bytes);
+                    let sub = match entry.status {
+                        DownloadStatus::InProgress => "Downloading...".to_string(),
+                        DownloadStatus::Failed => "Download failed".to_string(),
+                        DownloadStatus::Completed => {
+                            if sz.is_empty() {
+                                "Completed".to_string()
+                            } else {
+                                format!("Completed · {sz}")
+                            }
+                        }
+                    };
+                    ui.painter().text(
+                        egui::pos2(text_left, card.center().y + 8.0),
+                        egui::Align2::LEFT_CENTER,
+                        sub,
+                        egui::FontId::proportional(11.0),
+                        p.ink_muted,
+                    );
+
+                    if entry.status == DownloadStatus::Completed && !entry.path.is_empty() {
+                        let open_r = egui::Rect::from_center_size(
+                            egui::pos2(card.max.x - 86.0, card.center().y),
+                            egui::vec2(44.0, 24.0),
+                        );
+                        let open_resp = ui.interact(
+                            open_r,
+                            ui.id().with(("dl_t_open", entry.id)),
+                            egui::Sense::click(),
+                        );
+                        if open_resp.hovered() {
+                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        ui.painter().rect_filled(
+                            open_r,
+                            7.0,
+                            if open_resp.hovered() {
+                                p.accent
+                            } else {
+                                p.accent_soft
+                            },
+                        );
+                        ui.painter().text(
+                            open_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Open",
+                            egui::FontId::proportional(11.0),
+                            if open_resp.hovered() {
+                                p.accent_on
+                            } else {
+                                p.accent
+                            },
+                        );
+                        if open_resp.clicked() {
+                            open_file = true;
+                        }
+
+                        let fld_r = egui::Rect::from_center_size(
+                            egui::pos2(card.max.x - 42.0, card.center().y),
+                            egui::vec2(38.0, 24.0),
+                        );
+                        let fld_resp = ui.interact(
+                            fld_r,
+                            ui.id().with(("dl_t_fld", entry.id)),
+                            egui::Sense::click(),
+                        );
+                        if fld_resp.hovered() {
+                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        ui.painter().rect_filled(
+                            fld_r,
+                            7.0,
+                            if fld_resp.hovered() {
+                                p.surface_hover
+                            } else {
+                                p.surface
+                            },
+                        );
+                        ui.painter().text(
+                            fld_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Show",
+                            egui::FontId::proportional(10.8),
+                            p.ink,
+                        );
+                        if fld_resp.on_hover_text("Show in folder").clicked() {
+                            reveal_file = true;
+                        }
+                    }
+
+                    let x_r = egui::Rect::from_center_size(
+                        egui::pos2(card.max.x - 14.0, card.center().y),
+                        egui::vec2(18.0, 18.0),
+                    );
+                    let x_resp = ui.interact(
+                        x_r,
+                        ui.id().with(("dl_t_close", entry.id)),
+                        egui::Sense::click(),
+                    );
+                    if x_resp.hovered() {
+                        pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        ui.painter().rect_filled(x_r, 5.0, p.surface_hover);
+                    }
+                    draw_close_x(
+                        ui.painter(),
+                        x_r.center(),
+                        3.0,
+                        if x_resp.hovered() { p.ink } else { p.ink_muted },
+                    );
+                    if x_resp.clicked() {
+                        dismiss = true;
+                    }
+                });
+        });
+
+        if open_file {
+            open_downloaded_file(&entry.path);
+            self.download_toast = None;
+        } else if reveal_file {
+            reveal_in_folder(&entry.path);
+        } else if dismiss {
+            self.download_toast = None;
+        } else if entry.status != DownloadStatus::InProgress
+            && !hovered_toast
+            && changed_at.elapsed() >= Duration::from_secs(8)
+        {
+            self.download_toast = None;
+        } else if entry.status != DownloadStatus::InProgress {
+            ctx.request_repaint_after(Duration::from_millis(250));
+        }
+    }
+}
+
+fn strip_title_badge(raw: &str) -> String {
+    let trimmed = raw.trim();
+    if let Some(rest) = trimmed.strip_prefix('(') {
+        if let Some((num, after)) = rest.split_once(')') {
+            if !num.is_empty() && num.chars().all(|c| c.is_ascii_digit() || c == '+') {
+                return after.trim().to_string();
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
+#[allow(clippy::too_many_arguments)]
+fn paint_real_favicon(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    size: f32,
+    url: &str,
+    is_private: bool,
+    textures: &HashMap<String, egui::TextureHandle>,
+    loader: &FaviconLoader,
+    requested: &mut BTreeSet<String>,
+    p: theme::Palette,
+) {
+    if is_private {
+        draw_private_icon(painter, center, p.accent);
+        return;
+    }
+    if is_vane_url(url) {
+        let low = url.trim().to_ascii_lowercase();
+        match low.as_str() {
+            "vane://history" => draw_clock_icon(painter, center, size * 0.34, p.accent),
+            "vane://downloads" => draw_download_icon(painter, center, p.accent),
+            "vane://settings" => draw_settings_icon(painter, center, SettingsIcon::General, p.accent),
+            "vane://extensions" => {
+                draw_settings_icon(painter, center, SettingsIcon::Extensions, p.accent)
+            }
+            "vane://inspector" => draw_code_icon(painter, center, p.accent),
+            _ => draw_newtab_icon(painter, center, size, p.accent),
+        }
+        return;
+    }
+    if let Some(host) = extract_host(url) {
+        if let Some(tex) = textures.get(&host) {
+            let rect = egui::Rect::from_center_size(center, egui::vec2(size, size));
+            let uv = egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0));
+            painter.image(tex.id(), rect, uv, egui::Color32::WHITE);
+            return;
+        }
+        if requested.insert(host.clone()) {
+            loader.request(&host);
+        }
+    }
+    draw_globe_icon(painter, center, size * 0.34, p.ink_muted);
+}
+
+fn main() -> eframe::Result<()> {
+    init_windows_app_identity();
+    let options = eframe::NativeOptions {
+        viewport: egui::ViewportBuilder::default()
+            .with_title("Vane")
+            .with_icon(Arc::new(theme::build_vane_icon()))
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(true)
+            .with_inner_size([1120.0, 700.0])
+            .with_min_inner_size([780.0, 500.0]),
+        ..Default::default()
+    };
+    eframe::run_native("Vane", options, Box::new(|cc| Ok(Box::new(VaneApp::new(cc)))))
+}

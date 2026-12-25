@@ -1,0 +1,2057 @@
+pub mod adblock_update;
+pub mod favicon;
+pub mod internal_pages;
+pub mod news;
+pub mod suggest;
+pub mod vengine;
+
+use std::collections::{HashMap, HashSet};
+use std::fs;
+use std::path::{Path, PathBuf};
+use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
+use std::sync::mpsc::{self, Receiver, Sender};
+use std::sync::{Arc, Mutex, OnceLock};
+use raw_window_handle::HasWindowHandle;
+use vane_core::{is_vane_url, DnsProvider, LoadedExtension, ShieldConfig, ShieldEngine};
+use wry::dpi::{PhysicalPosition, PhysicalSize};
+use wry::{
+    NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext,
+    WebView, WebViewBuilder,
+};
+
+#[cfg(target_os = "windows")]
+use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, WebViewExtWindows};
+
+pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
+pub use favicon::{FaviconImage, FaviconLoader};
+pub use internal_pages::{build_internal_page_html, InternalPageData};
+pub use news::{NewsFetcher, NewsItem};
+pub use suggest::{SearchSuggester, SuggestResult};
+pub use vengine::{default_cef_runtime_dir, detect_vengine_status, VEngineHost, VEngineStatus};
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct ContentRect {
+    pub x: i32,
+    pub y: i32,
+    pub width: i32,
+    pub height: i32,
+}
+
+impl ContentRect {
+    pub fn from_logical(x: f32, y: f32, w: f32, h: f32, ppp: f32) -> Self {
+        let scale = if ppp > 0.0 { ppp } else { 1.0 };
+        Self {
+            x: (x * scale).round() as i32,
+            y: (y * scale).round() as i32,
+            width: ((w * scale).round() as i32).max(1),
+            height: ((h * scale).round() as i32).max(1),
+        }
+    }
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct MediaInfo {
+    pub playing: bool,
+    pub muted: bool,
+    pub title: String,
+    pub artist: String,
+    pub active: bool,
+    pub has_video: bool,
+    pub in_pip: bool,
+    pub current_time: f64,
+    pub duration: f64,
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct ContextMenuInfo {
+    pub x: f32,
+    pub y: f32,
+    pub link_url: String,
+    pub img_url: String,
+    pub selected_text: String,
+    pub is_editable: bool,
+    pub can_back: bool,
+    pub can_forward: bool,
+    pub page_url: String,
+}
+
+#[derive(Debug, Clone)]
+pub enum EngineEvent {
+    TitleChanged { tab_id: u64, title: String },
+    UrlChanged { tab_id: u64, url: String },
+    LoadStarted { tab_id: u64 },
+    LoadFinished { tab_id: u64, url: String },
+    OpenNewTab { url: String, is_private: bool },
+    NavigateRequested { tab_id: u64, input: String },
+    Command { tab_id: u64, command: String },
+    DownloadStarted { id: u64, url: String, filename: String, path: String },
+    DownloadCompleted { url: String, path: Option<String>, success: bool },
+    TrackerBlocked { tab_id: u64, rule: String },
+    MediaStateChanged { tab_id: u64, media: MediaInfo },
+    ContextMenuRequested { tab_id: u64, info: ContextMenuInfo },
+    FullScreenChanged { tab_id: u64, active: bool },
+    Notice { message: String, is_error: bool },
+}
+
+pub fn webview2_runtime_version() -> Result<String, String> {
+    wry::webview_version().map_err(|e| e.to_string())
+}
+
+#[derive(Debug, Clone, Default)]
+pub struct RuntimeProcessStats {
+    pub main_pid: u32,
+    pub main_ram_mb: f32,
+    pub child_process_count: usize,
+    pub child_ram_mb: f32,
+}
+
+/// Registers an explicit Windows AppUserModelID so Taskbar, Task Manager, and Volume Mixer
+/// identify Vane as its own desktop application with its embedded icon and display name.
+pub fn init_windows_app_identity() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
+        let app_id: Vec<u16> = "Vane.Browser.Desktop\0".encode_utf16().collect();
+        let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
+    }
+}
+
+/// Queries live Windows Working Set memory for the Vane shell process and all descendant
+/// Chromium (WebView2) renderer, GPU, network, and media helper processes.
+pub fn collect_runtime_process_stats() -> RuntimeProcessStats {
+    #[cfg(windows)]
+    unsafe {
+        use core::mem::{size_of, zeroed};
+        use std::collections::VecDeque;
+        use windows_sys::Win32::Foundation::{CloseHandle, INVALID_HANDLE_VALUE};
+        use windows_sys::Win32::System::Diagnostics::ToolHelp::{
+            CreateToolhelp32Snapshot, Process32FirstW, Process32NextW, PROCESSENTRY32W,
+            TH32CS_SNAPPROCESS,
+        };
+        use windows_sys::Win32::System::ProcessStatus::{
+            K32GetProcessMemoryInfo, PROCESS_MEMORY_COUNTERS,
+        };
+        use windows_sys::Win32::System::Threading::{
+            GetCurrentProcessId, OpenProcess, PROCESS_QUERY_LIMITED_INFORMATION,
+        };
+
+        let query_ws_mb = |pid: u32| -> f32 {
+            let h = OpenProcess(PROCESS_QUERY_LIMITED_INFORMATION, 0, pid);
+            if h.is_null() {
+                return 0.0;
+            }
+            let mut pmc: PROCESS_MEMORY_COUNTERS = zeroed();
+            pmc.cb = size_of::<PROCESS_MEMORY_COUNTERS>() as u32;
+            let ok = K32GetProcessMemoryInfo(h, &mut pmc, pmc.cb);
+            let _ = CloseHandle(h);
+            if ok != 0 {
+                pmc.WorkingSetSize as f32 / (1024.0 * 1024.0)
+            } else {
+                0.0
+            }
+        };
+
+        let main_pid = GetCurrentProcessId();
+        let main_ram_mb = query_ws_mb(main_pid);
+
+        let mut edges: Vec<(u32, u32)> = Vec::new();
+        let snap = CreateToolhelp32Snapshot(TH32CS_SNAPPROCESS, 0);
+        if snap != INVALID_HANDLE_VALUE {
+            let mut entry: PROCESSENTRY32W = zeroed();
+            entry.dwSize = size_of::<PROCESSENTRY32W>() as u32;
+            if Process32FirstW(snap, &mut entry) != 0 {
+                loop {
+                    edges.push((entry.th32ProcessID, entry.th32ParentProcessID));
+                    if Process32NextW(snap, &mut entry) == 0 {
+                        break;
+                    }
+                }
+            }
+            let _ = CloseHandle(snap);
+        }
+
+        // BFS from main_pid over (pid, parent_pid) to capture direct & grandchild WebView2 processes
+        let mut visited: HashSet<u32> = HashSet::new();
+        let mut queue: VecDeque<u32> = VecDeque::new();
+        visited.insert(main_pid);
+        queue.push_back(main_pid);
+
+        let mut child_process_count = 0usize;
+        let mut child_ram_mb = 0.0_f32;
+        while let Some(parent) = queue.pop_front() {
+            for &(pid, ppid) in &edges {
+                if ppid == parent && visited.insert(pid) {
+                    queue.push_back(pid);
+                    child_process_count += 1;
+                    child_ram_mb += query_ws_mb(pid);
+                }
+            }
+        }
+
+        RuntimeProcessStats {
+            main_pid,
+            main_ram_mb,
+            child_process_count,
+            child_ram_mb,
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        RuntimeProcessStats::default()
+    }
+}
+
+pub fn ensure_parent_clips_children<W: HasWindowHandle>(parent: &W) {
+    #[cfg(windows)]
+    if let Ok(wh) = parent.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            if !hwnd.is_null() {
+                unsafe {
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongPtrW, SetWindowLongPtrW, GWL_STYLE, WS_CLIPCHILDREN,
+                    };
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                    let desired = style | WS_CLIPCHILDREN as isize;
+                    if style != desired {
+                        SetWindowLongPtrW(hwnd, GWL_STYLE, desired);
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = parent;
+}
+
+pub fn configure_native_window_frame<W: HasWindowHandle>(
+    parent: &W,
+    dark_mode: bool,
+    border_rgb: [u8; 3],
+) {
+    ensure_parent_clips_children(parent);
+    #[cfg(windows)]
+    if let Ok(wh) = parent.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            if !hwnd.is_null() {
+                unsafe {
+                    use core::ffi::c_void;
+                    use core::mem::size_of;
+                    use windows_sys::Win32::Graphics::Dwm::{
+                        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+                        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+                    };
+
+                    let corner: i32 = DWMWCP_ROUND;
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                        &corner as *const i32 as *const c_void,
+                        size_of::<i32>() as u32,
+                    );
+
+                    let dark: i32 = if dark_mode { 1 } else { 0 };
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                        &dark as *const i32 as *const c_void,
+                        size_of::<i32>() as u32,
+                    );
+
+                    // Win32 COLORREF is 0x00BBGGRR
+                    let colorref: u32 = ((border_rgb[2] as u32) << 16)
+                        | ((border_rgb[1] as u32) << 8)
+                        | (border_rgb[0] as u32);
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_BORDER_COLOR as u32,
+                        &colorref as *const u32 as *const c_void,
+                        size_of::<u32>() as u32,
+                    );
+
+                    // Bind embedded resource icon #1 to both Window and WindowClass so Task Manager,
+                    // Alt-Tab, Taskbar, and Volume Mixer reliably display the Aerofoil Vane icon.
+                    static ICON_SET: std::sync::atomic::AtomicBool =
+                        std::sync::atomic::AtomicBool::new(false);
+                    if !ICON_SET.swap(true, std::sync::atomic::Ordering::Relaxed) {
+                        use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
+                        use windows_sys::Win32::UI::WindowsAndMessaging::{
+                            LoadImageW, SendMessageW, SetClassLongPtrW, GCLP_HICON, GCLP_HICONSM,
+                            ICON_BIG, ICON_SMALL, IMAGE_ICON, LR_SHARED, WM_SETICON,
+                        };
+                        let hinst = GetModuleHandleW(core::ptr::null());
+                        if !hinst.is_null() {
+                            let big = LoadImageW(
+                                hinst,
+                                1usize as *const u16,
+                                IMAGE_ICON,
+                                32,
+                                32,
+                                LR_SHARED,
+                            );
+                            if !big.is_null() {
+                                SetClassLongPtrW(hwnd, GCLP_HICON, big as isize);
+                                SendMessageW(hwnd, WM_SETICON, ICON_BIG as usize, big as isize);
+                            }
+                            let small = LoadImageW(
+                                hinst,
+                                1usize as *const u16,
+                                IMAGE_ICON,
+                                16,
+                                16,
+                                LR_SHARED,
+                            );
+                            if !small.is_null() {
+                                SetClassLongPtrW(hwnd, GCLP_HICONSM, small as isize);
+                                SendMessageW(hwnd, WM_SETICON, ICON_SMALL as usize, small as isize);
+                            }
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = dark_mode;
+        let _ = border_rgb;
+    }
+}
+
+/// Strips Windows 11 rounded corners and 1px DWM border during edge-to-edge video fullscreen
+/// and ensures any lingering WS_MAXIMIZE constraint is cleared so the window fills the monitor.
+pub fn configure_fullscreen_window_frame<W: HasWindowHandle>(parent: &W) {
+    #[cfg(windows)]
+    if let Ok(wh) = parent.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            if !hwnd.is_null() {
+                unsafe {
+                    use core::ffi::c_void;
+                    use core::mem::size_of;
+                    use windows_sys::Win32::Graphics::Dwm::{
+                        DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+                        DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+                    };
+                    use windows_sys::Win32::Graphics::Gdi::{
+                        GetMonitorInfoW, MonitorFromWindow, MONITORINFO, MONITOR_DEFAULTTONEAREST,
+                    };
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetWindowLongPtrW, SetWindowLongPtrW, SetWindowPos, GWL_STYLE,
+                        SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, WS_MAXIMIZE,
+                    };
+
+                    let corner: i32 = DWMWCP_DONOTROUND;
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                        &corner as *const i32 as *const c_void,
+                        size_of::<i32>() as u32,
+                    );
+                    let no_border: u32 = DWMWA_COLOR_NONE;
+                    let _ = DwmSetWindowAttribute(
+                        hwnd,
+                        DWMWA_BORDER_COLOR as u32,
+                        &no_border as *const u32 as *const c_void,
+                        size_of::<u32>() as u32,
+                    );
+                    let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+                    let stripped = style & !(WS_MAXIMIZE as isize);
+                    if stripped != style {
+                        SetWindowLongPtrW(hwnd, GWL_STYLE, stripped);
+                    }
+                    let mon = MonitorFromWindow(hwnd, MONITOR_DEFAULTTONEAREST);
+                    if !mon.is_null() {
+                        let mut mi: MONITORINFO = core::mem::zeroed();
+                        mi.cbSize = size_of::<MONITORINFO>() as u32;
+                        if GetMonitorInfoW(mon, &mut mi) != 0 {
+                            let mw = mi.rcMonitor.right - mi.rcMonitor.left;
+                            let mh = mi.rcMonitor.bottom - mi.rcMonitor.top;
+                            let _ = SetWindowPos(
+                                hwnd,
+                                core::ptr::null_mut(),
+                                mi.rcMonitor.left,
+                                mi.rcMonitor.top,
+                                mw,
+                                mh,
+                                SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                            );
+                        }
+                    }
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = parent;
+}
+
+#[cfg(windows)]
+fn apply_dwm_popup_attrs(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    dark_mode: bool,
+    border_rgb: [u8; 3],
+) {
+    unsafe {
+        use core::ffi::c_void;
+        use core::mem::size_of;
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+            DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_ROUND,
+        };
+
+        let corner: i32 = DWMWCP_ROUND;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+            &corner as *const i32 as *const c_void,
+            size_of::<i32>() as u32,
+        );
+
+        let dark: i32 = if dark_mode { 1 } else { 0 };
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+            &dark as *const i32 as *const c_void,
+            size_of::<i32>() as u32,
+        );
+
+        // Win32 COLORREF is 0x00BBGGRR
+        let colorref: u32 = ((border_rgb[2] as u32) << 16)
+            | ((border_rgb[1] as u32) << 8)
+            | (border_rgb[0] as u32);
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            DWMWA_BORDER_COLOR as u32,
+            &colorref as *const u32 as *const c_void,
+            size_of::<u32>() as u32,
+        );
+    }
+}
+
+pub fn configure_child_popup_frame<W: HasWindowHandle>(
+    parent: &W,
+    title: &str,
+    dark_mode: bool,
+    border_rgb: [u8; 3],
+) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+        };
+
+        #[repr(C)]
+        struct EnumCtx<'a> {
+            target_pid: u32,
+            target_title: &'a [u16],
+            found: HWND,
+        }
+
+        unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam as *mut EnumCtx<'_>);
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != ctx.target_pid {
+                return 1;
+            }
+            let mut buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 && &buf[..len as usize] == ctx.target_title {
+                ctx.found = hwnd;
+                return 0;
+            }
+            1
+        }
+
+        static TITLE_CACHE: OnceLock<Mutex<HashMap<String, (isize, bool, [u8; 3])>>> =
+            OnceLock::new();
+        let cache = TITLE_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        let desired = (dark_mode, border_rgb);
+
+        if let Ok(mut guard) = cache.lock() {
+            if let Some(&(hwnd_raw, d, b)) = guard.get(title) {
+                let hwnd = hwnd_raw as HWND;
+                if !hwnd.is_null() && unsafe { IsWindow(hwnd) } != 0 {
+                    if (d, b) != desired {
+                        apply_dwm_popup_attrs(hwnd, dark_mode, border_rgb);
+                        guard.insert(title.to_string(), (hwnd_raw, dark_mode, border_rgb));
+                    }
+                    return;
+                }
+                guard.remove(title);
+            }
+        }
+
+        let mut target_pid: u32 = 0;
+        if let Ok(wh) = parent.window_handle() {
+            if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+                let parent_hwnd = handle.hwnd.get() as HWND;
+                if !parent_hwnd.is_null() {
+                    unsafe {
+                        GetWindowThreadProcessId(parent_hwnd, &mut target_pid);
+                    }
+                }
+            }
+        }
+        if target_pid == 0 {
+            return;
+        }
+
+        // Fast O(1) FindWindowW lookup before falling back to EnumWindows (keeps context menus snappy).
+        let title_w_null: Vec<u16> = title.encode_utf16().chain(core::iter::once(0)).collect();
+        let fast_hwnd = unsafe {
+            windows_sys::Win32::UI::WindowsAndMessaging::FindWindowW(
+                core::ptr::null(),
+                title_w_null.as_ptr(),
+            )
+        };
+        if !fast_hwnd.is_null() {
+            let mut found_pid: u32 = 0;
+            unsafe {
+                GetWindowThreadProcessId(fast_hwnd, &mut found_pid);
+            }
+            if found_pid == target_pid {
+                apply_dwm_popup_attrs(fast_hwnd, dark_mode, border_rgb);
+                if let Ok(mut guard) = cache.lock() {
+                    guard.insert(title.to_string(), (fast_hwnd as isize, dark_mode, border_rgb));
+                }
+                return;
+            }
+        }
+
+        let title_utf16: Vec<u16> = title.encode_utf16().collect();
+        let mut ctx = EnumCtx {
+            target_pid,
+            target_title: &title_utf16,
+            found: core::ptr::null_mut(),
+        };
+        unsafe {
+            EnumWindows(Some(enum_cb), &mut ctx as *mut EnumCtx<'_> as LPARAM);
+        }
+        if ctx.found.is_null() {
+            return;
+        }
+
+        apply_dwm_popup_attrs(ctx.found, dark_mode, border_rgb);
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(title.to_string(), (ctx.found as isize, dark_mode, border_rgb));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (parent, title, dark_mode, border_rgb);
+    }
+}
+
+pub fn start_native_window_drag<W: HasWindowHandle>(parent: &W) {
+    #[cfg(windows)]
+    if let Ok(wh) = parent.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            if !hwnd.is_null() {
+                unsafe {
+                    use windows_sys::Win32::Foundation::POINT;
+                    use windows_sys::Win32::UI::Input::KeyboardAndMouse::{
+                        ReleaseCapture, SetFocus,
+                    };
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetCursorPos, SendMessageW, SetForegroundWindow, HTCAPTION, WM_NCLBUTTONDOWN,
+                    };
+                    let _ = SetForegroundWindow(hwnd);
+                    SetFocus(hwnd);
+                    ReleaseCapture();
+                    let mut pt = POINT { x: 0, y: 0 };
+                    let _ = GetCursorPos(&mut pt);
+                    let lparam: isize = (((pt.y as u32) << 16) | ((pt.x as u32) & 0xFFFF)) as isize;
+                    SendMessageW(hwnd, WM_NCLBUTTONDOWN, HTCAPTION as usize, lparam);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = parent;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ResizeEdge {
+    North,
+    South,
+    East,
+    West,
+    NorthEast,
+    NorthWest,
+    SouthEast,
+    SouthWest,
+}
+
+pub fn start_native_window_resize<W: HasWindowHandle>(parent: &W, edge: ResizeEdge) {
+    #[cfg(windows)]
+    if let Ok(wh) = parent.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            if !hwnd.is_null() {
+                unsafe {
+                    use windows_sys::Win32::Foundation::POINT;
+                    use windows_sys::Win32::UI::Input::KeyboardAndMouse::ReleaseCapture;
+                    use windows_sys::Win32::UI::WindowsAndMessaging::{
+                        GetCursorPos, PostMessageW, HTBOTTOM, HTBOTTOMLEFT, HTBOTTOMRIGHT, HTLEFT,
+                        HTRIGHT, HTTOP, HTTOPLEFT, HTTOPRIGHT, WM_NCLBUTTONDOWN,
+                    };
+                    let ht = match edge {
+                        ResizeEdge::North => HTTOP,
+                        ResizeEdge::South => HTBOTTOM,
+                        ResizeEdge::East => HTRIGHT,
+                        ResizeEdge::West => HTLEFT,
+                        ResizeEdge::NorthEast => HTTOPRIGHT,
+                        ResizeEdge::NorthWest => HTTOPLEFT,
+                        ResizeEdge::SouthEast => HTBOTTOMRIGHT,
+                        ResizeEdge::SouthWest => HTBOTTOMLEFT,
+                    };
+                    let mut pt = POINT { x: 0, y: 0 };
+                    let _ = GetCursorPos(&mut pt);
+                    let lparam: isize = (((pt.y as u32) << 16) | ((pt.x as u32) & 0xFFFF)) as isize;
+                    ReleaseCapture();
+                    PostMessageW(hwnd, WM_NCLBUTTONDOWN, ht as usize, lparam);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = parent;
+        let _ = edge;
+    }
+}
+
+pub fn focus_native_window<W: HasWindowHandle>(parent: &W) {
+    #[cfg(windows)]
+    if let Ok(wh) = parent.window_handle() {
+        if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+            let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+            if !hwnd.is_null() {
+                unsafe {
+                    use windows_sys::Win32::UI::Input::KeyboardAndMouse::SetFocus;
+                    SetFocus(hwnd);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = parent;
+}
+
+/// Copies enabled extension folders into a staging dir because WebView2 loads
+/// every entry in `with_extensions_path`. A sibling `.stamp` file caches the staged
+/// manifest list outside `staging_dir` so large extensions (like uBlock Origin Lite)
+/// are not re-copied on every tab load or startup.
+pub fn sync_active_extensions_dir(
+    staging_dir: &Path,
+    extensions: &[LoadedExtension],
+) -> Result<usize, String> {
+    let mut enabled: Vec<&LoadedExtension> = extensions
+        .iter()
+        .filter(|e| e.enabled && e.path.exists())
+        .collect();
+    enabled.sort_by(|a, b| a.id.cmp(&b.id));
+
+    let stamp_path = staging_dir.with_extension("stamp");
+    let mut stamp = String::new();
+    for ext in &enabled {
+        stamp.push_str(&format!(
+            "{}|{}|{}\n",
+            ext.id,
+            ext.manifest.version,
+            ext.path.display()
+        ));
+    }
+
+    if staging_dir.exists() {
+        if let Ok(existing) = fs::read_to_string(&stamp_path) {
+            if existing == stamp {
+                return Ok(enabled.len());
+            }
+        }
+        fs::remove_dir_all(staging_dir)
+            .map_err(|e| format!("Failed to clear active extensions staging dir: {e}"))?;
+    }
+    fs::create_dir_all(staging_dir)
+        .map_err(|e| format!("Failed to create active extensions staging dir: {e}"))?;
+
+    for ext in &enabled {
+        let dest = staging_dir.join(&ext.id);
+        copy_dir_recursive(&ext.path, &dest)?;
+    }
+    if let Some(parent) = stamp_path.parent() {
+        let _ = fs::create_dir_all(parent);
+    }
+    let _ = fs::write(&stamp_path, stamp);
+    Ok(enabled.len())
+}
+
+fn copy_dir_recursive(src: &Path, dst: &Path) -> Result<(), String> {
+    fs::create_dir_all(dst).map_err(|e| format!("mkdir {} failed: {e}", dst.display()))?;
+    let entries =
+        fs::read_dir(src).map_err(|e| format!("readdir {} failed: {e}", src.display()))?;
+    for entry in entries {
+        let entry = entry.map_err(|e| format!("dir entry error: {e}"))?;
+        let file_type = entry
+            .file_type()
+            .map_err(|e| format!("file_type error: {e}"))?;
+        let dest_path = dst.join(entry.file_name());
+        if file_type.is_dir() {
+            copy_dir_recursive(&entry.path(), &dest_path)?;
+        } else {
+            fs::copy(entry.path(), &dest_path)
+                .map_err(|e| format!("copy {} failed: {e}", entry.path().display()))?;
+        }
+    }
+    Ok(())
+}
+
+#[cfg(target_os = "windows")]
+fn set_bounds_sync(view: &WebView, rect: ContentRect) {
+    let _ = view.set_bounds(to_wry_rect(rect));
+}
+
+fn to_wry_rect(rect: ContentRect) -> Rect {
+    Rect {
+        position: PhysicalPosition::new(rect.x, rect.y).into(),
+        size: PhysicalSize::new(rect.width.max(1) as u32, rect.height.max(1) as u32).into(),
+    }
+}
+
+const MEDIA_BRIDGE_JS: &str = r#"(function(){
+  if(window.__vaneMediaHooked) return;
+  window.__vaneMediaHooked = true;
+  let lastKey = '';
+  function getMedia(){
+    const els = Array.from(document.querySelectorAll('video,audio'));
+    let chosen = els.find(e => !e.paused && !e.ended && e.readyState > 1);
+    if(!chosen) chosen = els.find(e => e.readyState > 1 && (e.duration > 5 || e.currentTime > 0));
+    return chosen || null;
+  }
+  function getVideo(){
+    const vids = Array.from(document.querySelectorAll('video'));
+    let chosen = vids.find(v => !v.paused && !v.ended && v.readyState > 0);
+    if(!chosen) chosen = vids.sort((a,b) => (b.clientWidth*b.clientHeight) - (a.clientWidth*a.clientHeight)).find(v => v.readyState > 0);
+    return chosen || null;
+  }
+  function report(){
+    try {
+      const m = getMedia();
+      const v = getVideo();
+      const ms = navigator.mediaSession && navigator.mediaSession.metadata;
+      const playing = m ? (!m.paused && !m.ended) : (navigator.mediaSession && navigator.mediaSession.playbackState === 'playing');
+      const muted = m ? !!m.muted : false;
+      const title = (ms && ms.title) ? String(ms.title) : (document.title || '');
+      const artist = (ms && ms.artist) ? String(ms.artist) : '';
+      const active = !!(m || ms);
+      const hasVideo = !!(v);
+      const inPip = !!document.pictureInPictureElement;
+      const currentTime = (m && isFinite(m.currentTime)) ? Number(m.currentTime) : 0;
+      const duration = (m && isFinite(m.duration)) ? Number(m.duration) : 0;
+      if(!active && !lastKey) return;
+      const payload = {
+        playing: !!playing,
+        muted,
+        title: title.slice(0,120),
+        artist: artist.slice(0,80),
+        active,
+        hasVideo,
+        inPip,
+        currentTime: Math.round(currentTime * 10) / 10,
+        duration: Math.round(duration * 10) / 10
+      };
+      const key = JSON.stringify(payload);
+      if(key !== lastKey){
+        lastKey = key;
+        if(window.ipc && window.ipc.postMessage){
+          window.ipc.postMessage('vane_media:' + key);
+        }
+      }
+    } catch(_){}
+  }
+  window.__vaneMediaToggle = function(){
+    const m = getMedia();
+    if(m){ if(m.paused) m.play().catch(()=>{}); else m.pause(); }
+    setTimeout(report, 120);
+  };
+  window.__vaneMediaMute = function(){
+    const m = getMedia();
+    if(m){ m.muted = !m.muted; }
+    setTimeout(report, 80);
+  };
+  window.__vaneMediaNext = function(){
+    const btn = document.querySelector('.ytp-next-button, [data-testid="control-button-skip-forward"], button[aria-label*="Next" i]');
+    if(btn){ btn.click(); setTimeout(report, 250); return; }
+    const m = getMedia();
+    if(m && m.duration){ m.currentTime = Math.min(m.duration, m.currentTime + 15); }
+    setTimeout(report, 120);
+  };
+  window.__vaneMediaPrev = function(){
+    const btn = document.querySelector('.ytp-prev-button, [data-testid="control-button-skip-back"], button[aria-label*="Previous" i]');
+    if(btn){ btn.click(); setTimeout(report, 250); return; }
+    const m = getMedia();
+    if(m){ m.currentTime = Math.max(0, m.currentTime - 15); }
+    setTimeout(report, 120);
+  };
+  window.__vaneMediaTogglePip = function(){
+    try {
+      if(document.pictureInPictureElement){
+        document.exitPictureInPicture().catch(()=>{});
+        setTimeout(report, 150);
+        return;
+      }
+      const v = getVideo();
+      if(v && typeof v.requestPictureInPicture === 'function'){
+        try { v.disablePictureInPicture = false; v.removeAttribute('disablePictureInPicture'); } catch(_){}
+        v.requestPictureInPicture().catch(()=>{});
+        setTimeout(report, 200);
+      }
+    } catch(_){}
+  };
+  window.__vaneMediaEnterPip = function(){
+    try {
+      if(document.pictureInPictureElement) return;
+      const v = getVideo();
+      if(v && !v.paused && !v.ended && typeof v.requestPictureInPicture === 'function'){
+        try { v.disablePictureInPicture = false; v.removeAttribute('disablePictureInPicture'); } catch(_){}
+        v.requestPictureInPicture().catch(()=>{});
+        setTimeout(report, 200);
+      }
+    } catch(_){}
+  };
+  window.__vaneMediaExitPip = function(){
+    try {
+      if(document.pictureInPictureElement){
+        document.exitPictureInPicture().catch(()=>{});
+        setTimeout(report, 150);
+      }
+    } catch(_){}
+  };
+
+  // Entertainment Audio Suite: Web Audio API Volume Boost (100%-300%) + Dolby 3D / EQ + Soft Limiter
+  let vaneAudioCtx = null;
+  let vaneAudioCfg = { boost: 100, mode: 'off' };
+  const vaneNodeMap = new WeakMap();
+  function ensureAudioChain(el){
+    if(vaneNodeMap.has(el)) return vaneNodeMap.get(el);
+    try {
+      const AC = window.AudioContext || window.webkitAudioContext;
+      if(!AC) return null;
+      if(!vaneAudioCtx) vaneAudioCtx = new AC();
+      if(vaneAudioCtx.state === 'suspended') vaneAudioCtx.resume().catch(()=>{});
+      const src = vaneAudioCtx.createMediaElementSource(el);
+      const gain = vaneAudioCtx.createGain();
+      const low = vaneAudioCtx.createBiquadFilter();
+      low.type = 'lowshelf'; low.frequency.value = 95;
+      const mid = vaneAudioCtx.createBiquadFilter();
+      mid.type = 'peaking'; mid.frequency.value = 2600; mid.Q.value = 1.05;
+      const high = vaneAudioCtx.createBiquadFilter();
+      high.type = 'highshelf'; high.frequency.value = 9500;
+      const limiter = vaneAudioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -3;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.003;
+      limiter.release.value = 0.14;
+
+      // Subtle Dolby-style stereo Haas spatial widener branch
+      const splitter = vaneAudioCtx.createChannelSplitter(2);
+      const merger = vaneAudioCtx.createChannelMerger(2);
+      const delayL = vaneAudioCtx.createDelay(0.05);
+      const delayR = vaneAudioCtx.createDelay(0.05);
+      delayL.delayTime.value = 0.011;
+      delayR.delayTime.value = 0.014;
+      const spatialWet = vaneAudioCtx.createGain();
+      spatialWet.gain.value = 0.0;
+
+      src.connect(gain);
+      gain.connect(low);
+      low.connect(mid);
+      mid.connect(high);
+      high.connect(limiter);
+      limiter.connect(vaneAudioCtx.destination);
+
+      // Parallel spatial width path (Dolby 3D crossfeed)
+      high.connect(splitter);
+      splitter.connect(delayL, 0);
+      splitter.connect(delayR, 1);
+      delayL.connect(merger, 0, 1);
+      delayR.connect(merger, 0, 0);
+      merger.connect(spatialWet);
+      spatialWet.connect(limiter);
+
+      const chain = { gain, low, mid, high, spatialWet };
+      vaneNodeMap.set(el, chain);
+      return chain;
+    } catch(_){
+      return null;
+    }
+  }
+  function applyAudioEnhanceToEl(el){
+    const boost = Math.max(100, Math.min(300, Number(vaneAudioCfg.boost) || 100));
+    const mode = String(vaneAudioCfg.mode || 'off');
+    if(boost === 100 && mode === 'off' && !vaneNodeMap.has(el)) return;
+    const chain = ensureAudioChain(el);
+    if(!chain || !vaneAudioCtx) return;
+    const now = vaneAudioCtx.currentTime;
+    chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.04);
+    let lowG = 0, midG = 0, highG = 0, wet = 0;
+    if(mode === 'dolby_cinema'){
+      lowG = 4.5; midG = 2.8; highG = 4.0; wet = 0.24;
+    } else if(mode === 'studio_clarity'){
+      lowG = -1.0; midG = 4.2; highG = 3.2; wet = 0.06;
+    } else if(mode === 'bass_boost'){
+      lowG = 7.5; midG = -0.5; highG = 1.5; wet = 0.0;
+    }
+    chain.low.gain.setTargetAtTime(lowG, now, 0.05);
+    chain.mid.gain.setTargetAtTime(midG, now, 0.05);
+    chain.high.gain.setTargetAtTime(highG, now, 0.05);
+    chain.spatialWet.gain.setTargetAtTime(wet, now, 0.05);
+  }
+  window.__vaneSetAudioEnhance = function(boostPct, mode){
+    vaneAudioCfg = { boost: Number(boostPct) || 100, mode: String(mode || 'off') };
+    document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
+  };
+  document.addEventListener('play', function(ev){
+    const t = ev.target;
+    if(t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) applyAudioEnhanceToEl(t);
+  }, true);
+  window.__vaneMediaSeek = function(ratio){
+    const m = getMedia();
+    if(m && isFinite(m.duration) && m.duration > 0){
+      const r = Math.max(0, Math.min(1, Number(ratio) || 0));
+      m.currentTime = m.duration * r;
+      setTimeout(report, 80);
+    }
+  };
+  document.addEventListener('play', report, true);
+  document.addEventListener('pause', report, true);
+  document.addEventListener('volumechange', report, true);
+  document.addEventListener('ended', report, true);
+  document.addEventListener('enterpictureinpicture', report, true);
+  document.addEventListener('leavepictureinpicture', report, true);
+  let lastFs = false;
+  function reportFs(){
+    try {
+      const fs = !!(document.fullscreenElement || document.webkitFullscreenElement || document.mozFullScreenElement);
+      if(fs !== lastFs){
+        lastFs = fs;
+        if(window.ipc && window.ipc.postMessage){
+          window.ipc.postMessage('vane_fs:' + (fs ? '1' : '0'));
+        }
+      }
+    } catch(_){}
+  }
+  document.addEventListener('fullscreenchange', reportFs, true);
+  document.addEventListener('webkitfullscreenchange', reportFs, true);
+  document.addEventListener('mozfullscreenchange', reportFs, true);
+  setInterval(reportFs, 250);
+  setInterval(report, 1000);
+})();"#;
+
+const CONTEXT_MENU_JS: &str = r#"(function(){
+  if(window.__vaneCtxHooked) return;
+  window.__vaneCtxHooked = true;
+  function postCmd(c){
+    if(window.ipc && window.ipc.postMessage){
+      window.ipc.postMessage('vane_cmd:' + c);
+    }
+  }
+  document.addEventListener('contextmenu', function(ev){
+    if(ev.shiftKey) return;
+    ev.preventDefault();
+    try {
+      const target = ev.target;
+      const link = target && target.closest ? target.closest('a[href]') : null;
+      const img = target && target.closest ? target.closest('img[src]') : null;
+      const sel = window.getSelection ? String(window.getSelection()).trim() : '';
+      const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
+      const isEditable = !!(target && (tag === 'input' || tag === 'textarea' || target.isContentEditable));
+      const payload = {
+        x: Math.round(ev.clientX || 0),
+        y: Math.round(ev.clientY || 0),
+        linkUrl: link ? (link.href || '') : '',
+        imgUrl: img ? (img.currentSrc || img.src || '') : '',
+        selectedText: sel.slice(0, 400),
+        isEditable,
+        canBack: history.length > 1,
+        canForward: false,
+        pageUrl: location.href || ''
+      };
+      if(window.ipc && window.ipc.postMessage){
+        window.ipc.postMessage('vane_ctx:' + JSON.stringify(payload));
+      }
+    } catch(_){}
+  }, true);
+
+  document.addEventListener('mousedown', function(ev){
+    if(ev.button !== 2){
+      postCmd('dismiss_popups');
+    }
+  }, true);
+
+  document.addEventListener('keydown', function(ev){
+    try {
+      if(ev.altKey && !ev.ctrlKey && !ev.shiftKey && (ev.key === 'p' || ev.key === 'P')){
+        ev.preventDefault();
+        postCmd('toggle_pip');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.code === 'Space'){
+        ev.preventDefault();
+        ev.stopPropagation();
+        postCmd('quick_search');
+        return;
+      }
+      if(ev.ctrlKey && !ev.altKey && (ev.key === 'k' || ev.key === 'K' || ev.key === 'l' || ev.key === 'L')){
+        ev.preventDefault();
+        postCmd('focus_search');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === 't' || ev.key === 'T')){
+        ev.preventDefault();
+        postCmd('new_tab');
+        return;
+      }
+      if(ev.ctrlKey && ev.shiftKey && !ev.altKey && (ev.key === 't' || ev.key === 'T')){
+        ev.preventDefault();
+        postCmd('reopen_tab');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === 'w' || ev.key === 'W')){
+        ev.preventDefault();
+        postCmd('close_tab');
+        return;
+      }
+      if(ev.ctrlKey && !ev.altKey && ev.key === 'Tab'){
+        ev.preventDefault();
+        postCmd(ev.shiftKey ? 'prev_tab' : 'next_tab');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === 'd' || ev.key === 'D')){
+        ev.preventDefault();
+        postCmd('toggle_bookmark');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.key >= '1' && ev.key <= '9'){
+        ev.preventDefault();
+        postCmd('tab_num:' + ev.key);
+        return;
+      }
+      if(ev.key === 'F11'){
+        ev.preventDefault();
+        postCmd('toggle_max');
+      }
+    } catch(_){}
+  }, true);
+
+  document.addEventListener('mouseup', function(ev){
+    if(ev.button === 3){
+      ev.preventDefault();
+      postCmd('go_back');
+    } else if(ev.button === 4){
+      ev.preventDefault();
+      postCmd('go_forward');
+    }
+  }, true);
+})();"#;
+
+pub struct VaneEngine {
+    context_with_ext: WebContext,
+    context_plain: WebContext,
+    context_private: WebContext,
+    staging_dir: PathBuf,
+    download_dir: Arc<Mutex<PathBuf>>,
+    ask_download_location: Arc<AtomicBool>,
+    next_download_id: Arc<AtomicU64>,
+    chromium_args: String,
+    enable_drm: bool,
+    views: HashMap<u64, WebView>,
+    view_context_kind: HashMap<u64, u8>,
+    internal_tabs: HashSet<u64>,
+    private_tabs: HashSet<u64>,
+    last_rects: HashMap<u64, ContentRect>,
+    last_visible: HashMap<u64, bool>,
+    last_resize_sync: Option<std::time::Instant>,
+    tx: Sender<EngineEvent>,
+    rx: Receiver<EngineEvent>,
+    repaint: Arc<dyn Fn() + Send + Sync>,
+}
+
+#[cfg(windows)]
+fn prompt_save_file_dialog(default_dir: &Path, suggested_filename: &str) -> Option<PathBuf> {
+    use core::mem::zeroed;
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetSaveFileNameW, OFN_NOCHANGEDIR, OFN_OVERWRITEPROMPT, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    let mut file_buf = vec![0u16; 1024];
+    let suggested_w: Vec<u16> = suggested_filename.encode_utf16().collect();
+    let copy_len = suggested_w.len().min(file_buf.len() - 1);
+    file_buf[..copy_len].copy_from_slice(&suggested_w[..copy_len]);
+
+    let init_dir_w: Vec<u16> = default_dir
+        .to_string_lossy()
+        .encode_utf16()
+        .chain(core::iter::once(0))
+        .collect();
+    let title_w: Vec<u16> = "Save Download As\0".encode_utf16().collect();
+    let filter_w: Vec<u16> = "All Files (*.*)\0*.*\0\0".encode_utf16().collect();
+
+    unsafe {
+        let mut ofn: OPENFILENAMEW = zeroed();
+        ofn.lStructSize = core::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.lpstrFilter = filter_w.as_ptr();
+        ofn.lpstrFile = file_buf.as_mut_ptr();
+        ofn.nMaxFile = file_buf.len() as u32;
+        if !default_dir.as_os_str().is_empty() {
+            ofn.lpstrInitialDir = init_dir_w.as_ptr();
+        }
+        ofn.lpstrTitle = title_w.as_ptr();
+        ofn.Flags = OFN_OVERWRITEPROMPT | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+        if GetSaveFileNameW(&mut ofn) != 0 {
+            let end = file_buf
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(file_buf.len());
+            let selected = String::from_utf16_lossy(&file_buf[..end]);
+            if !selected.trim().is_empty() {
+                return Some(PathBuf::from(selected));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+fn prompt_save_file_dialog(_default_dir: &Path, _suggested_filename: &str) -> Option<PathBuf> {
+    None
+}
+
+impl VaneEngine {
+    pub fn new(
+        workspace_root: &Path,
+        dns_provider: DnsProvider,
+        block_third_party_cookies: bool,
+        enable_drm: bool,
+        proxy_url: &str,
+        repaint: Box<dyn Fn() + Send + Sync>,
+    ) -> Self {
+        let (tx, rx) = mpsc::channel();
+        let data_dir = workspace_root.join("profiles").join("webview2");
+        let staging_dir = workspace_root.join("profiles").join("active-extensions");
+        let mut chromium_args = String::from(
+            "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
+--enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService \
+--enable-gpu-rasterization --enable-zero-copy --enable-quic \
+--enable-accelerated-video-decode --disable-background-timer-throttling \
+--autoplay-policy=no-user-gesture-required",
+        );
+        if let Some(tpl) = dns_provider.doh_template() {
+            chromium_args.push_str(&format!(
+                " --dns-over-https-mode=secure --dns-over-https-templates={tpl}"
+            ));
+        }
+        if block_third_party_cookies {
+            chromium_args.push_str(" --block-third-party-cookies");
+        }
+        let proxy_clean = proxy_url.trim();
+        if !proxy_clean.is_empty() {
+            chromium_args.push_str(&format!(" --proxy-server={proxy_clean}"));
+        }
+        Self {
+            context_with_ext: WebContext::new(Some(data_dir.join("ext"))),
+            context_plain: WebContext::new(Some(data_dir.join("plain"))),
+            context_private: WebContext::new(Some(data_dir.join("private"))),
+            staging_dir,
+            download_dir: Arc::new(Mutex::new(PathBuf::new())),
+            ask_download_location: Arc::new(AtomicBool::new(false)),
+            next_download_id: Arc::new(AtomicU64::new(1)),
+            chromium_args,
+            enable_drm,
+            views: HashMap::new(),
+            view_context_kind: HashMap::new(),
+            internal_tabs: HashSet::new(),
+            private_tabs: HashSet::new(),
+            last_rects: HashMap::new(),
+            last_visible: HashMap::new(),
+            last_resize_sync: None,
+            tx,
+            rx,
+            repaint: Arc::from(repaint),
+        }
+    }
+
+    pub fn sync_extensions(&mut self, extensions: &[LoadedExtension]) {
+        if let Err(err) = sync_active_extensions_dir(&self.staging_dir, extensions) {
+            let _ = self.tx.send(EngineEvent::Notice {
+                message: err,
+                is_error: true,
+            });
+            (self.repaint)();
+        }
+    }
+
+    pub fn set_download_dir(&self, dir: PathBuf) {
+        if let Ok(mut guard) = self.download_dir.lock() {
+            *guard = dir;
+        }
+    }
+
+    pub fn set_ask_download_location(&self, ask: bool) {
+        self.ask_download_location.store(ask, Ordering::Relaxed);
+    }
+
+    pub fn active_extensions_dir(&self) -> &PathBuf {
+        &self.staging_dir
+    }
+
+    pub fn has_tab(&self, tab_id: u64) -> bool {
+        self.views.contains_key(&tab_id)
+    }
+
+    pub fn is_internal_tab(&self, tab_id: u64) -> bool {
+        self.internal_tabs.contains(&tab_id)
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_tab<W: HasWindowHandle>(
+        &mut self,
+        tab_id: u64,
+        url: &str,
+        parent: &W,
+        rect: ContentRect,
+        extensions: &[LoadedExtension],
+        shield: &ShieldConfig,
+        internal_data: &InternalPageData,
+        zoom: f64,
+        is_private: bool,
+    ) -> Result<(), String> {
+        ensure_parent_clips_children(parent);
+
+        let enabled_count = sync_active_extensions_dir(&self.staging_dir, extensions).unwrap_or(0);
+        let use_ext = enabled_count > 0;
+        let ctx_kind: u8 = if is_private {
+            2
+        } else if use_ext {
+            1
+        } else {
+            0
+        };
+
+        let tx_title = self.tx.clone();
+        let rp_title = self.repaint.clone();
+        let tx_load = self.tx.clone();
+        let rp_load = self.repaint.clone();
+        let tx_ipc = self.tx.clone();
+        let rp_ipc = self.repaint.clone();
+        let tx_popup = self.tx.clone();
+        let rp_popup = self.repaint.clone();
+        let tx_dl_start = self.tx.clone();
+        let rp_dl_start = self.repaint.clone();
+        let dl_dir_ref = self.download_dir.clone();
+        let dl_ask_ref = self.ask_download_location.clone();
+        let dl_id_ref = self.next_download_id.clone();
+        let tx_dl_done = self.tx.clone();
+        let rp_dl_done = self.repaint.clone();
+
+        let builder = if is_private {
+            self.private_tabs.insert(tab_id);
+            WebViewBuilder::new_with_web_context(&mut self.context_private)
+        } else if use_ext {
+            self.private_tabs.remove(&tab_id);
+            WebViewBuilder::new_with_web_context(&mut self.context_with_ext)
+        } else {
+            self.private_tabs.remove(&tab_id);
+            WebViewBuilder::new_with_web_context(&mut self.context_plain)
+        };
+
+        let is_internal = is_vane_url(url) || url == "about:blank";
+        let mut builder = if is_internal {
+            let (title, html) = build_internal_page_html(url, internal_data);
+            self.internal_tabs.insert(tab_id);
+            let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+            builder.with_html(html)
+        } else {
+            self.internal_tabs.remove(&tab_id);
+            builder.with_url(url)
+        };
+
+        let allow_drm = self.enable_drm;
+        builder = builder
+            .with_bounds(to_wry_rect(rect))
+            .with_devtools(true)
+            .with_incognito(is_private)
+            .with_autoplay(true)
+            .with_back_forward_navigation_gestures(true)
+            .with_general_autofill_enabled(!is_private)
+            .with_permission_handler(move |kind| match kind {
+                PermissionKind::Autoplay | PermissionKind::ClipboardRead => {
+                    PermissionResponse::Allow
+                }
+                PermissionKind::Other if allow_drm => PermissionResponse::Allow,
+                _ => PermissionResponse::Default,
+            })
+            .with_document_title_changed_handler(move |title| {
+                let _ = tx_title.send(EngineEvent::TitleChanged { tab_id, title });
+                rp_title();
+            })
+            .with_on_page_load_handler(move |event, loaded_url| {
+                match event {
+                    PageLoadEvent::Started => {
+                        let _ = tx_load.send(EngineEvent::UrlChanged {
+                            tab_id,
+                            url: loaded_url,
+                        });
+                        let _ = tx_load.send(EngineEvent::LoadStarted { tab_id });
+                    }
+                    PageLoadEvent::Finished => {
+                        let _ = tx_load.send(EngineEvent::LoadFinished {
+                            tab_id,
+                            url: loaded_url,
+                        });
+                    }
+                }
+                rp_load();
+            })
+            .with_new_window_req_handler(move |popup_url, _features| {
+                if !popup_url.is_empty() {
+                    let _ = tx_popup.send(EngineEvent::OpenNewTab {
+                        url: popup_url,
+                        is_private,
+                    });
+                    rp_popup();
+                }
+                NewWindowResponse::Deny
+            })
+            .with_download_started_handler(move |dl_url, dest_path| {
+                let mut filename = dest_path
+                    .file_name()
+                    .and_then(|n| n.to_str())
+                    .filter(|s| !s.is_empty())
+                    .map(|s| s.to_string())
+                    .or_else(|| {
+                        dl_url
+                            .split('?')
+                            .next()
+                            .and_then(|s| s.rsplit('/').next())
+                            .filter(|s| !s.is_empty())
+                            .map(|s| s.to_string())
+                    })
+                    .unwrap_or_else(|| "download".to_string());
+
+                let configured_dir = dl_dir_ref
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                if dl_ask_ref.load(Ordering::Relaxed) {
+                    let Some(chosen) = prompt_save_file_dialog(&configured_dir, &filename) else {
+                        return false;
+                    };
+                    if let Some(name) = chosen.file_name().and_then(|n| n.to_str()) {
+                        if !name.is_empty() {
+                            filename = name.to_string();
+                        }
+                    }
+                    *dest_path = chosen;
+                } else if !configured_dir.as_os_str().is_empty() {
+                    let _ = fs::create_dir_all(&configured_dir);
+                    *dest_path = configured_dir.join(&filename);
+                }
+                let id = dl_id_ref.fetch_add(1, Ordering::Relaxed);
+                let _ = tx_dl_start.send(EngineEvent::DownloadStarted {
+                    id,
+                    url: dl_url,
+                    filename,
+                    path: dest_path.to_string_lossy().to_string(),
+                });
+                rp_dl_start();
+                true
+            })
+            .with_download_completed_handler(move |dl_url, saved_path, success| {
+                let _ = tx_dl_done.send(EngineEvent::DownloadCompleted {
+                    url: dl_url,
+                    path: saved_path.map(|p| p.to_string_lossy().to_string()),
+                    success,
+                });
+                rp_dl_done();
+            })
+            .with_ipc_handler(move |req| {
+                let body = req.body();
+                if let Some(rule) = body.strip_prefix("vane_blocked:") {
+                    let _ = tx_ipc.send(EngineEvent::TrackerBlocked {
+                        tab_id,
+                        rule: rule.to_string(),
+                    });
+                    rp_ipc();
+                } else if let Some(target) = body.strip_prefix("vane_nav:") {
+                    let trimmed = target.trim();
+                    if !trimmed.is_empty() {
+                        let _ = tx_ipc.send(EngineEvent::NavigateRequested {
+                            tab_id,
+                            input: trimmed.to_string(),
+                        });
+                        rp_ipc();
+                    }
+                } else if let Some(query) = body.strip_prefix("vane_search:") {
+                    let trimmed = query.trim();
+                    if !trimmed.is_empty() {
+                        let _ = tx_ipc.send(EngineEvent::NavigateRequested {
+                            tab_id,
+                            input: trimmed.to_string(),
+                        });
+                        rp_ipc();
+                    }
+                } else if let Some(json_str) = body.strip_prefix("vane_media:") {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        let media = MediaInfo {
+                            playing: val
+                                .get("playing")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            muted: val.get("muted").and_then(|v| v.as_bool()).unwrap_or(false),
+                            title: val
+                                .get("title")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            artist: val
+                                .get("artist")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            active: val.get("active").and_then(|v| v.as_bool()).unwrap_or(false),
+                            has_video: val
+                                .get("hasVideo")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            in_pip: val.get("inPip").and_then(|v| v.as_bool()).unwrap_or(false),
+                            current_time: val
+                                .get("currentTime")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(0.0),
+                            duration: val
+                                .get("duration")
+                                .and_then(|v| v.as_f64())
+                                .unwrap_or(0.0),
+                        };
+                        let _ = tx_ipc.send(EngineEvent::MediaStateChanged { tab_id, media });
+                        rp_ipc();
+                    }
+                } else if let Some(json_str) = body.strip_prefix("vane_ctx:") {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        let info = ContextMenuInfo {
+                            x: val.get("x").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                            y: val.get("y").and_then(|v| v.as_f64()).unwrap_or(0.0) as f32,
+                            link_url: val
+                                .get("linkUrl")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            img_url: val
+                                .get("imgUrl")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            selected_text: val
+                                .get("selectedText")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            is_editable: val
+                                .get("isEditable")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            can_back: val
+                                .get("canBack")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            can_forward: val
+                                .get("canForward")
+                                .and_then(|v| v.as_bool())
+                                .unwrap_or(false),
+                            page_url: val
+                                .get("pageUrl")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        };
+                        let _ = tx_ipc.send(EngineEvent::ContextMenuRequested { tab_id, info });
+                        rp_ipc();
+                    }
+                } else if let Some(fs_str) = body.strip_prefix("vane_fs:") {
+                    let active = fs_str.trim() == "1";
+                    let _ = tx_ipc.send(EngineEvent::FullScreenChanged { tab_id, active });
+                    rp_ipc();
+                } else if let Some(cmd) = body.strip_prefix("vane_cmd:") {
+                    let trimmed = cmd.trim();
+                    if !trimmed.is_empty() {
+                        let _ = tx_ipc.send(EngineEvent::Command {
+                            tab_id,
+                            command: trimmed.to_string(),
+                        });
+                        rp_ipc();
+                    }
+                }
+            });
+
+        // Always install MEDIA_BRIDGE_JS (includes fullscreen detection) even on
+        // internal tabs so navigating from vane://newtab to YouTube/Netflix/etc.
+        // still gets fullscreen + media controls without recreating the WebView.
+        builder = builder
+            .with_initialization_script_for_main_only(MEDIA_BRIDGE_JS, false)
+            .with_initialization_script_for_main_only(CONTEXT_MENU_JS, false);
+
+        let shield_js =
+            ShieldEngine::build_webview_init_script(shield.enabled, &shield.custom_blocked_hosts);
+        if !shield_js.is_empty() {
+            builder = builder.with_initialization_script_for_main_only(shield_js, false);
+        }
+
+        #[cfg(target_os = "windows")]
+        {
+            builder = builder
+                .with_additional_browser_args(&self.chromium_args)
+                .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
+                .with_theme(if internal_data.dark_mode {
+                    Theme::Dark
+                } else {
+                    Theme::Light
+                });
+            if use_ext {
+                builder = builder
+                    .with_browser_extensions_enabled(true)
+                    .with_extensions_path(&self.staging_dir);
+            }
+        }
+
+        let webview = builder
+            .build_as_child(parent)
+            .map_err(|e| format!("Vane Engine (Chromium) failed to start: {e}"))?;
+
+        if (zoom - 1.0).abs() > 0.01 {
+            let _ = webview.zoom(zoom);
+        }
+
+        let was_private = self.private_tabs.contains(&tab_id);
+        let prev_view = self.views.insert(tab_id, webview);
+        self.view_context_kind.insert(tab_id, ctx_kind);
+        self.last_rects.insert(tab_id, rect);
+        self.last_visible.insert(tab_id, true);
+        if let Some(old) = prev_view {
+            if was_private {
+                let _ = old.clear_all_browsing_data();
+            }
+            drop(old);
+        }
+        Ok(())
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn navigate<W: HasWindowHandle>(
+        &mut self,
+        tab_id: u64,
+        url: &str,
+        parent: &W,
+        rect: ContentRect,
+        extensions: &[LoadedExtension],
+        shield: &ShieldConfig,
+        internal_data: &InternalPageData,
+        zoom: f64,
+        is_private: bool,
+    ) -> Result<(), String> {
+        if let Some(view) = self.views.get(&tab_id) {
+            if is_vane_url(url) || url == "about:blank" {
+                let (title, html) = build_internal_page_html(url, internal_data);
+                self.internal_tabs.insert(tab_id);
+                let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+                (self.repaint)();
+                view.load_html(&html)
+                    .map_err(|e| format!("Failed to render internal page: {e}"))
+            } else {
+                self.internal_tabs.remove(&tab_id);
+                let res = view
+                    .load_url(url)
+                    .map_err(|e| format!("Navigation failed: {e}"));
+                let _ = view.evaluate_script(MEDIA_BRIDGE_JS);
+                res
+            }
+        } else {
+            self.open_tab(
+                tab_id,
+                url,
+                parent,
+                rect,
+                extensions,
+                shield,
+                internal_data,
+                zoom,
+                is_private,
+            )
+        }
+    }
+
+    pub fn refresh_internal_page(
+        &mut self,
+        tab_id: u64,
+        url: &str,
+        internal_data: &InternalPageData,
+    ) {
+        if !is_vane_url(url) && url != "about:blank" {
+            return;
+        }
+        if let Some(view) = self.views.get(&tab_id) {
+            let (title, html) = build_internal_page_html(url, internal_data);
+            self.internal_tabs.insert(tab_id);
+            let _ = view.load_html(&html);
+            let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+            (self.repaint)();
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn reload_tab_fresh<W: HasWindowHandle>(
+        &mut self,
+        tab_id: u64,
+        url: &str,
+        parent: &W,
+        rect: ContentRect,
+        extensions: &[LoadedExtension],
+        shield: &ShieldConfig,
+        internal_data: &InternalPageData,
+        zoom: f64,
+        is_private: bool,
+    ) -> Result<(), String> {
+        let enabled_count = extensions.iter().filter(|e| e.enabled && e.path.exists()).count();
+        let desired_kind: u8 = if is_private {
+            2
+        } else if enabled_count > 0 {
+            1
+        } else {
+            0
+        };
+        // Avoid tearing down the WebView HWND unless extension WebContext actually changed
+        if self.view_context_kind.get(&tab_id).copied() == Some(desired_kind)
+            && self.views.contains_key(&tab_id)
+        {
+            if let Some(view) = self.views.get(&tab_id) {
+                if is_vane_url(url) || url == "about:blank" {
+                    let (title, html) = build_internal_page_html(url, internal_data);
+                    self.internal_tabs.insert(tab_id);
+                    let _ = view.load_html(&html);
+                    let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+                    (self.repaint)();
+                } else {
+                    self.internal_tabs.remove(&tab_id);
+                    let _ = view.reload();
+                }
+                return Ok(());
+            }
+        }
+        self.open_tab(
+            tab_id,
+            url,
+            parent,
+            rect,
+            extensions,
+            shield,
+            internal_data,
+            zoom,
+            is_private,
+        )
+    }
+
+    pub fn media_toggle_play(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script("if(window.__vaneMediaToggle)window.__vaneMediaToggle();");
+        }
+    }
+
+    pub fn media_next(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script("if(window.__vaneMediaNext)window.__vaneMediaNext();");
+        }
+    }
+
+    pub fn media_prev(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script("if(window.__vaneMediaPrev)window.__vaneMediaPrev();");
+        }
+    }
+
+    pub fn media_toggle_mute(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script("if(window.__vaneMediaMute)window.__vaneMediaMute();");
+        }
+    }
+
+    pub fn media_toggle_pip(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view
+                .evaluate_script("if(window.__vaneMediaTogglePip)window.__vaneMediaTogglePip();");
+        }
+    }
+
+    pub fn media_enter_pip(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view
+                .evaluate_script("if(window.__vaneMediaEnterPip)window.__vaneMediaEnterPip();");
+        }
+    }
+
+    pub fn media_exit_pip(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view
+                .evaluate_script("if(window.__vaneMediaExitPip)window.__vaneMediaExitPip();");
+        }
+    }
+
+    pub fn set_audio_enhance(&self, tab_id: u64, boost_pct: u16, mode_id: &str) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let b = boost_pct.clamp(100, 300);
+            let _ = view.evaluate_script(&format!(
+                "if(window.__vaneSetAudioEnhance)window.__vaneSetAudioEnhance({b}, '{mode_id}');"
+            ));
+        }
+    }
+
+    pub fn set_audio_enhance_all(&self, boost_pct: u16, mode_id: &str) {
+        let b = boost_pct.clamp(100, 300);
+        let script = format!(
+            "if(window.__vaneSetAudioEnhance)window.__vaneSetAudioEnhance({b}, '{mode_id}');"
+        );
+        for view in self.views.values() {
+            let _ = view.evaluate_script(&script);
+        }
+    }
+
+    pub fn media_seek(&self, tab_id: u64, ratio: f64) {
+        let clamped = ratio.clamp(0.0, 1.0);
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script(&format!(
+                "if(window.__vaneMediaSeek)window.__vaneMediaSeek({clamped:.4});"
+            ));
+        }
+    }
+
+    pub fn clear_browsing_data(&self) -> Result<(), String> {
+        if let Some(view) = self.views.values().next() {
+            view.clear_all_browsing_data()
+                .map_err(|e| format!("Failed to clear Chromium browsing data: {e}"))
+        } else {
+            Ok(())
+        }
+    }
+
+    pub fn back(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script("history.back();");
+        }
+    }
+
+    pub fn forward(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script("history.forward();");
+        }
+    }
+
+    pub fn reload(&self, tab_id: u64, url: &str, internal_data: &InternalPageData) {
+        if is_vane_url(url) || url == "about:blank" {
+            if let Some(view) = self.views.get(&tab_id) {
+                let (title, html) = build_internal_page_html(url, internal_data);
+                let _ = view.load_html(&html);
+                let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+                (self.repaint)();
+            }
+            return;
+        }
+        if let Some(view) = self.views.get(&tab_id) {
+            if view.reload().is_err() {
+                let _ = view.evaluate_script("location.reload();");
+            }
+        }
+    }
+
+    pub fn open_devtools(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            view.open_devtools();
+        }
+    }
+
+    pub fn set_zoom(&self, tab_id: u64, zoom: f64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.zoom(zoom.clamp(0.5, 2.5));
+        }
+    }
+
+    pub fn set_split_drag_blur(&self, tab_id: u64, enabled: bool) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let script = if enabled {
+                "document.documentElement.style.transition='filter 180ms cubic-bezier(0.2,0,0,1), transform 180ms cubic-bezier(0.2,0,0,1)';document.documentElement.style.filter='blur(7px)';document.documentElement.style.transform='scale(0.988)';"
+            } else {
+                "document.documentElement.style.filter='';document.documentElement.style.transform='';"
+            };
+            let _ = view.evaluate_script(script);
+        }
+    }
+
+    pub fn set_dark_mode(&self, dark_mode: bool) {
+        #[cfg(target_os = "windows")]
+        {
+            let theme = if dark_mode { Theme::Dark } else { Theme::Light };
+            for view in self.views.values() {
+                let _ = view.set_theme(theme);
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        let _ = dark_mode;
+    }
+
+    pub fn notify_position_changed(&self) {
+        #[cfg(target_os = "windows")]
+        for (&id, view) in &self.views {
+            if self.last_visible.get(&id).copied() == Some(true) {
+                unsafe {
+                    let _ = view.controller().NotifyParentWindowPositionChanged();
+                }
+            }
+        }
+    }
+
+    pub fn eval_js(&self, tab_id: u64, script: &str) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script(script);
+        }
+    }
+
+    pub fn exit_fullscreen(&self, tab_id: u64) {
+        self.eval_js(
+            tab_id,
+            "try{if(document.fullscreenElement)document.exitFullscreen().catch(()=>{});else if(document.webkitFullscreenElement)document.webkitExitFullscreen();}catch(_){}",
+        );
+    }
+
+    pub fn sync_panes(&mut self, visible_panes: &[(u64, ContentRect)]) {
+        self.sync_panes_with_mode(visible_panes, false);
+    }
+
+    pub fn sync_fullscreen_pane<W: HasWindowHandle>(
+        &mut self,
+        tab_id: u64,
+        parent: &W,
+        fallback: ContentRect,
+    ) {
+        let mut rect = fallback;
+        #[cfg(windows)]
+        if let Ok(wh) = parent.window_handle() {
+            if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+                let hwnd = handle.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+                if !hwnd.is_null() {
+                    unsafe {
+                        use windows_sys::Win32::Foundation::RECT;
+                        use windows_sys::Win32::UI::WindowsAndMessaging::GetClientRect;
+                        let mut rc: RECT = core::mem::zeroed();
+                        if GetClientRect(hwnd, &mut rc) != 0 {
+                            let w = (rc.right - rc.left).max(1);
+                            let h = (rc.bottom - rc.top).max(1);
+                            rect = ContentRect {
+                                x: 0,
+                                y: 0,
+                                width: w,
+                                height: h,
+                            };
+                        }
+                    }
+                }
+            }
+        }
+        #[cfg(not(windows))]
+        let _ = parent;
+
+        self.sync_panes_with_mode(&[(tab_id, rect)], false);
+    }
+
+    pub fn sync_panes_with_mode(
+        &mut self,
+        visible_panes: &[(u64, ContentRect)],
+        is_resizing: bool,
+    ) {
+        let allow_resize = if is_resizing {
+            match self.last_resize_sync {
+                Some(t) if t.elapsed() < std::time::Duration::from_millis(32) => false,
+                _ => {
+                    self.last_resize_sync = Some(std::time::Instant::now());
+                    true
+                }
+            }
+        } else {
+            self.last_resize_sync = None;
+            true
+        };
+
+        for (&id, view) in &self.views {
+            if let Some((_, rect)) = visible_panes.iter().find(|(pid, _)| *pid == id) {
+                let became_visible = self.last_visible.get(&id).copied() != Some(true);
+                if became_visible {
+                    let _ = view.set_visible(true);
+                    #[cfg(target_os = "windows")]
+                    let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
+                    self.last_visible.insert(id, true);
+                }
+                let rect_changed = self.last_rects.get(&id).copied() != Some(*rect);
+                if rect_changed && (allow_resize || became_visible) {
+                    #[cfg(target_os = "windows")]
+                    {
+                        set_bounds_sync(view, *rect);
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let _ = view.set_bounds(to_wry_rect(*rect));
+                    }
+                    self.last_rects.insert(id, *rect);
+                }
+            } else if self.last_visible.get(&id).copied() != Some(false) {
+                let _ = view.set_visible(false);
+                #[cfg(target_os = "windows")]
+                let _ = view.set_memory_usage_level(MemoryUsageLevel::Low);
+                self.last_visible.insert(id, false);
+            }
+        }
+    }
+
+    pub fn unload_tab(&mut self, tab_id: u64) {
+        if let Some(view) = self.views.remove(&tab_id) {
+            if self.private_tabs.remove(&tab_id) {
+                let _ = view.clear_all_browsing_data();
+            }
+        }
+        self.view_context_kind.remove(&tab_id);
+        self.internal_tabs.remove(&tab_id);
+        self.last_rects.remove(&tab_id);
+        self.last_visible.remove(&tab_id);
+        let _ = self.tx.send(EngineEvent::FullScreenChanged {
+            tab_id,
+            active: false,
+        });
+    }
+
+    pub fn close_tab(&mut self, tab_id: u64) {
+        self.unload_tab(tab_id);
+    }
+
+    pub fn pump(&mut self) -> Vec<EngineEvent> {
+        let mut out = Vec::new();
+        while let Ok(ev) = self.rx.try_recv() {
+            match &ev {
+                EngineEvent::LoadStarted { tab_id } => {
+                    if self.internal_tabs.contains(tab_id) {
+                        continue;
+                    }
+                }
+                EngineEvent::UrlChanged { tab_id, url }
+                | EngineEvent::LoadFinished { tab_id, url } => {
+                    if self.internal_tabs.contains(tab_id)
+                        && (url == "about:blank" || url.starts_with("data:"))
+                    {
+                        continue;
+                    }
+                }
+                _ => {}
+            }
+            out.push(ev);
+        }
+        out
+    }
+
+    pub fn shutdown(&mut self) {
+        for tid in self.private_tabs.drain().collect::<Vec<_>>() {
+            if let Some(view) = self.views.remove(&tid) {
+                let _ = view.clear_all_browsing_data();
+            }
+        }
+        self.views.clear();
+        self.view_context_kind.clear();
+        self.internal_tabs.clear();
+        self.last_rects.clear();
+        self.last_visible.clear();
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use vane_core::ExtensionManifest;
+
+    #[test]
+    fn converts_logical_rect_and_clamps_minimum_size() {
+        let r = ContentRect::from_logical(10.0, 20.0, 500.0, 300.0, 1.5);
+        assert_eq!(
+            r,
+            ContentRect {
+                x: 15,
+                y: 30,
+                width: 750,
+                height: 450
+            }
+        );
+        let tiny = ContentRect::from_logical(0.0, 0.0, 0.0, -5.0, 1.0);
+        assert_eq!(tiny.width, 1);
+        assert_eq!(tiny.height, 1);
+    }
+
+    #[test]
+    fn syncs_only_enabled_extensions_into_staging_dir() {
+        let root = std::env::temp_dir().join(format!("vane_stage_v3_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src_on = root.join("src").join("on");
+        let src_off = root.join("src").join("off");
+        let staging = root.join("staging");
+        fs::create_dir_all(&src_on).unwrap();
+        fs::create_dir_all(&src_off).unwrap();
+        fs::write(src_on.join("manifest.json"), "{}").unwrap();
+        fs::write(src_off.join("manifest.json"), "{}").unwrap();
+
+        let mk = |id: &str, path: PathBuf, enabled: bool| LoadedExtension {
+            id: id.to_string(),
+            path,
+            enabled,
+            manifest: ExtensionManifest {
+                manifest_version: 3,
+                name: id.to_string(),
+                version: "1.0".to_string(),
+                description: String::new(),
+                default_locale: None,
+                permissions: vec![],
+                host_permissions: vec![],
+                content_scripts: vec![],
+                background: None,
+                action: None,
+            },
+        };
+        let count =
+            sync_active_extensions_dir(&staging, &[mk("on", src_on, true), mk("off", src_off, false)])
+                .unwrap();
+        assert_eq!(count, 1);
+        assert!(staging.join("on").join("manifest.json").exists());
+        assert!(!staging.join("off").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn collects_live_runtime_process_stats() {
+        let stats = collect_runtime_process_stats();
+        #[cfg(windows)]
+        {
+            assert!(stats.main_pid > 0);
+            assert!(stats.main_ram_mb > 0.0);
+        }
+        #[cfg(not(windows))]
+        let _ = stats;
+    }
+}

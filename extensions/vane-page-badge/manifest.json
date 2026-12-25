@@ -1,0 +1,13 @@
+{
+  "manifest_version": 3,
+  "name": "Vane Page Badge",
+  "version": "1.0.0",
+  "description": "Sample Manifest V3 Chromium extension proving extension routing and content script execution.",
+  "content_scripts": [
+    {
+      "matches": ["https://example.com/*"],
+      "js": ["content.js"],
+      "run_at": "document_idle"
+    }
+  ]
+}

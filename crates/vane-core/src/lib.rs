@@ -1,0 +1,24 @@
+pub mod extensions;
+pub mod model;
+pub mod router;
+pub mod shield;
+pub mod store;
+pub mod url_util;
+
+pub use extensions::{
+    match_chrome_pattern, scan_extensions_dir, ExtensionError, ExtensionManifest,
+    LoadedExtension,
+};
+pub use model::{
+    AccentTheme, AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark, BookmarkFolder,
+    DnsProvider, DownloadEntry, DownloadStatus, HistoryEntry, NewsFeedMode, PaneFocus,
+    SearchEngine, ShieldConfig, SplitViewState, StartupMode, Tab, TabGroup, TabGroupColor,
+    ThemeMode, VEngineBackend,
+};
+pub use router::suspend_idle_tabs;
+pub use shield::ShieldEngine;
+pub use store::{load_state, save_state_atomic, LoadOutcome, STATE_VERSION};
+pub use url_util::{
+    extract_host, is_vane_url, normalize_input_url, normalize_input_url_with_engine,
+    resolve_quick_search_url, short_title_for_url, site_search_label,
+};

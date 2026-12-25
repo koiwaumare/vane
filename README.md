@@ -1,0 +1,47 @@
+# Vane
+
+Lightweight Windows desktop web browser built in Rust on Microsoft Edge WebView2 (Chromium).
+
+## Features (v0.9.0)
+
+- **Vane Aerofoil Monogram & Native Windows Identity:** Startup-grade folded-ribbon geometric `V` logo embedded as a multi-resolution `.ico` (`16`–`256px`) with PE `VERSIONINFO`, `AppUserModelID` (`Vane.Browser.Desktop`), and `WM_SETICON` so Windows Task Manager, Sound Mixer, Taskbar, and Alt-Tab identify Vane natively.
+- **Live Runtime & Library Inspector (`vane://inspector` / `Ctrl+Shift+I`):** Real-time Windows Working Set memory telemetry for the Rust shell and all descendant Chromium processes, architecture differentiators, and a verified audit of every running crate and loaded MV3 extension.
+- **Arc Accent Frame Themes:** 5 unified solid tinted frames (`Cloud`, `Blossom`, `Sage`, `Lavender`, `Paper`) in Light and Dark mode with hue-tinted ink contrast.
+- **Redesigned Sidebar & Tab Groups:** Capsule address bar (`17px` radius), logo-only pinned favorites, collapsible bookmark folders, color-coded **Tab Groups** (create inline, click dot to cycle color, drag tabs into groups, collapse/expand, group actions in tab menu), **Downloads** dock button with live indicator, and top 3-dot window drag strip.
+- **Collapsed `40px` Rail:** Responsive Min / Max / Close controls, instant synchronous drag on the middle 3-dot grip pill (double-click to maximize/restore), compact media/PiP control, and lower `...` transparent rounded popup.
+- **Media Pipe & Picture-in-Picture:** Expanded bottom media card with Prev / Play-Pause / Next / **PiP** (`Alt+P`) / Mute controls and a slim interactive progress seek bar.
+- **Unified Transparent Floating Pills & Popovers:** Per-pixel transparent viewports with `DWMNCRP_DISABLED` and 2-layer downward offset drop shadows across `Vane Search` (hover address bar), `Vane Quick Search` (`Ctrl+Space` with clickable `Esc` chip), `Vane Context`, `Vane Tab Actions`, `Vane History`, `Vane Downloads`, `Vane Plugins`, `Vane Menu`, and `Vane Status`.
+- **Redesigned History & Downloads + Notification Bar:** Chronological date-grouped `vane://history` with live search, time-range pills, inline clear confirmation, per-row open/delete; full `vane://downloads` with file-type icons, sizes, status filters, **Open**, **Show in Folder**, and **Open Folder**; plus a floating bottom-right **Download Notification Bar**.
+- **Multitasking Drag-to-Split:** Drag a tab onto the active webpage to blur it and drop into the **Left Half** or **Right Half**; resize panes with the `14px` center divider (`double-click` resets `50/50`) without `SWP_NOCOPYBITS` black flashes.
+- **Multi-Process Chromium Engine (WebView2):** Strict `--site-per-process` site isolation, sandboxed per-site renderers, GPU rasterization, QUIC/HTTP3, Document Picture-in-Picture, unpacked Chromium MV2/MV3 extensions (uBlock Origin Lite default), Vane Shield, idle tab auto-sleep, DevTools (`F12`), and atomic session persistence.
+
+## Shortcuts
+
+| Shortcut | Action |
+| --- | --- |
+| `Ctrl+Space` | Universal / active-site Quick Search launcher |
+| `Ctrl+S` | Toggle sidebar |
+| `Ctrl+K` / `Ctrl+L` | Focus floating / sidebar address bar |
+| `Ctrl+T` / `Ctrl+Shift+T` / `Ctrl+W` | New tab / Reopen closed / Close tab |
+| `Ctrl+Shift+N` | New Private tab |
+| `Ctrl+R` / `F5` | Reload tab |
+| `Alt+P` | Toggle Picture-in-Picture |
+| `Ctrl+H` / `Ctrl+Shift+H` | History popover / Full History tab |
+| `Ctrl+J` | Downloads popover |
+| `Ctrl+,` | Settings window |
+| `Ctrl+Shift+E` | Plugins popover |
+| `Ctrl+\` | Toggle Split View |
+| `Ctrl+=` / `Ctrl+-` / `Ctrl+0` | Zoom in / out / reset |
+| `F11` | Maximize / Restore |
+| `F12` | Developer Tools |
+
+## Standalone App
+
+Built release executable: `dist\Vane\Vane.exe` (keep `dist\Vane\extensions\` alongside it).
+
+## Development
+
+```powershell
+cargo test --workspace
+cargo build --release -p vane-app
+```

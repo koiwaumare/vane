@@ -1,0 +1,7 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 256 256" width="256" height="256" role="img" aria-labelledby="title">
+  <title id="title">Vane — App Icon</title>
+  <rect x="10" y="10" width="236" height="236" rx="54" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="4"/>
+  <path fill="#2563EB" d="M 52 62.00 L 90 62.00 L 147 160.73 L 128 193.64 Z"/>
+  <path fill="#151D33" d="M 128 127.82 L 147 94.91 L 185 94.91 L 147 160.73 Z"/>
+  <path fill="#F25C43" d="M 166 62.00 L 204 62.00 L 185 94.91 L 147 94.91 Z"/>
+</svg>
