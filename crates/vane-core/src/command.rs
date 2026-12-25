@@ -51,7 +51,7 @@ pub const FALLBACK_FX_RATES_USD: &[(&str, f64)] = &[
 
 pub fn evaluate_command(query: &str, fx_rates_usd: &[(String, f64)]) -> Option<CommandAnswer> {
     let trimmed = query.trim();
-    if trimmed.is_empty() || trimmed.len() > 160 {
+    if trimmed.is_empty() || trimmed.len() > 200 {
         return None;
     }
     if trimmed.starts_with("http://")
@@ -60,17 +60,132 @@ pub fn evaluate_command(query: &str, fx_rates_usd: &[(String, f64)]) -> Option<C
     {
         return None;
     }
+    let cleaned = strip_natural_wrappers(trimmed);
+    if cleaned.is_empty() {
+        return None;
+    }
 
-    if let Some(ans) = eval_currency(trimmed, fx_rates_usd) {
+    if let Some(ans) = eval_currency(&cleaned, fx_rates_usd) {
         return Some(ans);
     }
-    if let Some(ans) = eval_unit(trimmed) {
+    if let Some(ans) = eval_unit(&cleaned) {
         return Some(ans);
     }
-    if let Some(ans) = eval_percent_phrase(trimmed) {
+    if let Some(ans) = eval_percent_phrase(&cleaned) {
         return Some(ans);
     }
-    eval_math_expression(trimmed)
+    eval_math_expression(&cleaned)
+}
+
+fn strip_natural_wrappers(input: &str) -> String {
+    let mut s = input.trim().trim_end_matches(['?', '!', '.']).trim().to_string();
+    let prefixes = [
+        "how much is ",
+        "how much are ",
+        "how many is ",
+        "how many ",
+        "what is the value of ",
+        "what is ",
+        "what's ",
+        "whats ",
+        "calculate ",
+        "calc ",
+        "convert ",
+        "berapa harga ",
+        "berapa nilai ",
+        "berapa ",
+        "hitung ",
+        "konversi ",
+        "tukar ",
+        "ubah ",
+        "please ",
+    ];
+    let lower = s.to_ascii_lowercase();
+    for p in prefixes {
+        if lower.starts_with(p) {
+            s = s[p.len()..].trim().to_string();
+            break;
+        }
+    }
+    let suffixes = [
+        " how much",
+        " how",
+        " please",
+        " berapa",
+        " dong",
+        " ya",
+        " now",
+        " today",
+        " right now",
+        " =",
+    ];
+    loop {
+        let low = s.to_ascii_lowercase();
+        let mut stripped = false;
+        for sf in suffixes {
+            if low.ends_with(sf) {
+                s = s[..s.len() - sf.len()].trim().to_string();
+                stripped = true;
+                break;
+            }
+        }
+        if !stripped {
+            break;
+        }
+    }
+    s.trim_end_matches(['?', '!', '=', ',']).trim().to_string()
+}
+
+fn magnitude_multiplier(word: &str) -> Option<f64> {
+    match word.trim().to_ascii_lowercase().as_str() {
+        "ratus" | "hundred" | "hundreds" => Some(100.0),
+        "ribu" | "rb" | "ribuan" | "thousand" | "thousands" | "k" | "grand" => Some(1_000.0),
+        "lakh" | "lakhs" => Some(100_000.0),
+        "juta" | "jt" | "jutaan" | "million" | "millions" | "m" | "mil" => Some(1_000_000.0),
+        "crore" | "crores" => Some(10_000_000.0),
+        "miliar" | "milyar" | "billion" | "billions" | "b" | "bn" => Some(1_000_000_000.0),
+        "triliun" | "trillion" | "trillions" | "t" | "tn" => Some(1_000_000_000_000.0),
+        _ => None,
+    }
+}
+
+fn parse_human_number(raw: &str) -> Option<f64> {
+    let tokens: Vec<&str> = raw.split_whitespace().collect();
+    if tokens.is_empty() {
+        return None;
+    }
+    let first = tokens[0].replace(',', "").replace('_', "");
+    let (base, mut mult) = if let Ok(v) = first.parse::<f64>() {
+        (v, 1.0)
+    } else {
+        // Check attached magnitude suffix like "100k", "2.5jt", "10ribu"
+        let mut split = 0usize;
+        for (i, ch) in first.char_indices() {
+            if ch.is_ascii_digit() || ch == '.' || (i == 0 && ch == '-') {
+                split = i + ch.len_utf8();
+            } else {
+                break;
+            }
+        }
+        if split == 0 || split >= first.len() {
+            return None;
+        }
+        let v = first[..split].parse::<f64>().ok()?;
+        let suf = &first[split..];
+        let m = magnitude_multiplier(suf)?;
+        (v, m)
+    };
+    if tokens.len() >= 2 {
+        if let Some(m) = magnitude_multiplier(tokens[1]) {
+            mult *= m;
+        } else {
+            return None;
+        }
+    }
+    if tokens.len() > 2 {
+        return None;
+    }
+    Some(base * mult)
 }
 
 fn format_number(val: f64, max_decimals: usize) -> String {
@@ -187,8 +302,25 @@ fn lookup_fx_rate(code: &str, live: &[(String, f64)]) -> Option<(f64, bool)> {
         .map(|(_, r)| (*r, false))
 }
 
-fn parse_amount_with_optional_prefix(s: &str) -> Option<(f64, Option<&'static str>)> {
-    let trimmed = s.trim();
+fn split_conversion_phrase(input: &str) -> Option<(&str, &str)> {
+    let lower = input.to_ascii_lowercase();
+    for sep in [
+        " to ", " in ", " into ", " ke ", " jadi ", " dalam ", " menjadi ", " -> ", " = ",
+    ] {
+        if let Some(idx) = lower.find(sep) {
+            let lhs = input[..idx].trim();
+            let rhs = input[idx + sep.len()..].trim();
+            if !lhs.is_empty() && !rhs.is_empty() {
+                return Some((lhs, rhs));
+            }
+        }
+    }
+    None
+}
+
+fn split_value_and_unit(lhs: &str) -> Option<(f64, String)> {
+    let trimmed = lhs.trim();
+    // Handle currency symbol prefixes like "$100k", "Rp 100 ribu", "€2.5 million"
     let prefixes = [
         ("hk$", "HKD"),
         ("nt$", "TWD"),
@@ -210,37 +342,13 @@ fn parse_amount_with_optional_prefix(s: &str) -> Option<(f64, Option<&'static st
     let lower = trimmed.to_ascii_lowercase();
     for (p, code) in prefixes {
         if lower.starts_with(p) {
-            let num_str = trimmed[p.len()..].trim().replace(',', "");
-            if let Ok(v) = num_str.parse::<f64>() {
-                return Some((v, Some(code)));
+            let rest = trimmed[p.len()..].trim();
+            if let Some(val) = parse_human_number(rest) {
+                return Some((val, code.to_string()));
             }
         }
     }
-    let clean = trimmed.replace(',', "").replace('_', "");
-    let v = clean.parse::<f64>().ok()?;
-    Some((v, None))
-}
-
-fn split_conversion_phrase(input: &str) -> Option<(&str, &str)> {
-    let lower = input.to_ascii_lowercase();
-    for sep in [" to ", " in ", " into ", " -> ", " = "] {
-        if let Some(idx) = lower.find(sep) {
-            let lhs = input[..idx].trim();
-            let rhs = input[idx + sep.len()..].trim();
-            if !lhs.is_empty() && !rhs.is_empty() {
-                return Some((lhs, rhs));
-            }
-        }
-    }
-    None
-}
-
-fn split_value_and_unit(lhs: &str) -> Option<(f64, String)> {
-    let trimmed = lhs.trim();
-    if let Some((num, Some(code))) = parse_amount_with_optional_prefix(trimmed) {
-        return Some((num, code.to_string()));
-    }
-    // Find split between numeric prefix (with optional sign/decimal/commas) and unit suffix
+    // Find split between numeric prefix (with optional sign/decimal/commas) and suffix words
     let mut split_at = 0usize;
     for (i, ch) in trimmed.char_indices() {
         if ch.is_ascii_digit() || ch == '.' || ch == ',' || ch == '_' || (i == 0 && ch == '-') {
@@ -253,12 +361,43 @@ fn split_value_and_unit(lhs: &str) -> Option<(f64, String)> {
         return None;
     }
     let num_part = trimmed[..split_at].replace(',', "").replace('_', "");
-    let unit_part = trimmed[split_at..].trim();
-    if unit_part.is_empty() {
+    let rest = trimmed[split_at..].trim();
+    if rest.is_empty() {
         return None;
     }
-    let val = num_part.parse::<f64>().ok()?;
-    Some((val, unit_part.to_string()))
+    let mut val = num_part.parse::<f64>().ok()?;
+    let parts: Vec<&str> = rest.split_whitespace().collect();
+    if parts.len() >= 2 {
+        if let Some(mult) = magnitude_multiplier(parts[0]) {
+            val *= mult;
+            let unit_part = parts[1..].join(" ");
+            return Some((val, unit_part));
+        }
+    }
+    // Attached magnitude like "100k usd" or "2.5jt idr"
+    if parts.len() == 2 {
+        if let Some(mult) = magnitude_multiplier(parts[0]) {
+            return Some((val * mult, parts[1].to_string()));
+        }
+    }
+    if parts.len() == 1 {
+        let single = parts[0];
+        let low_single = single.to_ascii_lowercase();
+        for (suf, mult) in [
+            ("ribu", 1_000.0),
+            ("rb", 1_000.0),
+            ("juta", 1_000_000.0),
+            ("jt", 1_000_000.0),
+            ("k", 1_000.0),
+        ] {
+            if let Some(unit) = low_single.strip_prefix(suf) {
+                if normalize_currency_code(unit).is_some() {
+                    return Some((val * mult, unit.to_string()));
+                }
+            }
+        }
+    }
+    Some((val, rest.to_string()))
 }
 
 fn eval_currency(input: &str, live_rates: &[(String, f64)]) -> Option<CommandAnswer> {
@@ -406,26 +545,33 @@ fn eval_unit(input: &str) -> Option<CommandAnswer> {
 
 fn eval_percent_phrase(input: &str) -> Option<CommandAnswer> {
     let lower = input.to_ascii_lowercase();
-    // "20% of 450" or "20 percent of 450"
-    if let Some((left, right)) = lower.split_once(" of ") {
-        let pct_str = left
-            .trim()
-            .trim_end_matches("percent")
-            .trim_end_matches('%')
-            .trim()
-            .replace(',', "");
-        if left.contains('%') || left.contains("percent") {
-            let pct = pct_str.parse::<f64>().ok()?;
-            let base = right.trim().replace(',', "").parse::<f64>().ok()?;
-            let val = (pct / 100.0) * base;
-            let result = format_number(val, 4);
-            let copy_value = format_plain(val, 4);
-            return Some(CommandAnswer {
-                subtitle: format!("{}% of {} = {result}", format_plain(pct, 2), format_number(base, 4)),
-                result,
-                kind: CommandKind::Math,
-                copy_value,
-            });
+    // "20% of 450", "25% of 1.5 juta", or "20% dari 100 ribu"
+    for kw in [" of ", " dari "] {
+        if let Some((left, right)) = lower.split_once(kw) {
+            let pct_str = left
+                .trim()
+                .trim_end_matches("percent")
+                .trim_end_matches("persen")
+                .trim_end_matches('%')
+                .trim()
+                .replace(',', "");
+            if left.contains('%') || left.contains("percent") || left.contains("persen") {
+                let pct = pct_str.parse::<f64>().ok()?;
+                let base = parse_human_number(right.trim())?;
+                let val = (pct / 100.0) * base;
+                let result = format_number(val, 4);
+                let copy_value = format_plain(val, 4);
+                return Some(CommandAnswer {
+                    subtitle: format!(
+                        "{}% of {} = {result}",
+                        format_plain(pct, 2),
+                        format_number(base, 4)
+                    ),
+                    result,
+                    kind: CommandKind::Math,
+                    copy_value,
+                });
+            }
         }
     }
     // "1200 + 15%" or "1200 - 15%"
@@ -758,5 +904,22 @@ mod tests {
 
         let fx_sym = evaluate_command("$50 in idr", &live).unwrap();
         assert_eq!(fx_sym.copy_value, "800000");
+
+        // Natural language English & Indonesian phrases
+        let nl1 = evaluate_command("100 ribu idr to usd how?", &live).unwrap();
+        assert_eq!(nl1.kind, CommandKind::Currency);
+        assert_eq!(nl1.copy_value, "6.25");
+
+        let nl2 = evaluate_command("100 thousand usd to idr how?", &live).unwrap();
+        assert_eq!(nl2.copy_value, "1600000000");
+
+        let nl3 = evaluate_command("2.5 juta rupiah ke usd", &live).unwrap();
+        assert_eq!(nl3.copy_value, "156.25");
+
+        let nl4 = evaluate_command("how much is 50k usd in eur?", &live).unwrap();
+        assert_eq!(nl4.copy_value, "45000");
+
+        let nl5 = evaluate_command("what is 25% of 1.5 juta", &live).unwrap();
+        assert_eq!(nl5.copy_value, "375000");
     }
 }

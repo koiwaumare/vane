@@ -336,13 +336,23 @@ fn fetch_feeds(region: &str, category: &str) -> Vec<NewsItem> {
     with_img
 }
 
-/// Fetches 6 real high-resolution scenic photography wallpapers from Bing's daily archive.
+/// Fetches up to 12 real high-resolution scenic photography wallpapers from Bing's daily archive.
 pub fn fetch_bing_wallpapers() -> Vec<WallpaperPhoto> {
-    let raw = http_get_https(
-        "www.bing.com",
-        "/HPImageArchive.aspx?format=js&idx=0&n=6&mkt=en-US",
-    );
-    parse_bing_wallpapers_json(&raw)
+    let mut seen = HashSet::new();
+    let mut out = Vec::new();
+    for path in [
+        "/HPImageArchive.aspx?format=js&idx=0&n=8&mkt=en-US",
+        "/HPImageArchive.aspx?format=js&idx=7&n=6&mkt=en-US",
+    ] {
+        let raw = http_get_https("www.bing.com", path);
+        for photo in parse_bing_wallpapers_json(&raw) {
+            if seen.insert(photo.url.clone()) {
+                out.push(photo);
+            }
+        }
+    }
+    out.truncate(12);
+    out
 }
 
 pub fn parse_bing_wallpapers_json(raw: &str) -> Vec<WallpaperPhoto> {

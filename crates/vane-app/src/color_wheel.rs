@@ -244,3 +244,76 @@ pub fn show_hsv_color_wheel(
         None
     }
 }
+
+/// Interactive RGB channel sliders (0-255) + editable `#RRGGBB` Hex field.
+/// Returns `Some("#RRGGBB")` when any value changes.
+pub fn show_rgb_hex_editor(
+    ui: &mut egui::Ui,
+    id_salt: &str,
+    current: Color32,
+    p: crate::theme::Palette,
+) -> Option<String> {
+    let mut r = current.r();
+    let mut g = current.g();
+    let mut b = current.b();
+    let mut changed = false;
+
+    ui.vertical(|ui| {
+        ui.spacing_mut().item_spacing.y = 5.0;
+        for (lbl, val, tint) in [
+            ("R", &mut r, Color32::from_rgb(0xE0, 0x3E, 0x3E)),
+            ("G", &mut g, Color32::from_rgb(0x22, 0x9A, 0x5B)),
+            ("B", &mut b, Color32::from_rgb(0x25, 0x63, 0xEB)),
+        ] {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new(lbl).strong().size(11.5).color(tint));
+                let mut vf = *val as f32;
+                ui.style_mut().spacing.slider_width = 128.0;
+                if ui
+                    .add(egui::Slider::new(&mut vf, 0.0..=255.0).step_by(1.0).show_value(false))
+                    .changed()
+                {
+                    *val = vf.round().clamp(0.0, 255.0) as u8;
+                    changed = true;
+                }
+                if ui
+                    .add(egui::DragValue::new(val).range(0..=255).speed(1.0))
+                    .changed()
+                {
+                    changed = true;
+                }
+            });
+        }
+        // Hex text input synced with live color
+        let hex_id = ui.id().with((id_salt, "hex_buf"));
+        let mut hex_buf: String = ui
+            .ctx()
+            .data(|d| d.get_temp(hex_id))
+            .unwrap_or_else(|| color_to_hex(current));
+        if !changed && !ui.ctx().wants_keyboard_input() {
+            hex_buf = color_to_hex(current);
+        }
+        ui.horizontal(|ui| {
+            ui.label(egui::RichText::new("HEX").size(11.0).color(p.ink_muted));
+            let resp = ui.add_sized(
+                [84.0, 24.0],
+                egui::TextEdit::singleline(&mut hex_buf).font(egui::FontId::monospace(11.5)),
+            );
+            if resp.changed() {
+                if let Some([rr, gg, bb]) = crate::theme::parse_hex_rgb(&hex_buf) {
+                    r = rr;
+                    g = gg;
+                    b = bb;
+                    changed = true;
+                }
+            }
+            ui.ctx().data_mut(|d| d.insert_temp(hex_id, hex_buf));
+        });
+    });
+
+    if changed {
+        Some(color_to_hex(Color32::from_rgb(r, g, b)))
+    } else {
+        None
+    }
+}

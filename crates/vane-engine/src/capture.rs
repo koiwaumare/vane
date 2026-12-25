@@ -235,6 +235,13 @@ pub fn copy_rgba_to_windows_clipboard(
     }
 }
 
+pub fn copy_png_base64_to_clipboard(b64: &str) -> Result<(), String> {
+    let bytes = crate::pdf::decode_base64(b64).ok_or_else(|| "Invalid PNG base64.".to_string())?;
+    let img = image::load_from_memory(&bytes).map_err(|e| format!("PNG decode failed: {e}"))?;
+    let rgba = img.to_rgba8();
+    copy_rgba_to_windows_clipboard(rgba.as_raw(), rgba.width(), rgba.height())
+}
+
 pub fn encode_base64(input: &[u8]) -> String {
     const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
     let mut out = String::with_capacity((input.len() + 2) / 3 * 4);

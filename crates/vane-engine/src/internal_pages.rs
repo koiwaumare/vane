@@ -276,10 +276,88 @@ html[data-theme="dark"] .newtab-wrap {{
 }}
 .newtab-inner {{
   width: 100%;
-  max-width: 700px;
+  max-width: 720px;
   display: flex;
   flex-direction: column;
   align-items: center;
+  position: relative;
+  z-index: 2;
+  animation: ntEnter 320ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}}
+.newtab-wide {{
+  width: 100%;
+  max-width: min(1360px, 94vw);
+  margin: 0 auto;
+  position: relative;
+  z-index: 2;
+  animation: ntEnter 380ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}}
+@keyframes ntEnter {{
+  from {{ opacity: 0; transform: translateY(10px); }}
+  to {{ opacity: 1; transform: translateY(0); }}
+}}
+@media (prefers-reduced-motion: reduce) {{
+  .newtab-inner, .newtab-wide {{ animation: none !important; }}
+  * {{ transition-duration: 0.01ms !important; }}
+}}
+.nt-search-wrap {{
+  width: 100%;
+  position: relative;
+  z-index: 20;
+}}
+.nt-dropdown {{
+  position: absolute;
+  top: calc(100% + 8px);
+  left: 0;
+  right: 0;
+  background: var(--nt-tile);
+  border: 1px solid var(--nt-line);
+  border-radius: 16px;
+  box-shadow: 0 18px 42px rgba(10, 14, 24, 0.18);
+  padding: 6px;
+  display: none;
+  flex-direction: column;
+  gap: 2px;
+  z-index: 40;
+}}
+.nt-dropdown.open {{
+  display: flex;
+  animation: ntEnter 140ms cubic-bezier(0.22, 1, 0.36, 1) both;
+}}
+.nt-sug-cmd {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding: 10px 14px;
+  border-radius: 12px;
+  background: var(--accent-soft);
+  border: 1px solid var(--accent);
+  cursor: pointer;
+  margin-bottom: 4px;
+}}
+.nt-sug-row {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  width: 100%;
+  border: 0;
+  background: transparent;
+  color: var(--nt-ink);
+  border-radius: 10px;
+  padding: 8px 12px;
+  font-size: 13px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 100ms ease;
+}}
+.nt-sug-row:hover, .nt-sug-row.sel {{
+  background: var(--surface);
+}}
+.nt-sug-sub {{
+  font-size: 11px;
+  color: var(--nt-muted);
+  white-space: nowrap;
 }}
 .brand-stack {{
   display: flex;
@@ -649,10 +727,16 @@ html[data-theme="dark"] .sf-row {{
 }}
 .news-grid {{
   display: grid;
-  grid-template-columns: repeat(2, minmax(0, 1fr));
-  gap: 12px;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 14px;
 }}
-@media (max-width: 620px) {{
+@media (max-width: 1180px) {{
+  .news-grid {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
+}}
+@media (max-width: 860px) {{
+  .news-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+}}
+@media (max-width: 560px) {{
   .news-grid {{ grid-template-columns: 1fr; }}
 }}
 .news-card {{
@@ -984,12 +1068,51 @@ html[data-theme="dark"] .sf-row {{
   background-position: center;
   background-attachment: fixed;
 }}
-.newtab-wrap.has-wp .safari-section-title {{
-  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+.newtab-wrap.has-wp::before {{
+  content: "";
+  position: fixed;
+  inset: 0;
+  background: linear-gradient(180deg, rgba(10, 14, 22, 0.44) 0%, rgba(10, 14, 22, 0.24) 38%, rgba(10, 14, 22, 0.64) 100%);
+  pointer-events: none;
+  z-index: 1;
 }}
+.newtab-wrap.has-wp .safari-section-title,
+.newtab-wrap.has-wp .fav-label,
+.newtab-wrap.has-wp .wordmark,
 .newtab-wrap.has-wp .quiet-link {{
-  color: var(--nt-ink);
-  opacity: 0.85;
+  color: #FFFFFF !important;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.58);
+  opacity: 0.96;
+}}
+.newtab-wrap.has-wp .quiet-footer {{
+  position: relative;
+  z-index: 2;
+}}
+.newtab-wrap.has-wp .seg-btn,
+.newtab-wrap.has-wp .news-region-sel,
+.newtab-wrap.has-wp .sf-seg,
+.newtab-wrap.has-wp .customize-btn {{
+  background: rgba(255, 255, 255, 0.94);
+  color: #141821;
+  border-color: rgba(255, 255, 255, 0.65);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+}}
+html[data-theme="dark"] .newtab-wrap.has-wp .seg-btn,
+html[data-theme="dark"] .newtab-wrap.has-wp .news-region-sel,
+html[data-theme="dark"] .newtab-wrap.has-wp .sf-seg,
+html[data-theme="dark"] .newtab-wrap.has-wp .customize-btn {{
+  background: rgba(28, 30, 38, 0.92);
+  color: #F5F5F7;
+  border-color: rgba(255, 255, 255, 0.18);
+}}
+.newtab-wrap.has-wp .seg-btn.active,
+.newtab-wrap.has-wp .sf-seg button.active {{
+  background: var(--accent) !important;
+  color: #FFFFFF !important;
+  border-color: var(--accent) !important;
+}}
+.newtab-wrap.has-wp .sf-seg button {{
+  color: inherit;
 }}
 .cust-row {{
   display: flex;
@@ -1566,7 +1689,80 @@ button.row:hover {{
           return r.getAttribute("data-key") === row.getAttribute("data-key");
         }}) : null;
         if (rawMatch) rawMatch.remove();
-        applyHistoryGrouping();
+        // Live Start Page Search suggestions dropdown (powered by Vane Command + History + Web Suggest)
+  const ntInput = document.getElementById("vane-search-input");
+  const ntDrop = document.getElementById("vane-nt-dropdown");
+  if (ntInput && ntDrop) {{
+    let sugTimer = null;
+    let selIdx = -1;
+    ntInput.addEventListener("input", function() {{
+      const q = ntInput.value.trim();
+      selIdx = -1;
+      clearTimeout(sugTimer);
+      if (!q) {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:"); }}, 60);
+      }} else {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
+      }}
+    }});
+    ntInput.addEventListener("focus", function() {{
+      post("vane_nt_suggest:" + ntInput.value.trim());
+    }});
+    ntInput.addEventListener("keydown", function(ev) {{
+      const rows = Array.from(ntDrop.querySelectorAll(".nt-sug-row"));
+      if (ev.key === "Escape") {{ ntDrop.classList.remove("open"); selIdx = -1; }}
+      else if (ev.key === "ArrowDown" && rows.length) {{
+        ev.preventDefault();
+        selIdx = (selIdx + 1) % rows.length;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "ArrowUp" && rows.length) {{
+        ev.preventDefault();
+        selIdx = selIdx <= 0 ? rows.length - 1 : selIdx - 1;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "Enter" && selIdx >= 0 && rows[selIdx]) {{
+        ev.preventDefault();
+        rows[selIdx].click();
+      }}
+    }});
+    document.addEventListener("click", function(ev) {{
+      if (!ntDrop.contains(ev.target) && ev.target !== ntInput) {{
+        ntDrop.classList.remove("open");
+      }}
+    }});
+    window.__vaneShowNewtabSuggestions = function(payload) {{
+      try {{
+        const data = typeof payload === "string" ? JSON.parse(payload) : payload;
+        ntDrop.innerHTML = "";
+        let count = 0;
+        if (data.answer && data.answer.result) {{
+          const cmd = document.createElement("div");
+          cmd.className = "nt-sug-cmd";
+          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.addEventListener("click", function() {{
+            if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
+            ntDrop.classList.remove("open");
+          }});
+          ntDrop.appendChild(cmd);
+          count++;
+        }}
+        (data.items || []).forEach(function(item) {{
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "nt-sug-row";
+          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          b.addEventListener("click", function() {{
+            ntDrop.classList.remove("open");
+            if (item.url) post("vane_nav:" + item.url);
+            else if (item.query) post("vane_search:" + item.query);
+          }});
+          ntDrop.appendChild(b);
+          count++;
+        }});
+        ntDrop.classList.toggle("open", count > 0);
+      }} catch(_){{}}
+    }};
+  }}
+  applyHistoryGrouping();
       }}
       post("vane_cmd:" + cmd);
       return;
@@ -1584,7 +1780,80 @@ button.row:hover {{
       document.querySelectorAll("[data-hist-range]").forEach(function(b) {{
         b.classList.toggle("active", b === rngBtn);
       }});
-      applyHistoryGrouping();
+      // Live Start Page Search suggestions dropdown (powered by Vane Command + History + Web Suggest)
+  const ntInput = document.getElementById("vane-search-input");
+  const ntDrop = document.getElementById("vane-nt-dropdown");
+  if (ntInput && ntDrop) {{
+    let sugTimer = null;
+    let selIdx = -1;
+    ntInput.addEventListener("input", function() {{
+      const q = ntInput.value.trim();
+      selIdx = -1;
+      clearTimeout(sugTimer);
+      if (!q) {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:"); }}, 60);
+      }} else {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
+      }}
+    }});
+    ntInput.addEventListener("focus", function() {{
+      post("vane_nt_suggest:" + ntInput.value.trim());
+    }});
+    ntInput.addEventListener("keydown", function(ev) {{
+      const rows = Array.from(ntDrop.querySelectorAll(".nt-sug-row"));
+      if (ev.key === "Escape") {{ ntDrop.classList.remove("open"); selIdx = -1; }}
+      else if (ev.key === "ArrowDown" && rows.length) {{
+        ev.preventDefault();
+        selIdx = (selIdx + 1) % rows.length;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "ArrowUp" && rows.length) {{
+        ev.preventDefault();
+        selIdx = selIdx <= 0 ? rows.length - 1 : selIdx - 1;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "Enter" && selIdx >= 0 && rows[selIdx]) {{
+        ev.preventDefault();
+        rows[selIdx].click();
+      }}
+    }});
+    document.addEventListener("click", function(ev) {{
+      if (!ntDrop.contains(ev.target) && ev.target !== ntInput) {{
+        ntDrop.classList.remove("open");
+      }}
+    }});
+    window.__vaneShowNewtabSuggestions = function(payload) {{
+      try {{
+        const data = typeof payload === "string" ? JSON.parse(payload) : payload;
+        ntDrop.innerHTML = "";
+        let count = 0;
+        if (data.answer && data.answer.result) {{
+          const cmd = document.createElement("div");
+          cmd.className = "nt-sug-cmd";
+          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.addEventListener("click", function() {{
+            if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
+            ntDrop.classList.remove("open");
+          }});
+          ntDrop.appendChild(cmd);
+          count++;
+        }}
+        (data.items || []).forEach(function(item) {{
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "nt-sug-row";
+          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          b.addEventListener("click", function() {{
+            ntDrop.classList.remove("open");
+            if (item.url) post("vane_nav:" + item.url);
+            else if (item.query) post("vane_search:" + item.query);
+          }});
+          ntDrop.appendChild(b);
+          count++;
+        }});
+        ntDrop.classList.toggle("open", count > 0);
+      }} catch(_){{}}
+    }};
+  }}
+  applyHistoryGrouping();
       return;
     }}
     const dlBtn = ev.target.closest("[data-dl-filter]");
@@ -1601,7 +1870,80 @@ button.row:hover {{
   if (histFilter) {{
     histFilter.addEventListener("input", function() {{
       if (histGroupRoot) {{
-        applyHistoryGrouping();
+        // Live Start Page Search suggestions dropdown (powered by Vane Command + History + Web Suggest)
+  const ntInput = document.getElementById("vane-search-input");
+  const ntDrop = document.getElementById("vane-nt-dropdown");
+  if (ntInput && ntDrop) {{
+    let sugTimer = null;
+    let selIdx = -1;
+    ntInput.addEventListener("input", function() {{
+      const q = ntInput.value.trim();
+      selIdx = -1;
+      clearTimeout(sugTimer);
+      if (!q) {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:"); }}, 60);
+      }} else {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
+      }}
+    }});
+    ntInput.addEventListener("focus", function() {{
+      post("vane_nt_suggest:" + ntInput.value.trim());
+    }});
+    ntInput.addEventListener("keydown", function(ev) {{
+      const rows = Array.from(ntDrop.querySelectorAll(".nt-sug-row"));
+      if (ev.key === "Escape") {{ ntDrop.classList.remove("open"); selIdx = -1; }}
+      else if (ev.key === "ArrowDown" && rows.length) {{
+        ev.preventDefault();
+        selIdx = (selIdx + 1) % rows.length;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "ArrowUp" && rows.length) {{
+        ev.preventDefault();
+        selIdx = selIdx <= 0 ? rows.length - 1 : selIdx - 1;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "Enter" && selIdx >= 0 && rows[selIdx]) {{
+        ev.preventDefault();
+        rows[selIdx].click();
+      }}
+    }});
+    document.addEventListener("click", function(ev) {{
+      if (!ntDrop.contains(ev.target) && ev.target !== ntInput) {{
+        ntDrop.classList.remove("open");
+      }}
+    }});
+    window.__vaneShowNewtabSuggestions = function(payload) {{
+      try {{
+        const data = typeof payload === "string" ? JSON.parse(payload) : payload;
+        ntDrop.innerHTML = "";
+        let count = 0;
+        if (data.answer && data.answer.result) {{
+          const cmd = document.createElement("div");
+          cmd.className = "nt-sug-cmd";
+          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.addEventListener("click", function() {{
+            if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
+            ntDrop.classList.remove("open");
+          }});
+          ntDrop.appendChild(cmd);
+          count++;
+        }}
+        (data.items || []).forEach(function(item) {{
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "nt-sug-row";
+          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          b.addEventListener("click", function() {{
+            ntDrop.classList.remove("open");
+            if (item.url) post("vane_nav:" + item.url);
+            else if (item.query) post("vane_search:" + item.query);
+          }});
+          ntDrop.appendChild(b);
+          count++;
+        }});
+        ntDrop.classList.toggle("open", count > 0);
+      }} catch(_){{}}
+    }};
+  }}
+  applyHistoryGrouping();
       }} else {{
         applyDownloadFilter();
       }}
@@ -1680,6 +2022,79 @@ button.row:hover {{
     if (slides.length > 1) {{
       setInterval(function() {{ if (!paused) showSlide(idx + 1); }}, 7000);
     }}
+  }}
+  // Live Start Page Search suggestions dropdown (powered by Vane Command + History + Web Suggest)
+  const ntInput = document.getElementById("vane-search-input");
+  const ntDrop = document.getElementById("vane-nt-dropdown");
+  if (ntInput && ntDrop) {{
+    let sugTimer = null;
+    let selIdx = -1;
+    ntInput.addEventListener("input", function() {{
+      const q = ntInput.value.trim();
+      selIdx = -1;
+      clearTimeout(sugTimer);
+      if (!q) {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:"); }}, 60);
+      }} else {{
+        sugTimer = setTimeout(function() {{ post("vane_nt_suggest:" + q); }}, 90);
+      }}
+    }});
+    ntInput.addEventListener("focus", function() {{
+      post("vane_nt_suggest:" + ntInput.value.trim());
+    }});
+    ntInput.addEventListener("keydown", function(ev) {{
+      const rows = Array.from(ntDrop.querySelectorAll(".nt-sug-row"));
+      if (ev.key === "Escape") {{ ntDrop.classList.remove("open"); selIdx = -1; }}
+      else if (ev.key === "ArrowDown" && rows.length) {{
+        ev.preventDefault();
+        selIdx = (selIdx + 1) % rows.length;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "ArrowUp" && rows.length) {{
+        ev.preventDefault();
+        selIdx = selIdx <= 0 ? rows.length - 1 : selIdx - 1;
+        rows.forEach(function(r, i) {{ r.classList.toggle("sel", i === selIdx); }});
+      }} else if (ev.key === "Enter" && selIdx >= 0 && rows[selIdx]) {{
+        ev.preventDefault();
+        rows[selIdx].click();
+      }}
+    }});
+    document.addEventListener("click", function(ev) {{
+      if (!ntDrop.contains(ev.target) && ev.target !== ntInput) {{
+        ntDrop.classList.remove("open");
+      }}
+    }});
+    window.__vaneShowNewtabSuggestions = function(payload) {{
+      try {{
+        const data = typeof payload === "string" ? JSON.parse(payload) : payload;
+        ntDrop.innerHTML = "";
+        let count = 0;
+        if (data.answer && data.answer.result) {{
+          const cmd = document.createElement("div");
+          cmd.className = "nt-sug-cmd";
+          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.addEventListener("click", function() {{
+            if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
+            ntDrop.classList.remove("open");
+          }});
+          ntDrop.appendChild(cmd);
+          count++;
+        }}
+        (data.items || []).forEach(function(item) {{
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "nt-sug-row";
+          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          b.addEventListener("click", function() {{
+            ntDrop.classList.remove("open");
+            if (item.url) post("vane_nav:" + item.url);
+            else if (item.query) post("vane_search:" + item.query);
+          }});
+          ntDrop.appendChild(b);
+          count++;
+        }});
+        ntDrop.classList.toggle("open", count > 0);
+      }} catch(_){{}}
+    }};
   }}
   applyHistoryGrouping();
   applyDownloadFilter();
@@ -1991,7 +2406,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         };
 
         insights_html = format!(
-            r#"<section class="safari-section" aria-label="Media Insights">
+            r#"<section class="newtab-wide safari-section" aria-label="Media Insights" style="max-width:min(1360px,94vw);">
       <div class="section-head-row">
         <h2 class="safari-section-title" style="margin:0;">Media Insights</h2>
         {mode_seg}
@@ -2050,7 +2465,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let mut photo_grid = String::from(
             r#"<button type="button" class="wp-chip light-txt" style="height:46px;background:#F5F5F7;border-color:#CBD5E1;" data-cmd="wallpaper:none">None</button>"#,
         );
-        for (pid, ptitle, purl) in data.wallpaper_photos.iter().take(5) {
+        for (pid, ptitle, purl) in data.wallpaper_photos.iter().take(11) {
             let active_cls = if wp_id == purl || wp_id == pid { " active" } else { "" };
             photo_grid.push_str(&format!(
                 r#"<button type="button" class="wp-photo-btn{active_cls}" title="{}" data-cmd="wallpaper:url:{}"><img src="{}" alt="{}" loading="lazy"></button>"#,
@@ -2100,30 +2515,39 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         r##"<main class="{wrap_extra_cls}"{wrap_style}>
   <div class="newtab-inner">
     {heading_html}
-    <form id="vane-search-form" class="search-form" autocomplete="off">
-      <span class="search-glass-icon" aria-hidden="true">
-        <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
-          <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
-          <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
-        </svg>
-      </span>
-      <input id="vane-search-input" class="search-input" type="text" placeholder="{placeholder}" aria-label="{placeholder}" autofocus>
-      <button type="submit" class="safari-go" aria-label="Search">
-        <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
-          <path d="M5 12h14m-6-6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
-        </svg>
-      </button>
-    </form>
+    <div class="nt-search-wrap">
+      <form id="vane-search-form" class="search-form" autocomplete="off">
+        <span class="search-glass-icon" aria-hidden="true">
+          <svg width="18" height="18" viewBox="0 0 24 24" fill="none">
+            <circle cx="11" cy="11" r="7" stroke="currentColor" stroke-width="2"/>
+            <path d="M16.5 16.5L21 21" stroke="currentColor" stroke-width="2" stroke-linecap="round"/>
+          </svg>
+        </span>
+        <input id="vane-search-input" class="search-input" type="text" placeholder="{placeholder}" aria-label="{placeholder}" autofocus>
+        <button type="submit" class="safari-go" aria-label="Search">
+          <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
+            <path d="M5 12h14m-6-6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
+          </svg>
+        </button>
+      </form>
+      <div id="vane-nt-dropdown" class="nt-dropdown" role="listbox"></div>
+    </div>
     {favs_html}
     {privacy_html}
+  </div>
+  <div class="newtab-wide">
     {insights_html}
+  </div>
+  <div class="newtab-inner" style="padding-top:0;">
     {recent_html}
   </div>
   <footer class="quiet-footer">
     <button type="button" class="quiet-link" data-nav="vane://history">History</button>
     <button type="button" class="quiet-link" data-nav="vane://downloads">Downloads</button>
+    <button type="button" class="quiet-link" data-nav="vane://pdf">PDF Studio</button>
+    <button type="button" class="quiet-link" data-nav="vane://vault">Vault</button>
     <button type="button" class="quiet-link" data-nav="vane://extensions">Extensions</button>
-    <button type="button" class="quiet-link" data-nav="vane://inspector">Inspector</button>
+    <button type="button" class="quiet-link" data-nav="vane://inspector">DevTools</button>
     <button type="button" class="quiet-link" data-nav="vane://settings">Settings</button>
   </footer>
   {customize_html}
@@ -3030,6 +3454,216 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     )
 }
 
+fn build_pdf_studio(data: &InternalPageData) -> (String, String) {
+    let body = format!(
+        r##"<main class="page-wrap" style="max-width:1320px;padding:16px 20px 28px;">
+  <div class="page-head" style="margin-bottom:12px;">
+    <div class="page-brand">
+      {}
+      <div>
+        <h1 class="page-title" style="font-size:21px;">Vane PDF Studio</h1>
+        <p class="page-sub">Read, annotate, sign, redact &amp; export real PDF documents locally</p>
+      </div>
+    </div>
+    <div class="controls-row">
+      <button type="button" class="btn-primary" id="pdf-open-btn" data-cmd="pdf_open_dialog">Open PDF...</button>
+      <button type="button" class="btn-ghost" id="pdf-export-btn">Export PDF</button>
+      <button type="button" class="btn-ghost" onclick="window.print()">Print</button>
+      <button type="button" class="btn-ghost" data-nav="vane://newtab">Home</button>
+    </div>
+  </div>
+  <div class="sf-card" style="padding:10px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+    <button type="button" class="seg-btn active" data-pdf-tool="select">Select</button>
+    <button type="button" class="seg-btn" data-pdf-tool="pen">Pen</button>
+    <button type="button" class="seg-btn" data-pdf-tool="highlight">Highlight</button>
+    <button type="button" class="seg-btn" data-pdf-tool="rect">Rectangle</button>
+    <button type="button" class="seg-btn" data-pdf-tool="arrow">Arrow</button>
+    <button type="button" class="seg-btn" data-pdf-tool="text">Text</button>
+    <button type="button" class="seg-btn" data-pdf-tool="redact">Redact</button>
+    <button type="button" class="seg-btn" id="pdf-sign-btn">Signature</button>
+    <input type="color" id="pdf-color" value="#2563EB" title="Stroke color" style="width:28px;height:26px;border:1px solid var(--border);border-radius:6px;cursor:pointer;background:transparent;">
+    <input type="range" id="pdf-size" min="1" max="24" value="3" title="Stroke width" style="width:76px;">
+    <button type="button" class="seg-btn" id="pdf-rotate-btn">Rotate</button>
+    <button type="button" class="seg-btn" id="pdf-dark-btn">Dark Read</button>
+    <button type="button" class="seg-btn" id="pdf-undo-btn">Undo</button>
+    <button type="button" class="seg-btn" id="pdf-clear-btn">Clear</button>
+    <span id="pdf-status" style="margin-left:auto;font-size:11.5px;color:var(--muted);">Ready — blank canvas or open any PDF</span>
+  </div>
+  <div id="pdf-stage-wrap" style="position:relative;display:flex;justify-content:center;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;min-height:680px;overflow:auto;">
+    <div id="pdf-sheet" style="position:relative;width:820px;min-height:1060px;background:#FFFFFF;border-radius:6px;box-shadow:0 12px 36px rgba(0,0,0,0.14);overflow:hidden;transform-origin:top center;">
+      <embed id="pdf-embed" type="application/pdf" style="position:absolute;inset:0;width:100%;height:100%;border:0;display:none;">
+      <canvas id="pdf-canvas" width="820" height="1060" style="position:relative;z-index:2;display:block;width:100%;height:100%;cursor:crosshair;"></canvas>
+    </div>
+  </div>
+</main>
+<script>
+(function(){{
+  const canvas = document.getElementById("pdf-canvas");
+  const ctx = canvas.getContext("2d");
+  const embed = document.getElementById("pdf-embed");
+  const sheet = document.getElementById("pdf-sheet");
+  const statusEl = document.getElementById("pdf-status");
+  let tool = "select";
+  let drawing = false;
+  let startX = 0, startY = 0;
+  let ops = [];
+  let currentFile = "vane-annotated.pdf";
+  let rot = 0, darkRead = false;
+
+  function redraw() {{
+    ctx.clearRect(0, 0, canvas.width, canvas.height);
+    ops.forEach(function(op) {{
+      ctx.save();
+      ctx.strokeStyle = op.color;
+      ctx.fillStyle = op.color;
+      ctx.lineWidth = op.size;
+      ctx.lineCap = "round";
+      ctx.lineJoin = "round";
+      if (op.tool === "highlight") {{ ctx.globalAlpha = 0.28; ctx.lineWidth = op.size * 5; }}
+      if (op.tool === "pen" || op.tool === "highlight") {{
+        ctx.beginPath();
+        op.pts.forEach(function(p, i) {{ if (i===0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); }});
+        ctx.stroke();
+      }} else if (op.tool === "rect") {{
+        ctx.strokeRect(op.x, op.y, op.w, op.h);
+      }} else if (op.tool === "redact") {{
+        ctx.fillStyle = "#0B0D12";
+        ctx.fillRect(op.x, op.y, op.w, op.h);
+      }} else if (op.tool === "arrow") {{
+        ctx.beginPath(); ctx.moveTo(op.x, op.y); ctx.lineTo(op.x2, op.y2); ctx.stroke();
+        const a = Math.atan2(op.y2 - op.y, op.x2 - op.x);
+        ctx.beginPath();
+        ctx.moveTo(op.x2, op.y2);
+        ctx.lineTo(op.x2 - 12 * Math.cos(a - 0.45), op.y2 - 12 * Math.sin(a - 0.45));
+        ctx.moveTo(op.x2, op.y2);
+        ctx.lineTo(op.x2 - 12 * Math.cos(a + 0.45), op.y2 - 12 * Math.sin(a + 0.45));
+        ctx.stroke();
+      }} else if (op.tool === "text") {{
+        ctx.font = "600 " + (14 + op.size) + "px -apple-system, Segoe UI, sans-serif";
+        ctx.fillText(op.text, op.x, op.y);
+      }}
+      ctx.restore();
+    }});
+  }}
+  function pt(ev) {{
+    const r = canvas.getBoundingClientRect();
+    return {{ x: (ev.clientX - r.left) * (canvas.width / r.width), y: (ev.clientY - r.top) * (canvas.height / r.height) }};
+  }}
+  document.querySelectorAll("[data-pdf-tool]").forEach(function(b) {{
+    b.addEventListener("click", function() {{
+      tool = b.getAttribute("data-pdf-tool");
+      document.querySelectorAll("[data-pdf-tool]").forEach(function(x) {{ x.classList.toggle("active", x === b); }});
+      canvas.style.pointerEvents = (tool === "select" && embed.style.display !== "none") ? "none" : "auto";
+    }});
+  }});
+  canvas.addEventListener("pointerdown", function(ev) {{
+    if (tool === "select") return;
+    const p = pt(ev);
+    const color = document.getElementById("pdf-color").value;
+    const size = Number(document.getElementById("pdf-size").value) || 3;
+    if (tool === "text") {{
+      const txt = prompt("Enter annotation text:");
+      if (txt) {{ ops.push({{ tool: "text", x: p.x, y: p.y, text: txt, color, size }}); redraw(); }}
+      return;
+    }}
+    drawing = true; startX = p.x; startY = p.y;
+    if (tool === "pen" || tool === "highlight") ops.push({{ tool, color, size, pts: [p] }});
+    else ops.push({{ tool, color, size, x: p.x, y: p.y, x2: p.x, y2: p.y, w: 0, h: 0 }});
+  }});
+  canvas.addEventListener("pointermove", function(ev) {{
+    if (!drawing) return;
+    const p = pt(ev);
+    const cur = ops[ops.length - 1];
+    if (cur.tool === "pen" || cur.tool === "highlight") cur.pts.push(p);
+    else if (cur.tool === "arrow") {{ cur.x2 = p.x; cur.y2 = p.y; }}
+    else {{ cur.w = p.x - startX; cur.h = p.y - startY; }}
+    redraw();
+  }});
+  window.addEventListener("pointerup", function() {{ drawing = false; }});
+  document.getElementById("pdf-undo-btn").addEventListener("click", function() {{ ops.pop(); redraw(); }});
+  document.getElementById("pdf-clear-btn").addEventListener("click", function() {{ ops = []; redraw(); }});
+  document.getElementById("pdf-rotate-btn").addEventListener("click", function() {{ rot = (rot + 90) % 360; sheet.style.transform = "rotate(" + rot + "deg)"; }});
+  document.getElementById("pdf-dark-btn").addEventListener("click", function() {{ darkRead = !darkRead; sheet.style.filter = darkRead ? "invert(0.9) hue-rotate(180deg)" : ""; }});
+  document.getElementById("pdf-sign-btn").addEventListener("click", function() {{
+    tool = "pen";
+    document.getElementById("pdf-color").value = "#111827";
+    document.getElementById("pdf-size").value = "3";
+    canvas.style.pointerEvents = "auto";
+    statusEl.textContent = "Signature mode: draw your signature directly on the page.";
+  }});
+  document.getElementById("pdf-export-btn").addEventListener("click", function() {{
+    // Render annotations over clean white page into a valid single-page PDF 1.4 JPEG stream
+    const tmp = document.createElement("canvas");
+    tmp.width = canvas.width; tmp.height = canvas.height;
+    const tctx = tmp.getContext("2d");
+    tctx.fillStyle = "#FFFFFF"; tctx.fillRect(0, 0, tmp.width, tmp.height);
+    tctx.drawImage(canvas, 0, 0);
+    const jpegUrl = tmp.toDataURL("image/jpeg", 0.92);
+    const bin = atob(jpegUrl.split(",")[1]);
+    const w = 612, h = 792;
+    const objs = [
+      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
+      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
+      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 " + w + " " + h + "] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >> endobj\n",
+      "4 0 obj << /Type /XObject /Subtype /Image /Width " + tmp.width + " /Height " + tmp.height + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " + bin.length + " >> stream\n" + bin + "\nendstream endobj\n",
+      "5 0 obj << /Length 44 >> stream\nq " + w + " 0 0 " + h + " 0 0 cm /Im0 Do Q\nendstream endobj\n"
+    ];
+    let pdf = "%PDF-1.4\n";
+    const offs = [0];
+    objs.forEach(function(o) {{ offs.push(pdf.length); pdf += o; }});
+    const xref = pdf.length;
+    pdf += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n";
+    for (let i = 1; i <= objs.length; i++) pdf += String(offs[i]).padStart(10, "0") + " 00000 n \n";
+    pdf += "trailer << /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF";
+    const outB64 = btoa(pdf);
+    if (window.ipc && window.ipc.postMessage) {{
+      window.ipc.postMessage("vane_save_pdf:" + currentFile + "|" + outB64);
+      statusEl.textContent = "Exported " + currentFile;
+    }}
+  }});
+  window.__vaneLoadPdf = function(name, b64) {{
+    currentFile = name || "document.pdf";
+    embed.src = "data:application/pdf;base64," + b64 + "#toolbar=1";
+    embed.style.display = "block";
+    canvas.style.pointerEvents = (tool === "select") ? "none" : "auto";
+    statusEl.textContent = "Loaded: " + currentFile + " — choose Pen / Highlight / Redact to annotate.";
+  }};
+}})();
+</script>"##,
+        vane_logo_svg(32)
+    );
+    ("Vane PDF Studio".to_string(), page_shell("Vane PDF Studio", data, &body))
+}
+
+fn build_vault_page(data: &InternalPageData) -> (String, String) {
+    let body = format!(
+        r##"<main class="page-wrap">
+  <div class="page-head">
+    <div class="page-brand">
+      {}
+      <div>
+        <h1 class="page-title">Vane Vault</h1>
+        <p class="page-sub">DPAPI-encrypted Authenticator (2FA TOTP), Passwords &amp; Wallet</p>
+      </div>
+    </div>
+    <button type="button" class="btn-ghost" data-nav="vane://newtab">Home</button>
+  </div>
+  {}
+  <div class="sf-card" style="padding:18px 20px;">
+    <p class="row-title" style="margin:0 0 6px;">Protected by Windows DPAPI</p>
+    <p class="row-sub" style="margin:0 0 12px;">Your Google Authenticator / TOTP secrets, passwords, payment cards, and crypto addresses are encrypted with your Windows account key in <code>profiles/vane_vault.dat</code>.</p>
+    <div class="controls-row">
+      <button type="button" class="btn-primary" data-cmd="open_settings_vault">Open Vault &amp; 2FA Authenticator</button>
+      <button type="button" class="btn-ghost" data-nav="vane://settings">Settings</button>
+    </div>
+  </div>
+</main>"##,
+        vane_logo_svg(34),
+        page_nav("vane://vault")
+    );
+    ("Vane Vault".to_string(), page_shell("Vane Vault", data, &body))
+}
+
 pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, String) {
     match url.trim().to_ascii_lowercase().as_str() {
         "vane://extensions" => build_extensions(data),
@@ -3037,6 +3671,8 @@ pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, 
         "vane://downloads" => build_downloads(data),
         "vane://inspector" => build_inspector(data),
         "vane://settings" => build_settings(data),
+        "vane://pdf" => build_pdf_studio(data),
+        "vane://vault" => build_vault_page(data),
         _ => build_newtab(data),
     }
 }

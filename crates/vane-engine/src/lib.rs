@@ -5,7 +5,9 @@ pub mod favicon;
 pub mod fx;
 pub mod internal_pages;
 pub mod news;
+pub mod pdf;
 pub mod suggest;
+pub mod vault_store;
 pub mod vengine;
 
 use std::collections::{HashMap, HashSet};
@@ -27,8 +29,8 @@ use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, Web
 
 pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
 pub use capture::{
-    capture_window_rect, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
-    CapturedFrame,
+    capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,
+    crop_captured_to_png_bytes, CapturedFrame,
 };
 pub use cws::{
     parse_cws_extension_id, strip_crx_header_to_zip, CwsInstallEvent, CwsInstaller,
@@ -40,7 +42,12 @@ pub use internal_pages::{build_internal_page_html, InternalPageData};
 pub use news::{
     NewsFetcher, NewsItem, WallpaperPhoto, NEWS_CATEGORIES, NEWS_REGIONS,
 };
+pub use pdf::{
+    decode_base64, prompt_open_pdf_dialog, prompt_save_pdf_dialog, read_pdf_base64,
+    save_pdf_from_base64,
+};
 pub use suggest::{SearchSuggester, SuggestResult};
+pub use vault_store::{load_vault, save_vault};
 pub use vengine::{default_cef_runtime_dir, detect_vengine_status, VEngineHost, VEngineStatus};
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -102,10 +109,17 @@ pub enum EngineEvent {
     DownloadCompleted { url: String, path: Option<String>, success: bool },
     TrackerBlocked { tab_id: u64, rule: String },
     MediaStateChanged { tab_id: u64, media: MediaInfo },
+    AudioLevel { tab_id: u64, level: f32 },
     ContextMenuRequested { tab_id: u64, info: ContextMenuInfo },
     FullScreenChanged { tab_id: u64, active: bool },
     TabHeartbeat { tab_id: u64 },
     PageContextExtracted { tab_id: u64, title: String, url: String, snippet: String },
+    DevToolsLog { tab_id: u64, level: String, text: String },
+    DevToolsNet { tab_id: u64, method: String, url: String, status: u16, ms: u32 },
+    DevToolsSnapshot { tab_id: u64, dom_tree: String, storage: String, source: String },
+    CopyImagePng { b64: String },
+    SavePdfRequested { filename: String, b64: String },
+    NewtabSuggestRequested { tab_id: u64, query: String },
     Notice { message: String, is_error: bool },
 }
 
@@ -129,6 +143,15 @@ pub fn init_windows_app_identity() {
         use windows_sys::Win32::UI::Shell::SetCurrentProcessExplicitAppUserModelID;
         let app_id: Vec<u16> = "Vane.Browser.Desktop\0".encode_utf16().collect();
         let _ = SetCurrentProcessExplicitAppUserModelID(app_id.as_ptr());
+    }
+}
+
+/// Nudges Windows Explorer to flush its cached exe icon thumbnail for Vane.exe.
+pub fn notify_windows_icon_cache_refresh() {
+    #[cfg(windows)]
+    unsafe {
+        use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
+        SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, core::ptr::null(), core::ptr::null());
     }
 }
 
@@ -849,9 +872,12 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     } catch(_){}
   };
 
-  // Vane Audio Suite: Web Audio API Volume Boost (100%-300%) + Mid-Side Spatial 3D + 4-band EQ + Soft Limiter
+  // vEngine Sonic: 10-band Graphic EQ + 400% Preamp Boost + Mid-Side Width + Room Ambience + Mastering Limiter + Live Meter
+  const SONIC_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   let vaneAudioCtx = null;
-  let vaneAudioCfg = { boost: 100, mode: 'off' };
+  let vaneAudioCfg = { boost: 100, mode: 'off', eq: [0,0,0,0,0,0,0,0,0,0], width: 100, ambience: 0 };
+  let vaneSonicAnalyser = null;
+  let vaneSonicReverbBuf = null;
   const vaneNodeMap = new WeakMap();
   function resumeAudioCtx(){
     try {
@@ -863,6 +889,19 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   ['pointerdown','keydown','click','touchstart'].forEach(function(evt){
     document.addEventListener(evt, resumeAudioCtx, { capture: true, passive: true });
   });
+  function buildImpulse(ctx){
+    if(vaneSonicReverbBuf) return vaneSonicReverbBuf;
+    const len = Math.floor(ctx.sampleRate * 0.65);
+    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    for(let ch = 0; ch < 2; ch++){
+      const d = buf.getChannelData(ch);
+      for(let i = 0; i < len; i++){
+        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
+      }
+    }
+    vaneSonicReverbBuf = buf;
+    return buf;
+  }
   function ensureAudioChain(el){
     if(vaneNodeMap.has(el)) return vaneNodeMap.get(el);
     try {
@@ -872,25 +911,22 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       resumeAudioCtx();
       const src = vaneAudioCtx.createMediaElementSource(el);
       const gain = vaneAudioCtx.createGain();
-      const sub = vaneAudioCtx.createBiquadFilter();
-      sub.type = 'lowshelf'; sub.frequency.value = 85;
-      const lowMid = vaneAudioCtx.createBiquadFilter();
-      lowMid.type = 'peaking'; lowMid.frequency.value = 320; lowMid.Q.value = 1.2;
-      const mid = vaneAudioCtx.createBiquadFilter();
-      mid.type = 'peaking'; mid.frequency.value = 3200; mid.Q.value = 0.9;
-      const high = vaneAudioCtx.createBiquadFilter();
-      high.type = 'highshelf'; high.frequency.value = 9500;
-      const makeup = vaneAudioCtx.createGain();
-      makeup.gain.value = 1.0;
-
+      const bands = SONIC_FREQS.map(function(freq, idx){
+        const f = vaneAudioCtx.createBiquadFilter();
+        f.type = idx === 0 ? 'lowshelf' : (idx === SONIC_FREQS.length - 1 ? 'highshelf' : 'peaking');
+        f.frequency.value = freq;
+        f.Q.value = 1.15;
+        f.gain.value = 0;
+        return f;
+      });
+      const makeup = vaneAudioCtx.createGain(); makeup.gain.value = 1.0;
       const limiter = vaneAudioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -4;
+      limiter.threshold.value = -3.5;
       limiter.knee.value = 10;
-      limiter.ratio.value = 10;
-      limiter.attack.value = 0.003;
-      limiter.release.value = 0.12;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.0025;
+      limiter.release.value = 0.11;
 
-      // True Mid-Side stereo widener matrix + subtle Haas crossfeed
       const split = vaneAudioCtx.createChannelSplitter(2);
       const merge = vaneAudioCtx.createChannelMerger(2);
       const midL = vaneAudioCtx.createGain(); midL.gain.value = 0.5;
@@ -901,93 +937,121 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       const sideBus = vaneAudioCtx.createGain(); sideBus.gain.value = 1.0;
       const invSide = vaneAudioCtx.createGain(); invSide.gain.value = -1.0;
 
-      const delayL = vaneAudioCtx.createDelay(0.05);
-      const delayR = vaneAudioCtx.createDelay(0.05);
-      delayL.delayTime.value = 0.009;
-      delayR.delayTime.value = 0.013;
-      const haasWet = vaneAudioCtx.createGain();
-      haasWet.gain.value = 0.0;
+      const delayL = vaneAudioCtx.createDelay(0.05); delayL.delayTime.value = 0.009;
+      const delayR = vaneAudioCtx.createDelay(0.05); delayR.delayTime.value = 0.013;
+      const haasWet = vaneAudioCtx.createGain(); haasWet.gain.value = 0.0;
+
+      const conv = vaneAudioCtx.createConvolver();
+      conv.buffer = buildImpulse(vaneAudioCtx);
+      const ambWet = vaneAudioCtx.createGain(); ambWet.gain.value = 0.0;
+
+      const analyser = vaneAudioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      vaneSonicAnalyser = analyser;
 
       src.connect(gain);
-      gain.connect(sub);
-      sub.connect(lowMid);
-      lowMid.connect(mid);
-      mid.connect(high);
-      high.connect(split);
+      let head = gain;
+      bands.forEach(function(b){ head.connect(b); head = b; });
+      head.connect(split);
 
-      // Mid = 0.5*L + 0.5*R
-      split.connect(midL, 0);
-      split.connect(midR, 1);
-      midL.connect(midBus);
-      midR.connect(midBus);
-
-      // Side = 0.5*L - 0.5*R
-      split.connect(sideL, 0);
-      split.connect(sideR, 1);
-      sideL.connect(sideBus);
-      sideR.connect(sideBus);
-      sideBus.connect(invSide);
-
-      // Reconstruct L = Mid + Side, R = Mid - Side
-      midBus.connect(merge, 0, 0);
-      midBus.connect(merge, 0, 1);
-      sideBus.connect(merge, 0, 0);
-      invSide.connect(merge, 0, 1);
+      split.connect(midL, 0); split.connect(midR, 1); midL.connect(midBus); midR.connect(midBus);
+      split.connect(sideL, 0); split.connect(sideR, 1); sideL.connect(sideBus); sideR.connect(sideBus); sideBus.connect(invSide);
+      midBus.connect(merge, 0, 0); midBus.connect(merge, 0, 1);
+      sideBus.connect(merge, 0, 0); invSide.connect(merge, 0, 1);
 
       merge.connect(makeup);
       makeup.connect(limiter);
 
-      // Parallel Haas width reflection for Spatial 3D
-      split.connect(delayL, 0);
-      split.connect(delayR, 1);
+      split.connect(delayL, 0); split.connect(delayR, 1);
       const haasMerge = vaneAudioCtx.createChannelMerger(2);
-      delayL.connect(haasMerge, 0, 1);
-      delayR.connect(haasMerge, 0, 0);
-      haasMerge.connect(haasWet);
-      haasWet.connect(limiter);
+      delayL.connect(haasMerge, 0, 1); delayR.connect(haasMerge, 0, 0);
+      haasMerge.connect(haasWet); haasWet.connect(limiter);
 
-      limiter.connect(vaneAudioCtx.destination);
+      head.connect(conv);
+      conv.connect(ambWet);
+      ambWet.connect(limiter);
 
-      const chain = { gain, sub, lowMid, mid, high, sideBus, haasWet, makeup };
+      limiter.connect(analyser);
+      analyser.connect(vaneAudioCtx.destination);
+
+      const chain = { gain, bands, sideBus, haasWet, ambWet, makeup, limiter };
       vaneNodeMap.set(el, chain);
       return chain;
     } catch(_){
       return null;
     }
   }
+  function presetEqFor(mode){
+    if(mode === 'dolby_cinema') return [6, 5, 2, -2, -1, 1, 3, 4, 5, 6];
+    if(mode === 'studio_clarity') return [-3, -2, -2, -1, 2, 4, 6, 5, 4, 3];
+    if(mode === 'bass_boost') return [10, 9, 6, 3, 0, -1, 0, 1, 2, 2];
+    if(mode === 'night_mode') return [-2, 0, 1, 2, 3, 3, 2, 0, -1, -2];
+    return [0,0,0,0,0,0,0,0,0,0];
+  }
   function applyAudioEnhanceToEl(el){
-    const boost = Math.max(100, Math.min(300, Number(vaneAudioCfg.boost) || 100));
+    const boost = Math.max(100, Math.min(400, Number(vaneAudioCfg.boost) || 100));
     const mode = String(vaneAudioCfg.mode || 'off');
-    if(boost === 100 && mode === 'off' && !vaneNodeMap.has(el)) return;
+    const customEq = Array.isArray(vaneAudioCfg.eq) && vaneAudioCfg.eq.length === 10 ? vaneAudioCfg.eq : null;
+    const widthPct = Math.max(0, Math.min(200, Number(vaneAudioCfg.width ?? 100)));
+    const ambPct = Math.max(0, Math.min(100, Number(vaneAudioCfg.ambience ?? 0)));
+    if(boost === 100 && mode === 'off' && widthPct === 100 && ambPct === 0 && !vaneNodeMap.has(el)) return;
     const chain = ensureAudioChain(el);
     if(!chain || !vaneAudioCtx) return;
     resumeAudioCtx();
     const now = vaneAudioCtx.currentTime;
     chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.03);
-    let subG = 0, lowMidG = 0, midG = 0, highG = 0, sideW = 1.0, wet = 0.0, mk = 1.0;
-    if(mode === 'dolby_cinema'){
-      // Spatial 3D: Wide Mid-Side field + sculpted cinema lows & air + Haas reflections
-      subG = 6.5; lowMidG = -2.2; midG = 3.6; highG = 6.0; sideW = 1.85; wet = 0.28; mk = 1.18;
-    } else if(mode === 'studio_clarity'){
-      // Vocal/Dialogue Focus: Cuts low mud, lifts crisp vocal presence & air
-      subG = -2.5; lowMidG = -3.0; midG = 6.5; highG = 4.5; sideW = 1.15; wet = 0.05; mk = 1.12;
-    } else if(mode === 'bass_boost'){
-      // Deep Sub Punch: Heavy low shelf with gentle presence balance
-      subG = 11.5; lowMidG = 2.0; midG = -0.8; highG = 1.8; sideW = 1.05; wet = 0.0; mk = 1.08;
-    }
-    chain.sub.gain.setTargetAtTime(subG, now, 0.04);
-    chain.lowMid.gain.setTargetAtTime(lowMidG, now, 0.04);
-    chain.mid.gain.setTargetAtTime(midG, now, 0.04);
-    chain.high.gain.setTargetAtTime(highG, now, 0.04);
+    const eqVals = (mode === 'custom' && customEq) ? customEq : presetEqFor(mode);
+    chain.bands.forEach(function(b, i){
+      const g = Math.max(-12, Math.min(12, Number(eqVals[i]) || 0));
+      b.gain.setTargetAtTime(g, now, 0.04);
+    });
+    let sideW = widthPct / 100.0;
+    let wet = 0.0;
+    let amb = ambPct / 100.0 * 0.42;
+    let mk = 1.0;
+    if(mode === 'dolby_cinema'){ sideW = Math.max(sideW, 1.85); wet = 0.28; mk = 1.18; amb = Math.max(amb, 0.16); }
+    else if(mode === 'studio_clarity'){ sideW = Math.max(sideW, 1.12); wet = 0.04; mk = 1.12; }
+    else if(mode === 'bass_boost'){ mk = 1.10; }
+    else if(mode === 'night_mode'){ chain.limiter.threshold.setTargetAtTime(-16, now, 0.05); mk = 1.35; }
+    else { chain.limiter.threshold.setTargetAtTime(-3.5, now, 0.05); }
     chain.sideBus.gain.setTargetAtTime(sideW, now, 0.05);
     chain.haasWet.gain.setTargetAtTime(wet, now, 0.05);
+    chain.ambWet.gain.setTargetAtTime(amb, now, 0.06);
     chain.makeup.gain.setTargetAtTime(mk, now, 0.04);
   }
   window.__vaneSetAudioEnhance = function(boostPct, mode){
-    vaneAudioCfg = { boost: Number(boostPct) || 100, mode: String(mode || 'off') };
+    vaneAudioCfg.boost = Number(boostPct) || 100;
+    vaneAudioCfg.mode = String(mode || 'off');
     resumeAudioCtx();
     document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
   };
+  window.__vaneSetSonic = function(cfg){
+    try {
+      const obj = typeof cfg === 'string' ? JSON.parse(cfg) : cfg;
+      vaneAudioCfg = {
+        boost: Number(obj.boost) || 100,
+        mode: String(obj.mode || 'off'),
+        eq: Array.isArray(obj.eq) ? obj.eq : [0,0,0,0,0,0,0,0,0,0],
+        width: Number(obj.width ?? 100),
+        ambience: Number(obj.ambience ?? 0)
+      };
+      resumeAudioCtx();
+      document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
+    } catch(_){}
+  };
+  setInterval(function(){
+    if(!vaneSonicAnalyser) return;
+    try {
+      const arr = new Uint8Array(vaneSonicAnalyser.frequencyBinCount);
+      vaneSonicAnalyser.getByteTimeDomainData(arr);
+      let sum = 0;
+      for(let i = 0; i < arr.length; i++){ const v = (arr[i] - 128) / 128; sum += v * v; }
+      const rms = Math.min(1, Math.sqrt(sum / arr.length) * 3.2);
+      if(window.ipc && window.ipc.postMessage && rms > 0.015){
+        window.ipc.postMessage('vane_audio_lvl:' + rms.toFixed(3));
+      }
+    } catch(_){}
+  }, 220);
   document.addEventListener('play', function(ev){
     const t = ev.target;
     if(t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) applyAudioEnhanceToEl(t);
@@ -1046,6 +1110,126 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       }
     } catch(_){}
   }, 4000);
+})();"#;
+
+const DEVTOOLS_BRIDGE_JS: &str = r#"(function(){
+  if(window.__vaneDtHooked) return;
+  window.__vaneDtHooked = true;
+  function send(prefix, obj){
+    try {
+      if(window.ipc && window.ipc.postMessage){
+        window.ipc.postMessage(prefix + JSON.stringify(obj));
+      }
+    } catch(_){}
+  }
+  function fmtArgs(args){
+    return Array.from(args).map(function(a){
+      if(typeof a === 'string') return a;
+      try { return JSON.stringify(a); } catch(_) { return String(a); }
+    }).join(' ').slice(0, 600);
+  }
+  ['log','info','warn','error'].forEach(function(lvl){
+    const orig = console[lvl];
+    console[lvl] = function(){
+      send('vane_dt_log:', { level: lvl, text: fmtArgs(arguments) });
+      return orig ? orig.apply(console, arguments) : undefined;
+    };
+  });
+  window.addEventListener('error', function(ev){
+    send('vane_dt_log:', { level: 'error', text: String(ev.message || 'Script error') + ' @ ' + (ev.lineno || 0) });
+  });
+  const origFetch = window.fetch;
+  if(origFetch){
+    window.fetch = function(input, init){
+      const t0 = performance.now();
+      const url = typeof input === 'string' ? input : (input && input.url ? input.url : '');
+      const method = (init && init.method) ? init.method.toUpperCase() : 'GET';
+      return origFetch.apply(this, arguments).then(function(res){
+        send('vane_dt_net:', { method, url: String(url).slice(0, 260), status: res.status || 0, ms: Math.round(performance.now() - t0) });
+        return res;
+      }, function(err){
+        send('vane_dt_net:', { method, url: String(url).slice(0, 260), status: 0, ms: Math.round(performance.now() - t0) });
+        throw err;
+      });
+    };
+  }
+  const origOpen = XMLHttpRequest.prototype.open;
+  const origSend = XMLHttpRequest.prototype.send;
+  XMLHttpRequest.prototype.open = function(m, u){
+    this.__vaneM = String(m || 'GET').toUpperCase();
+    this.__vaneU = String(u || '').slice(0, 260);
+    return origOpen.apply(this, arguments);
+  };
+  XMLHttpRequest.prototype.send = function(){
+    const t0 = performance.now();
+    const xhr = this;
+    xhr.addEventListener('loadend', function(){
+      send('vane_dt_net:', { method: xhr.__vaneM || 'GET', url: xhr.__vaneU || '', status: xhr.status || 0, ms: Math.round(performance.now() - t0) });
+    });
+    return origSend.apply(this, arguments);
+  };
+  function walkDom(el, depth, lines){
+    if(!el || lines.length > 160 || depth > 7) return;
+    if(el.nodeType !== 1) return;
+    const indent = '  '.repeat(depth);
+    let tag = el.tagName.toLowerCase();
+    if(el.id) tag += '#' + el.id;
+    if(typeof el.className === 'string' && el.className.trim()){
+      tag += '.' + el.className.trim().split(/\s+/).slice(0, 3).join('.');
+    }
+    const text = el.children.length === 0 ? String(el.textContent || '').trim().slice(0, 48) : '';
+    lines.push(indent + '<' + tag + '>' + (text ? ' ' + text : ''));
+    for(let i = 0; i < Math.min(el.children.length, 24); i++){
+      walkDom(el.children[i], depth + 1, lines);
+    }
+  }
+  window.__vaneDtSnapshot = function(){
+    try {
+      const lines = [];
+      walkDom(document.body || document.documentElement, 0, lines);
+      let ls = '';
+      try {
+        for(let i = 0; i < Math.min(localStorage.length, 40); i++){
+          const k = localStorage.key(i);
+          ls += k + ' = ' + String(localStorage.getItem(k) || '').slice(0, 90) + '\n';
+        }
+      } catch(_){}
+      const ck = (document.cookie || '').split(';').map(function(x){ return x.trim(); }).filter(Boolean).join('\n');
+      const storage = '--- localStorage ---\n' + (ls || '(empty)\n') + '\n--- cookies ---\n' + (ck || '(empty)');
+      const source = (document.documentElement ? document.documentElement.outerHTML : '').slice(0, 14000);
+      send('vane_dt_snap:', { dom_tree: lines.join('\n'), storage, source });
+    } catch(_){}
+  };
+  window.__vaneDtEval = function(code){
+    try {
+      const res = (0, eval)(code);
+      send('vane_dt_log:', { level: 'info', text: '=> ' + (typeof res === 'string' ? res : JSON.stringify(res)) });
+    } catch(err){
+      send('vane_dt_log:', { level: 'error', text: String(err) });
+    }
+  };
+  window.__vaneCopyImageUrl = function(url){
+    try {
+      const img = new Image();
+      img.crossOrigin = 'anonymous';
+      img.onload = function(){
+        try {
+          const c = document.createElement('canvas');
+          c.width = img.naturalWidth || img.width;
+          c.height = img.naturalHeight || img.height;
+          c.getContext('2d').drawImage(img, 0, 0);
+          const dataUrl = c.toDataURL('image/png');
+          const b64 = dataUrl.split(',')[1] || '';
+          if(b64 && window.ipc && window.ipc.postMessage){
+            window.ipc.postMessage('vane_copy_png:' + b64);
+          }
+        } catch(_){
+          send('vane_dt_log:', { level: 'warn', text: 'Image blocked by CORS for pixel copy.' });
+        }
+      };
+      img.src = url;
+    } catch(_){}
+  };
 })();"#;
 
 const CONTEXT_MENU_JS: &str = r#"(function(){
@@ -1333,7 +1517,7 @@ impl VaneEngine {
         let staging_dir = workspace_root.join("profiles").join("active-extensions");
         let mut chromium_args = String::from(
             "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
---enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService \
+--enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication \
 --enable-gpu-rasterization --enable-zero-copy --enable-quic \
 --enable-accelerated-video-decode --disable-background-timer-throttling \
 --autoplay-policy=no-user-gesture-required",
@@ -1676,6 +1860,59 @@ impl VaneEngine {
                     rp_ipc();
                 } else if body.starts_with("vane_hb:") {
                     let _ = tx_ipc.send(EngineEvent::TabHeartbeat { tab_id });
+                } else if let Some(lvl_str) = body.strip_prefix("vane_audio_lvl:") {
+                    if let Ok(level) = lvl_str.trim().parse::<f32>() {
+                        let _ = tx_ipc.send(EngineEvent::AudioLevel { tab_id, level });
+                    }
+                } else if let Some(json_str) = body.strip_prefix("vane_dt_log:") {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        let _ = tx_ipc.send(EngineEvent::DevToolsLog {
+                            tab_id,
+                            level: val.get("level").and_then(|v| v.as_str()).unwrap_or("log").to_string(),
+                            text: val.get("text").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        });
+                        rp_ipc();
+                    }
+                } else if let Some(json_str) = body.strip_prefix("vane_dt_net:") {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        let _ = tx_ipc.send(EngineEvent::DevToolsNet {
+                            tab_id,
+                            method: val.get("method").and_then(|v| v.as_str()).unwrap_or("GET").to_string(),
+                            url: val.get("url").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            status: val.get("status").and_then(|v| v.as_u64()).unwrap_or(0) as u16,
+                            ms: val.get("ms").and_then(|v| v.as_u64()).unwrap_or(0) as u32,
+                        });
+                        rp_ipc();
+                    }
+                } else if let Some(json_str) = body.strip_prefix("vane_dt_snap:") {
+                    if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
+                        let _ = tx_ipc.send(EngineEvent::DevToolsSnapshot {
+                            tab_id,
+                            dom_tree: val.get("dom_tree").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            storage: val.get("storage").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                            source: val.get("source").and_then(|v| v.as_str()).unwrap_or("").to_string(),
+                        });
+                        rp_ipc();
+                    }
+                } else if let Some(b64) = body.strip_prefix("vane_copy_png:") {
+                    let _ = tx_ipc.send(EngineEvent::CopyImagePng {
+                        b64: b64.to_string(),
+                    });
+                    rp_ipc();
+                } else if let Some(payload) = body.strip_prefix("vane_save_pdf:") {
+                    if let Some((name, b64)) = payload.split_once('|') {
+                        let _ = tx_ipc.send(EngineEvent::SavePdfRequested {
+                            filename: name.trim().to_string(),
+                            b64: b64.to_string(),
+                        });
+                        rp_ipc();
+                    }
+                } else if let Some(q) = body.strip_prefix("vane_nt_suggest:") {
+                    let _ = tx_ipc.send(EngineEvent::NewtabSuggestRequested {
+                        tab_id,
+                        query: q.to_string(),
+                    });
+                    rp_ipc();
                 } else if let Some(json_str) = body.strip_prefix("vane_page_ctx:") {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
                         let _ = tx_ipc.send(EngineEvent::PageContextExtracted {
@@ -1715,6 +1952,7 @@ impl VaneEngine {
         // still gets fullscreen + media controls without recreating the WebView.
         builder = builder
             .with_initialization_script_for_main_only(MEDIA_BRIDGE_JS, false)
+            .with_initialization_script_for_main_only(DEVTOOLS_BRIDGE_JS, false)
             .with_initialization_script_for_main_only(CONTEXT_MENU_JS, false);
 
         let shield_js =
@@ -1931,11 +2169,65 @@ impl VaneEngine {
     }
 
     pub fn set_audio_enhance_all(&self, boost_pct: u16, mode_id: &str) {
-        let b = boost_pct.clamp(100, 300);
+        let b = boost_pct.clamp(100, 400);
         let script = format!(
             "if(window.__vaneSetAudioEnhance)window.__vaneSetAudioEnhance({b}, '{mode_id}');"
         );
         for view in self.views.values() {
+            let _ = view.evaluate_script(&script);
+        }
+    }
+
+    pub fn set_sonic_all(&self, boost_pct: u16, mode_id: &str, eq: &[f32; 10], width: u16, ambience: u16) {
+        let payload = serde_json::json!({
+            "boost": boost_pct.clamp(100, 400),
+            "mode": mode_id,
+            "eq": eq,
+            "width": width.clamp(0, 200),
+            "ambience": ambience.clamp(0, 100),
+        });
+        let script = format!("if(window.__vaneSetSonic)window.__vaneSetSonic({payload});");
+        for view in self.views.values() {
+            let _ = view.evaluate_script(&script);
+        }
+    }
+
+    pub fn load_html_tab(&mut self, tab_id: u64, html: &str) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.load_html(html);
+        }
+    }
+
+    pub fn request_devtools_snapshot(&self, tab_id: u64) {
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script("if(window.__vaneDtSnapshot)window.__vaneDtSnapshot();");
+        }
+    }
+
+    pub fn eval_devtools(&self, tab_id: u64, code: &str) {
+        let js_arg = serde_json::to_string(code).unwrap_or_else(|_| "\"\"".to_string());
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script(&format!(
+                "if(window.__vaneDtEval)window.__vaneDtEval({js_arg});"
+            ));
+        }
+    }
+
+    pub fn copy_image_via_page(&self, tab_id: u64, img_url: &str) {
+        let js_arg = serde_json::to_string(img_url).unwrap_or_else(|_| "\"\"".to_string());
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.evaluate_script(&format!(
+                "if(window.__vaneCopyImageUrl)window.__vaneCopyImageUrl({js_arg});"
+            ));
+        }
+    }
+
+    pub fn inject_gemini_context(&self, tab_id: u64, prompt: &str) {
+        let js_arg = serde_json::to_string(prompt).unwrap_or_else(|_| "\"\"".to_string());
+        let script = format!(
+            "(function(){{ const txt = {js_arg}; const el = document.querySelector('rich-textarea [contenteditable=\"true\"], div[contenteditable=\"true\"], textarea'); if(el){{ el.focus(); if(el.tagName==='TEXTAREA'){{ el.value = txt; el.dispatchEvent(new Event('input', {{bubbles:true}})); }} else {{ el.innerText = txt; el.dispatchEvent(new InputEvent('input', {{bubbles:true}})); }} }} }})();"
+        );
+        if let Some(view) = self.views.get(&tab_id) {
             let _ = view.evaluate_script(&script);
         }
     }
@@ -2101,7 +2393,7 @@ impl VaneEngine {
     ) {
         let allow_resize = if is_resizing {
             match self.last_resize_sync {
-                Some(t) if t.elapsed() < std::time::Duration::from_millis(32) => false,
+                Some(t) if t.elapsed() < std::time::Duration::from_millis(16) => false,
                 _ => {
                     self.last_resize_sync = Some(std::time::Instant::now());
                     true

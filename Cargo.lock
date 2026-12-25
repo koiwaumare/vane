@@ -4056,18 +4056,19 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "vane-app"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "eframe",
  "image",
  "raw-window-handle",
+ "serde_json",
  "vane-core",
  "vane-engine",
 ]
 
 [[package]]
 name = "vane-core"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "serde",
  "serde_json",
@@ -4076,7 +4077,7 @@ dependencies = [
 
 [[package]]
 name = "vane-engine"
-version = "1.2.0"
+version = "1.3.0"
 dependencies = [
  "image",
  "raw-window-handle",

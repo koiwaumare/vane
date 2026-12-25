@@ -49,6 +49,22 @@ fn default_wallpaper_auto_switch() -> String {
     "off".to_string()
 }
 
+fn default_spatial_width() -> u16 {
+    100
+}
+
+fn default_perm_ask() -> String {
+    "ask".to_string()
+}
+
+fn default_lang() -> String {
+    "en-US".to_string()
+}
+
+fn default_eq_bands() -> [f32; 10] {
+    [0.0; 10]
+}
+
 fn default_quick_search_shortcuts() -> Vec<(String, String)> {
     vec![
         (
@@ -147,31 +163,39 @@ pub enum AudioSpatialMode {
     DolbyCinema,
     StudioClarity,
     BassBoost,
+    NightMode,
+    Custom,
 }
 
 impl AudioSpatialMode {
-    pub const ALL: [AudioSpatialMode; 4] = [
+    pub const ALL: [AudioSpatialMode; 6] = [
         AudioSpatialMode::Off,
         AudioSpatialMode::DolbyCinema,
         AudioSpatialMode::StudioClarity,
         AudioSpatialMode::BassBoost,
+        AudioSpatialMode::NightMode,
+        AudioSpatialMode::Custom,
     ];
 
     pub fn label(self) -> &'static str {
         match self {
-            AudioSpatialMode::Off => "Off",
-            AudioSpatialMode::DolbyCinema => "Spatial 3D",
+            AudioSpatialMode::Off => "Flat",
+            AudioSpatialMode::DolbyCinema => "Cinema 3D",
             AudioSpatialMode::StudioClarity => "Studio Clarity",
-            AudioSpatialMode::BassBoost => "Bass Boost",
+            AudioSpatialMode::BassBoost => "Deep Bass",
+            AudioSpatialMode::NightMode => "Night Mode",
+            AudioSpatialMode::Custom => "Custom",
         }
     }
 
     pub fn short_label(self) -> &'static str {
         match self {
-            AudioSpatialMode::Off => "Off",
-            AudioSpatialMode::DolbyCinema => "Spatial 3D",
+            AudioSpatialMode::Off => "Flat",
+            AudioSpatialMode::DolbyCinema => "3D",
             AudioSpatialMode::StudioClarity => "Clarity",
             AudioSpatialMode::BassBoost => "Bass",
+            AudioSpatialMode::NightMode => "Night",
+            AudioSpatialMode::Custom => "Custom",
         }
     }
 
@@ -181,15 +205,19 @@ impl AudioSpatialMode {
             AudioSpatialMode::DolbyCinema => "dolby_cinema",
             AudioSpatialMode::StudioClarity => "studio_clarity",
             AudioSpatialMode::BassBoost => "bass_boost",
+            AudioSpatialMode::NightMode => "night_mode",
+            AudioSpatialMode::Custom => "custom",
         }
     }
 
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "off" | "normal" => Some(AudioSpatialMode::Off),
-            "dolby_cinema" | "dolby" | "3d" => Some(AudioSpatialMode::DolbyCinema),
+            "off" | "normal" | "flat" => Some(AudioSpatialMode::Off),
+            "dolby_cinema" | "dolby" | "3d" | "cinema_3d" => Some(AudioSpatialMode::DolbyCinema),
             "studio_clarity" | "clarity" => Some(AudioSpatialMode::StudioClarity),
-            "bass_boost" | "bass" => Some(AudioSpatialMode::BassBoost),
+            "bass_boost" | "bass" | "deep_bass" => Some(AudioSpatialMode::BassBoost),
+            "night_mode" | "night" => Some(AudioSpatialMode::NightMode),
+            "custom" => Some(AudioSpatialMode::Custom),
             _ => None,
         }
     }
@@ -705,6 +733,28 @@ pub struct AppStateSnapshot {
     pub audio_boost_pct: u16,
     #[serde(default)]
     pub audio_spatial_mode: AudioSpatialMode,
+    #[serde(default = "default_eq_bands")]
+    pub audio_eq_bands: [f32; 10],
+    #[serde(default = "default_spatial_width")]
+    pub audio_spatial_width: u16,
+    #[serde(default)]
+    pub audio_ambience: u16,
+    #[serde(default)]
+    pub auto_refresh_secs: u64,
+    #[serde(default)]
+    pub wallpaper_last_date: String,
+    #[serde(default)]
+    pub devtools_dock_bottom: bool,
+    #[serde(default = "default_perm_ask")]
+    pub site_perm_camera: String,
+    #[serde(default = "default_perm_ask")]
+    pub site_perm_mic: String,
+    #[serde(default = "default_perm_ask")]
+    pub site_perm_location: String,
+    #[serde(default = "default_lang")]
+    pub preferred_language: String,
+    #[serde(default = "default_true")]
+    pub pdf_studio_enabled: bool,
     #[serde(default = "default_true")]
     pub quick_search_show_history: bool,
     #[serde(default = "default_true")]
@@ -792,6 +842,17 @@ impl Default for AppStateSnapshot {
             auto_pip_on_switch: true,
             audio_boost_pct: 100,
             audio_spatial_mode: AudioSpatialMode::Off,
+            audio_eq_bands: [0.0; 10],
+            audio_spatial_width: 100,
+            audio_ambience: 0,
+            auto_refresh_secs: 0,
+            wallpaper_last_date: String::new(),
+            devtools_dock_bottom: false,
+            site_perm_camera: "ask".to_string(),
+            site_perm_mic: "ask".to_string(),
+            site_perm_location: "ask".to_string(),
+            preferred_language: "en-US".to_string(),
+            pdf_studio_enabled: true,
             quick_search_show_history: true,
             quick_search_site_default: true,
             quick_search_shortcuts: default_quick_search_shortcuts(),
@@ -1049,7 +1110,7 @@ mod tests {
         assert!(parsed.custom_sidebar_hex.is_empty());
         assert!(parsed.custom_tab_hex.is_empty());
         assert!(parsed.custom_handle_hex.is_empty());
-        assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Spatial 3D");
-        assert_eq!(AudioSpatialMode::DolbyCinema.short_label(), "Spatial 3D");
+        assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Cinema 3D");
+        assert_eq!(AudioSpatialMode::DolbyCinema.short_label(), "3D");
     }
 }

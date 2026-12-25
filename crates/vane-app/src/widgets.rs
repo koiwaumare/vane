@@ -1,0 +1,195 @@
+//! Native macOS / Apple-grade widget kit for Vane Settings & popovers.
+//! Replaces generic grey immediate-mode buttons with crisp, balanced surfaces,
+//! proper hover states, and contrast-guarded primary actions.
+
+use crate::motion;
+use crate::theme::{self, lerp_color};
+use eframe::egui::{self, Color32, Response, Sense, Stroke, Ui, Vec2};
+
+pub fn apple_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Palette) -> Response {
+    let dark = ui.visuals().dark_mode;
+    let font = egui::FontId::proportional(12.2);
+    let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
+    let size = Vec2::new((text_w + 22.0).max(58.0), 28.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ht = motion::snappy_hover_t(ctx, resp.id.with("ab_h"), resp.hovered());
+    let base_fill = if dark {
+        Color32::from_rgb(0x36, 0x36, 0x3A)
+    } else {
+        Color32::WHITE
+    };
+    let hov_fill = if dark {
+        Color32::from_rgb(0x42, 0x42, 0x47)
+    } else {
+        Color32::from_rgb(0xF3, 0xF4, 0xF7)
+    };
+    let border = if dark {
+        Color32::from_rgb(0x4E, 0x4E, 0x54)
+    } else {
+        Color32::from_rgb(0xD2, 0xD4, 0xDA)
+    };
+    ui.painter().rect_filled(rect, 7.5, lerp_color(base_fill, hov_fill, ht));
+    ui.painter().rect_stroke(rect, 7.5, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        p.ink,
+    );
+    resp
+}
+
+pub fn apple_primary_button(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    label: &str,
+    p: theme::Palette,
+) -> Response {
+    let font = egui::FontId::proportional(12.2);
+    let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE).size().x;
+    let size = Vec2::new((text_w + 24.0).max(66.0), 28.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ht = motion::snappy_hover_t(ctx, resp.id.with("apb_h"), resp.hovered());
+    let lum = 0.2126 * (p.accent.r() as f32 / 255.0)
+        + 0.7152 * (p.accent.g() as f32 / 255.0)
+        + 0.0722 * (p.accent.b() as f32 / 255.0);
+    let fill_base = if lum > 0.72 {
+        Color32::from_rgb(0x00, 0x7A, 0xFF)
+    } else {
+        p.accent
+    };
+    let fill = lerp_color(fill_base, Color32::WHITE, ht * 0.14);
+    ui.painter().rect_filled(rect, 7.5, fill);
+    ui.painter().text(
+        rect.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        Color32::WHITE,
+    );
+    resp
+}
+
+pub fn apple_segmented(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    id: egui::Id,
+    options: &[&str],
+    current: usize,
+    p: theme::Palette,
+) -> Option<usize> {
+    let dark = ui.visuals().dark_mode;
+    let track_bg = if dark {
+        Color32::from_rgb(0x20, 0x20, 0x23)
+    } else {
+        Color32::from_rgb(0xE8, 0xE8, 0xED)
+    };
+    let thumb_bg = if dark {
+        Color32::from_rgb(0x46, 0x46, 0x4B)
+    } else {
+        Color32::WHITE
+    };
+    let font = egui::FontId::proportional(11.8);
+    let mut widths = Vec::with_capacity(options.len());
+    let mut total_w = 6.0_f32;
+    for &opt in options {
+        let w = (ui.painter().layout_no_wrap(opt.to_string(), font.clone(), p.ink).size().x + 20.0).max(46.0);
+        widths.push(w);
+        total_w += w;
+    }
+    let (track_r, _) = ui.allocate_exact_size(Vec2::new(total_w, 28.0), Sense::hover());
+    ui.painter().rect_filled(track_r, 8.0, track_bg);
+
+    let mut picked = None;
+    let mut x = track_r.min.x + 3.0;
+    for (i, &opt) in options.iter().enumerate() {
+        let sr = egui::Rect::from_min_size(egui::pos2(x, track_r.min.y + 3.0), Vec2::new(widths[i], 22.0));
+        let sresp = ui.interact(sr, id.with(("seg", i)), Sense::click());
+        if sresp.hovered() {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+        let is_cur = i == current;
+        if is_cur {
+            ui.painter().rect_filled(sr, 6.0, thumb_bg);
+            ui.painter().rect_stroke(
+                sr,
+                6.0,
+                Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 70 } else { 22 })),
+                egui::StrokeKind::Inside,
+            );
+        } else if sresp.hovered() {
+            ui.painter().rect_filled(
+                sr,
+                6.0,
+                Color32::from_rgba_unmultiplied(128, 128, 140, 26),
+            );
+        }
+        ui.painter().text(
+            sr.center(),
+            egui::Align2::CENTER_CENTER,
+            opt,
+            font.clone(),
+            if is_cur { p.ink } else { p.ink_muted },
+        );
+        if sresp.clicked() && !is_cur {
+            picked = Some(i);
+        }
+        x += widths[i];
+    }
+    picked
+}
+
+/// Clean macOS System Settings sidebar row with colorful rounded-square icon badge
+/// and solid high-contrast `#007AFF` active selection pill.
+pub fn apple_sidebar_row(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    icon_bg: Color32,
+    label: &str,
+    glyph: &str,
+    active: bool,
+    p: theme::Palette,
+) -> Response {
+    let w = ui.available_width();
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    if active {
+        ui.painter().rect_filled(r, 8.0, Color32::from_rgb(0x00, 0x7A, 0xFF));
+    } else if resp.hovered() {
+        ui.painter().rect_filled(r, 8.0, Color32::from_rgba_unmultiplied(128, 128, 140, 28));
+    }
+    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 17.0, r.center().y), Vec2::splat(21.0));
+    ui.painter().rect_filled(
+        badge_r,
+        5.5,
+        if active {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+        } else {
+            icon_bg
+        },
+    );
+    ui.painter().text(
+        badge_r.center(),
+        egui::Align2::CENTER_CENTER,
+        glyph,
+        egui::FontId::proportional(11.5),
+        Color32::WHITE,
+    );
+    ui.painter().text(
+        egui::pos2(r.min.x + 35.0, r.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        egui::FontId::proportional(12.6),
+        if active { Color32::WHITE } else { p.ink },
+    );
+    resp
+}

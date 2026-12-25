@@ -4,6 +4,7 @@ mod color_wheel;
 mod icons;
 mod motion;
 mod theme;
+mod widgets;
 
 use eframe::egui;
 use icons::{
@@ -22,19 +23,23 @@ use std::time::{Duration, Instant};
 use theme::{css_hex, lerp_color, paint_elevated_pill, swatch_color, tab_group_color};
 use vane_core::model::now_secs;
 use vane_core::{
-    evaluate_command, extract_host, is_vane_url, load_state, normalize_input_url_with_engine,
-    resolve_quick_search_url, save_state_atomic, scan_extensions_dir, site_search_label,
-    suspend_idle_tabs, AccentTheme, AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark,
-    BookmarkFolder, CommandKind, DnsProvider, DownloadEntry, DownloadStatus, ExtensionError,
-    HistoryEntry, LoadedExtension, NewsFeedMode, PaneFocus, SearchEngine, ShieldConfig,
-    StartupMode, Tab, TabGroup, TabGroupColor, ThemeMode, VEngineBackend,
+    evaluate_command, extract_host, generate_totp, is_vane_url, load_state,
+    normalize_input_url_with_engine, parse_otpauth_uri, resolve_quick_search_url,
+    save_state_atomic, scan_extensions_dir, site_search_label, suspend_idle_tabs, AccentTheme,
+    AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark, BookmarkFolder, CommandKind,
+    DnsProvider, DownloadEntry, DownloadStatus, ExtensionError, HistoryEntry, LoadedExtension,
+    NewsFeedMode, PaneFocus, PasswordEntry, SearchEngine, ShieldConfig, StartupMode, Tab,
+    TabGroup, TabGroupColor, ThemeMode, TotpEntry, VEngineBackend, VaultData, WalletEntry,
+    WalletKind,
 };
 use vane_engine::{
     capture_window_rect, collect_runtime_process_stats, configure_child_popup_frame,
     configure_fullscreen_window_frame, configure_native_window_frame,
-    copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes, default_cef_runtime_dir,
-    detect_vengine_status, encode_image_as_data_uri, focus_native_window,
-    init_windows_app_identity, prompt_open_image_file_dialog, start_native_window_drag,
+    copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
+    default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
+    focus_native_window, init_windows_app_identity, load_vault, notify_windows_icon_cache_refresh,
+    prompt_open_image_file_dialog, prompt_open_pdf_dialog, prompt_save_pdf_dialog,
+    read_pdf_base64, save_pdf_from_base64, save_vault, start_native_window_drag,
     start_native_window_resize, webview2_runtime_version, AdblockUpdateChecker,
     AdblockUpdateStatus, CapturedFrame, ContentRect, ContextMenuInfo, CwsInstaller, EngineEvent,
     FaviconLoader, FxRatesFetcher, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
@@ -92,8 +97,10 @@ struct SuggestionItem {
 enum SettingsSection {
     General,
     Appearance,
+    Vault,
     Privacy,
     Media,
+    Pdf,
     Downloads,
     Tabs,
     Extensions,
@@ -238,6 +245,32 @@ struct VaneApp {
     color_target_part: usize,
     tab_last_heartbeat: HashMap<u64, Instant>,
     tab_last_recover: HashMap<u64, Instant>,
+    last_auto_refresh: Instant,
+    last_ai_panel_url: String,
+    ai_island_hover_at: Option<Instant>,
+    pending_lens_post_html: Option<String>,
+    pending_gemini_prompt: Option<String>,
+    audio_live_level: f32,
+    vault_path: PathBuf,
+    vault: VaultData,
+    vault_otp_input: String,
+    vault_pw_site: String,
+    vault_pw_user: String,
+    vault_pw_pass: String,
+    vault_wallet_label: String,
+    vault_wallet_sub: String,
+    vault_wallet_val: String,
+    devtools_open: bool,
+    devtools_tab: usize,
+    devtools_size: f32,
+    devtools_logs: Vec<(String, String)>,
+    devtools_net: Vec<(String, String, u16, u32)>,
+    devtools_dom: String,
+    devtools_storage: String,
+    devtools_source: String,
+    devtools_eval_input: String,
+    resizing_devtools: bool,
+    qr_popup_url: Option<String>,
 }
 
 fn resolve_app_root() -> PathBuf {
@@ -449,6 +482,8 @@ impl VaneApp {
             state.adblock_last_checked_secs = now_secs();
             adblock_checker.check_with_auto(ubol_ver_boot, true, extensions_dir.clone());
         }
+        let vault_path = workspace_root.join("profiles").join("vane_vault.dat");
+        let vault = load_vault(&vault_path);
         let custom_color_rgb = theme::parse_hex_rgb(&state.custom_accent_hex).unwrap_or([0x25, 0x63, 0xEB]);
         let ctx_engine = cc.egui_ctx.clone();
         let proxy_input = state.proxy_url.clone();
@@ -600,6 +635,32 @@ impl VaneApp {
             color_target_part: 0,
             tab_last_heartbeat: HashMap::new(),
             tab_last_recover: HashMap::new(),
+            last_auto_refresh: Instant::now(),
+            last_ai_panel_url: GEMINI_URL.to_string(),
+            ai_island_hover_at: None,
+            pending_lens_post_html: None,
+            pending_gemini_prompt: None,
+            audio_live_level: 0.0,
+            vault_path,
+            vault,
+            vault_otp_input: String::new(),
+            vault_pw_site: String::new(),
+            vault_pw_user: String::new(),
+            vault_pw_pass: String::new(),
+            vault_wallet_label: String::new(),
+            vault_wallet_sub: String::new(),
+            vault_wallet_val: String::new(),
+            devtools_open: false,
+            devtools_tab: 0,
+            devtools_size: 320.0,
+            devtools_logs: Vec::new(),
+            devtools_net: Vec::new(),
+            devtools_dom: String::new(),
+            devtools_storage: String::new(),
+            devtools_source: String::new(),
+            devtools_eval_input: String::new(),
+            resizing_devtools: false,
+            qr_popup_url: None,
         }
     }
 
@@ -2209,6 +2270,24 @@ impl VaneApp {
             }
         } else if cmd == "toggle_ai_panel" {
             self.toggle_ai_panel();
+        } else if cmd == "pdf_open_dialog" {
+            if let Some(path) = prompt_open_pdf_dialog() {
+                match read_pdf_base64(&path) {
+                    Ok((name, b64)) => {
+                        let name_js = serde_json::to_string(&name).unwrap_or_else(|_| "\"document.pdf\"".to_string());
+                        let b64_js = serde_json::to_string(&b64).unwrap_or_else(|_| "\"\"".to_string());
+                        self.engine.eval_js(
+                            tab_id,
+                            &format!("if(window.__vaneLoadPdf)window.__vaneLoadPdf({name_js}, {b64_js});"),
+                        );
+                        self.set_notice(format!("Opened {name} in Vane PDF Studio."), false);
+                    }
+                    Err(e) => self.set_notice(e, true),
+                }
+            }
+        } else if cmd == "open_settings_vault" {
+            self.settings_window_open = true;
+            self.settings_section = SettingsSection::Vault;
         } else if let Some(u) = cmd.strip_prefix("open_url:") {
             if u.starts_with("https://") || u.starts_with("http://") {
                 let id = self.open_new_tab(u, true);
@@ -2461,6 +2540,7 @@ impl VaneApp {
                     }
                 }
                 EngineEvent::LoadStarted { tab_id } => {
+                    self.tab_last_heartbeat.insert(tab_id, Instant::now());
                     if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
                         if !is_vane_url(&tab.url)
                             && !tab.url.starts_with("chrome-extension://")
@@ -2624,16 +2704,91 @@ impl VaneApp {
                 EngineEvent::TabHeartbeat { tab_id } => {
                     self.tab_last_heartbeat.insert(tab_id, Instant::now());
                 }
+                EngineEvent::AudioLevel { tab_id: _, level } => {
+                    self.audio_live_level = level.clamp(0.0, 1.0);
+                }
+                EngineEvent::DevToolsLog { tab_id: _, level, text } => {
+                    if self.devtools_logs.len() >= 180 {
+                        self.devtools_logs.remove(0);
+                    }
+                    self.devtools_logs.push((level, text));
+                }
+                EngineEvent::DevToolsNet { tab_id: _, method, url, status, ms } => {
+                    if self.devtools_net.len() >= 120 {
+                        self.devtools_net.remove(0);
+                    }
+                    self.devtools_net.push((method, url, status, ms));
+                }
+                EngineEvent::DevToolsSnapshot { tab_id: _, dom_tree, storage, source } => {
+                    self.devtools_dom = dom_tree;
+                    self.devtools_storage = storage;
+                    self.devtools_source = source;
+                }
+                EngineEvent::CopyImagePng { b64 } => {
+                    match copy_png_base64_to_clipboard(&b64) {
+                        Ok(()) => self.set_notice("Image copied to clipboard.", false),
+                        Err(e) => self.set_notice(e, true),
+                    }
+                }
+                EngineEvent::SavePdfRequested { filename, b64 } => {
+                    if let Some(dest) = prompt_save_pdf_dialog(&filename) {
+                        match save_pdf_from_base64(&dest, &b64) {
+                            Ok(n) => self.set_notice(format!("Saved PDF ({} KB).", (n / 1024).max(1)), false),
+                            Err(e) => self.set_notice(e, true),
+                        }
+                    }
+                }
+                EngineEvent::NewtabSuggestRequested { tab_id, query } => {
+                    let ans = evaluate_command(query.trim(), &self.fx_rates_usd).map(|a| {
+                        serde_json::json!({
+                            "result": a.result,
+                            "subtitle": a.subtitle,
+                            "copy": a.copy_value,
+                        })
+                    });
+                    let mut list = Vec::new();
+                    for s in self.collect_suggestions(&query, tab_id).into_iter().take(6) {
+                        let (url, q_str) = match s.action {
+                            SuggestionAction::Navigate(u) => (Some(u), None),
+                            SuggestionAction::Search(q) => (None, Some(q)),
+                            SuggestionAction::SwitchTab(_) => (None, None),
+                        };
+                        if url.is_some() || q_str.is_some() {
+                            list.push(serde_json::json!({
+                                "label": s.label,
+                                "sub": s.sublabel,
+                                "url": url,
+                                "query": q_str,
+                            }));
+                        }
+                    }
+                    let payload = serde_json::json!({ "answer": ans, "items": list });
+                    self.engine.eval_js(
+                        tab_id,
+                        &format!("if(window.__vaneShowNewtabSuggestions)window.__vaneShowNewtabSuggestions({payload});"),
+                    );
+                }
                 EngineEvent::PageContextExtracted {
                     tab_id: _,
                     title,
                     url,
                     snippet,
                 } => {
-                    self.ai_island_ctx_title = title;
-                    self.ai_island_ctx_url = url;
-                    self.ai_island_ctx_snippet = snippet;
-                    self.set_notice("Captured active tab context for Gemini.", false);
+                    self.ai_island_ctx_title = title.clone();
+                    self.ai_island_ctx_url = url.clone();
+                    self.ai_island_ctx_snippet = snippet.clone();
+                    if self.pending_gemini_prompt.is_some() {
+                        let prompt = format!(
+                            "Please analyze this active webpage tab:\nTitle: {title}\nURL: {url}\n\nContent excerpt:\n{snippet}"
+                        );
+                        self.pending_gemini_prompt = None;
+                        self.state.ai_panel_open = true;
+                        self.ai_panel_url = GEMINI_URL.to_string();
+                        self.engine.inject_gemini_context(AI_SIDEBAR_TAB_ID, &prompt);
+                        self.set_notice("Sent active tab context to Gemini.", false);
+                    } else {
+                        self.set_notice("Captured active tab context for Gemini.", false);
+                    }
                 }
                 EngineEvent::Notice { message, is_error } => {
                     self.set_notice(message, is_error);
@@ -2890,7 +3045,8 @@ impl VaneApp {
             self.adjust_zoom(focused, zd);
         }
         if open_devtools {
-            self.engine.open_devtools(focused);
+            self.devtools_open = true;
+            self.engine.request_devtools_snapshot(focused);
         }
         if open_inspector {
             self.open_or_focus_internal_tab("vane://inspector", frame);
@@ -3070,7 +3226,10 @@ impl eframe::App for VaneApp {
         // so Inspect Element / View Source never corrupt the root window bounds.
         if let Some(pending) = self.pending_ctx_action.take() {
             match pending {
-                PendingContextAction::OpenDevTools(tid) => self.engine.open_devtools(tid),
+                PendingContextAction::OpenDevTools(tid) => {
+                    self.devtools_open = true;
+                    self.engine.request_devtools_snapshot(tid);
+                }
                 PendingContextAction::OpenUrl { url, is_private } => {
                     let id = self.open_new_tab_with_privacy(&url, true, is_private);
                     self.ensure_tab_loaded(id, frame, self.last_pane_rect);
@@ -3200,13 +3359,37 @@ impl eframe::App for VaneApp {
                 self.refresh_open_internal_tabs();
             }
         }
+        // Daily wallpaper auto-refresh check (fetches new Bing photos when date changes)
+        let today_key = format!("{}", now_secs() / 86_400);
         if let Some(photos) = self.news_fetcher.poll_wallpapers() {
             if !photos.is_empty() {
                 self.wallpaper_photos = photos;
-                if self.state.wallpaper_auto_switch == "daily" && self.state.newtab_wallpaper.is_empty() {
-                    self.state.newtab_wallpaper = self.wallpaper_photos[0].url.clone();
+                if self.state.wallpaper_auto_switch == "daily"
+                    && (self.state.newtab_wallpaper.is_empty()
+                        || self.state.wallpaper_last_date != today_key)
+                {
+                    let pick = (now_secs() / 86_400) as usize % self.wallpaper_photos.len();
+                    self.state.newtab_wallpaper = self.wallpaper_photos[pick].url.clone();
+                    self.state.wallpaper_last_date = today_key.clone();
+                    self.persist();
                 }
                 self.refresh_open_internal_tabs();
+            }
+        }
+        // Periodic Auto-Refresh timer for active web tab
+        if self.state.auto_refresh_secs > 0
+            && self.last_auto_refresh.elapsed() >= Duration::from_secs(self.state.auto_refresh_secs)
+        {
+            self.last_auto_refresh = Instant::now();
+            let active_id = self.focused_tab_id();
+            let active_url = self
+                .tab_index(active_id)
+                .map(|i| self.state.tabs[i].url.clone())
+                .unwrap_or_default();
+            if !is_vane_url(&active_url) && !active_url.is_empty() && self.engine.has_tab(active_id) {
+                let data = self.build_internal_data();
+                self.engine.reload(active_id, &active_url, &data);
+                self.tab_last_heartbeat.insert(active_id, Instant::now());
             }
         }
         if let Some(rates) = self.fx_fetcher.poll() {
@@ -4161,6 +4344,25 @@ impl eframe::App for VaneApp {
                             1.0,
                             false,
                         );
+                        self.last_ai_panel_url = self.ai_panel_url.clone();
+                    }
+                    if let Some(post_html) = self.pending_lens_post_html.take() {
+                        self.engine.load_html_tab(AI_SIDEBAR_TAB_ID, &post_html);
+                        self.last_ai_panel_url = "lens_post".to_string();
+                    } else if self.last_ai_panel_url != self.ai_panel_url {
+                        let data = self.build_internal_data_for(false);
+                        let _ = self.engine.navigate(
+                            AI_SIDEBAR_TAB_ID,
+                            &self.ai_panel_url,
+                            frame,
+                            ai_content_rect,
+                            &self.extensions,
+                            &self.state.shield,
+                            &data,
+                            1.0,
+                            false,
+                        );
+                        self.last_ai_panel_url = self.ai_panel_url.clone();
                     }
                     visible_panes.push((AI_SIDEBAR_TAB_ID, ai_content_rect));
 
@@ -4174,6 +4376,55 @@ impl eframe::App for VaneApp {
                     web_rect
                 } else {
                     avail_full
+                };
+                // Docked In-Window vEngine DevTools (same browser window!)
+                let avail = if self.devtools_open && avail.height() > 260.0 && avail.width() > 420.0 {
+                    let dt_bottom = self.state.devtools_dock_bottom;
+                    let dt_gutter = 6.0_f32;
+                    let (page_r, g_r, dt_r) = if dt_bottom {
+                        let dt_h = self.devtools_size.clamp(160.0, (avail.height() * 0.55).max(160.0));
+                        let top_h = (avail.height() - dt_h - dt_gutter).max(120.0);
+                        (
+                            egui::Rect::from_min_size(avail.min, egui::vec2(avail.width(), top_h)),
+                            egui::Rect::from_min_size(egui::pos2(avail.min.x, avail.min.y + top_h), egui::vec2(avail.width(), dt_gutter)),
+                            egui::Rect::from_min_size(egui::pos2(avail.min.x, avail.min.y + top_h + dt_gutter), egui::vec2(avail.width(), dt_h)),
+                        )
+                    } else {
+                        let dt_w = self.devtools_size.clamp(280.0, (avail.width() * 0.52).max(280.0));
+                        let left_w = (avail.width() - dt_w - dt_gutter).max(220.0);
+                        (
+                            egui::Rect::from_min_size(avail.min, egui::vec2(left_w, avail.height())),
+                            egui::Rect::from_min_size(egui::pos2(avail.min.x + left_w, avail.min.y), egui::vec2(dt_gutter, avail.height())),
+                            egui::Rect::from_min_size(egui::pos2(avail.min.x + left_w + dt_gutter, avail.min.y), egui::vec2(dt_w, avail.height())),
+                        )
+                    };
+                    let g_resp = ui.interact(g_r, egui::Id::new("dt_divider"), egui::Sense::click_and_drag());
+                    if g_resp.hovered() || self.resizing_devtools {
+                        ctx.set_cursor_icon(if dt_bottom {
+                            egui::CursorIcon::ResizeVertical
+                        } else {
+                            egui::CursorIcon::ResizeHorizontal
+                        });
+                    }
+                    if g_resp.is_pointer_button_down_on() && primary_pressed {
+                        self.resizing_devtools = true;
+                    }
+                    if self.resizing_devtools {
+                        if let Some(pos) = hover_pos {
+                            self.devtools_size = if dt_bottom {
+                                (avail.max.y - pos.y).clamp(160.0, 520.0)
+                            } else {
+                                (avail.max.x - pos.x).clamp(280.0, 620.0)
+                            };
+                        }
+                        if !any_down {
+                            self.resizing_devtools = false;
+                        }
+                    }
+                    self.render_docked_devtools(ui, ctx, dt_r, p, focused_id);
+                    page_r
+                } else {
+                    avail
                 };
                 self.last_viewport_logical_rect = avail;
 
@@ -4484,6 +4735,9 @@ impl eframe::App for VaneApp {
 
         // True Android-style Circle to Search lasso overlay
         self.render_circle_to_search_viewport(ctx, p, frame);
+
+        // QR Code preview popup (from right-click "Create QR Code")
+        self.render_qr_popup_viewport(ctx, p, frame);
 
         // Proper Chrome/Edge/Safari-grade dedicated Settings Window
         if self.settings_window_open {
@@ -8545,63 +8799,37 @@ impl VaneApp {
                     });
                 });
 
-            // Left category rail with proper vector icons
+            // Left category rail — macOS System Settings colorful icon badges + solid #007AFF active pill
             egui::SidePanel::left("settings_rail")
                 .resizable(false)
-                .exact_width(206.0)
+                .exact_width(214.0)
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(p.frame_bg)
-                        .inner_margin(egui::Margin::symmetric(12, 14)),
+                        .fill(if dark {
+                            egui::Color32::from_rgb(0x23, 0x23, 0x26)
+                        } else {
+                            egui::Color32::from_rgb(0xEC, 0xEC, 0xF0)
+                        })
+                        .inner_margin(egui::Margin::symmetric(10, 14)),
                 )
                 .show(win_ctx, |ui| {
-                    ui.spacing_mut().item_spacing.y = 4.0;
-                    for (sec, icon, label) in [
-                        (SettingsSection::General, SettingsIcon::General, "General & Startup"),
-                        (SettingsSection::Appearance, SettingsIcon::Appearance, "Appearance"),
-                        (SettingsSection::Privacy, SettingsIcon::Privacy, "Privacy & Security"),
-                        (SettingsSection::Media, SettingsIcon::Media, "Media & Streaming"),
-                        (SettingsSection::Downloads, SettingsIcon::Downloads, "Downloads"),
-                        (SettingsSection::Tabs, SettingsIcon::Tabs, "Tabs & Performance"),
-                        (SettingsSection::Extensions, SettingsIcon::Extensions, "Extensions"),
-                        (SettingsSection::About, SettingsIcon::About, "About Vane"),
+                    ui.spacing_mut().item_spacing.y = 3.0;
+                    for (sec, bg, glyph, label) in [
+                        (SettingsSection::General, egui::Color32::from_rgb(0x6E, 0x73, 0x7B), "⚙", "General"),
+                        (SettingsSection::Appearance, egui::Color32::from_rgb(0x00, 0x7A, 0xFF), "◐", "Appearance"),
+                        (SettingsSection::Vault, egui::Color32::from_rgb(0x58, 0x56, 0xD6), "🔑", "Vault & 2FA"),
+                        (SettingsSection::Privacy, egui::Color32::from_rgb(0x22, 0x9A, 0x5B), "🛡", "Privacy & Shield"),
+                        (SettingsSection::Media, egui::Color32::from_rgb(0xFF, 0x3B, 0x5C), "♫", "vEngine Sonic"),
+                        (SettingsSection::Pdf, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), "PDF", "PDF Studio"),
+                        (SettingsSection::Downloads, egui::Color32::from_rgb(0x0A, 0x84, 0xFF), "↓", "Downloads"),
+                        (SettingsSection::Tabs, egui::Color32::from_rgb(0xF5, 0x9E, 0x0B), "▤", "Tabs & Perf"),
+                        (SettingsSection::Extensions, egui::Color32::from_rgb(0x8B, 0x5C, 0xF6), "⊞", "Extensions"),
+                        (SettingsSection::About, egui::Color32::from_rgb(0x64, 0x74, 0x8B), "i", "Developer & About"),
                     ] {
                         let active = self.settings_search.trim().is_empty()
                             && self.settings_section == sec;
-                        let (r, resp) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 34.0),
-                            egui::Sense::click(),
-                        );
-                        if resp.hovered() {
-                            win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                        }
-                        if active {
-                            paint_elevated_pill(
-                                ui.painter(),
-                                r,
-                                9.0,
-                                p.surface_active,
-                                p.border,
-                                0.4,
-                            );
-                        } else if resp.hovered() {
-                            ui.painter().rect_filled(r, 9.0, p.surface_hover);
-                        }
-                        draw_settings_icon(
-                            ui.painter(),
-                            egui::pos2(r.min.x + 16.0, r.center().y),
-                            icon,
-                            if active { p.accent } else { p.ink_muted },
-                        );
-                        ui.painter().text(
-                            egui::pos2(r.min.x + 34.0, r.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            label,
-                            egui::FontId::proportional(13.0),
-                            if active { p.accent } else { p.ink },
-                        );
-                        if resp.clicked() {
+                        if widgets::apple_sidebar_row(ui, win_ctx, bg, label, glyph, active, p).clicked() {
                             self.settings_search.clear();
                             self.settings_section = sec;
                         }
@@ -8968,7 +9196,11 @@ impl VaneApp {
                                                     .color(p.ink_muted),
                                             );
                                             ui.add_space(6.0);
-                                            if ui.small_button("Reset This Target").clicked() {
+                                            if let Some(hex) = color_wheel::show_rgb_hex_editor(ui, part_key, cur_col, p) {
+                                                self.set_custom_part_color(ctx, part_key, &hex);
+                                            }
+                                            ui.add_space(4.0);
+                                            if widgets::apple_button(ui, win_ctx, "Reset This Target", p).clicked() {
                                                 self.set_custom_part_color(ctx, part_key, "reset");
                                             }
                                         });
@@ -9017,35 +9249,28 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Start Page Wallpaper").strong());
+                                    ui.label(
+                                        egui::RichText::new("Real daily photography with automatic dark scrim for sharp text contrast.")
+                                            .size(11.5)
+                                            .color(p.ink_muted),
+                                    );
                                     ui.add_space(6.0);
                                     ui.horizontal_wrapped(|ui| {
-                                        for (lbl, id) in [
-                                            ("None", ""),
-                                            ("Mist", "preset:nordic_mist"),
-                                            ("Cobalt", "preset:cobalt_wave"),
-                                            ("Dusk", "preset:alpine_dusk"),
-                                            ("Sand", "preset:warm_sand"),
-                                            ("Aurora", "preset:midnight_aurora"),
-                                        ] {
-                                            if ui
-                                                .selectable_label(
-                                                    self.state.newtab_wallpaper == id,
-                                                    lbl,
-                                                )
-                                                .clicked()
-                                            {
-                                                self.state.newtab_wallpaper = id.to_string();
-                                                self.cached_wallpaper_data_uri = None;
-                                                self.refresh_open_internal_tabs();
-                                                self.persist();
-                                            }
+                                        if widgets::apple_button(ui, win_ctx, "None", p).clicked() {
+                                            self.state.newtab_wallpaper.clear();
+                                            self.cached_wallpaper_data_uri = None;
+                                            self.refresh_open_internal_tabs();
+                                            self.persist();
                                         }
-                                        if ui.small_button("Choose Image...").clicked() {
+                                        if widgets::apple_primary_button(ui, win_ctx, "Refresh Daily Photos", p).clicked() {
+                                            self.news_fetcher.request_wallpapers();
+                                            self.set_notice("Fetching 12 fresh scenic wallpapers...", false);
+                                        }
+                                        if widgets::apple_button(ui, win_ctx, "Upload Image...", p).clicked() {
                                             if let Some(path) = prompt_open_image_file_dialog() {
                                                 let p_str = path.to_string_lossy().to_string();
                                                 if let Some(uri) = encode_image_as_data_uri(&path) {
-                                                    self.cached_wallpaper_data_uri =
-                                                        Some((p_str.clone(), uri));
+                                                    self.cached_wallpaper_data_uri = Some((p_str.clone(), uri));
                                                     self.state.newtab_wallpaper = p_str;
                                                     self.refresh_open_internal_tabs();
                                                     self.persist();
@@ -9053,6 +9278,29 @@ impl VaneApp {
                                             }
                                         }
                                     });
+                                    ui.add_space(8.0);
+                                    let auto_idx = match self.state.wallpaper_auto_switch.as_str() {
+                                        "every_tab" => 1,
+                                        "daily" => 2,
+                                        _ => 0,
+                                    };
+                                    if let Some(next_idx) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_wp_auto"),
+                                        &["Manual", "Every Tab", "Daily Refresh"],
+                                        auto_idx,
+                                        p,
+                                    ) {
+                                        self.state.wallpaper_auto_switch = match next_idx {
+                                            1 => "every_tab",
+                                            2 => "daily",
+                                            _ => "off",
+                                        }
+                                        .to_string();
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Sidebar").strong());
@@ -9103,6 +9351,209 @@ impl VaneApp {
                                             zoom_delta = Some(None);
                                         }
                                     });
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Vault,
+                                "vault authenticator totp 2fa google password wallet card crypto security",
+                            ) {
+                                ui.label(egui::RichText::new("Vane Vault & Authenticator").size(19.0).strong().color(p.ink));
+                                ui.add_space(4.0);
+                                ui.label(egui::RichText::new("Protected locally with Windows DPAPI encryption (profiles/vane_vault.dat).").size(11.8).color(p.ink_muted));
+                                ui.add_space(10.0);
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("2FA Authenticator (TOTP)").strong());
+                                    ui.label(egui::RichText::new("Paste an otpauth://totp/... URI (Google Authenticator, Authy, Microsoft Authenticator) or a Base32 secret.").size(11.5).color(p.ink_muted));
+                                    ui.add_space(6.0);
+                                    ui.horizontal(|ui| {
+                                        let w = (ui.available_width() - 96.0).max(160.0);
+                                        ui.add_sized([w, 28.0], egui::TextEdit::singleline(&mut self.vault_otp_input).hint_text("otpauth://totp/... or Base32 secret"));
+                                        if widgets::apple_primary_button(ui, win_ctx, "Add 2FA", p).clicked() {
+                                            let raw = self.vault_otp_input.trim().to_string();
+                                            let id = self.vault.alloc_id();
+                                            let res = if raw.to_ascii_lowercase().starts_with("otpauth://") {
+                                                parse_otpauth_uri(&raw, id)
+                                            } else if vane_core::decode_base32(&raw).is_some() {
+                                                Ok(TotpEntry {
+                                                    id,
+                                                    issuer: "Account".to_string(),
+                                                    account: String::new(),
+                                                    secret_b32: raw.to_ascii_uppercase(),
+                                                    digits: 6,
+                                                    period: 30,
+                                                })
+                                            } else {
+                                                Err("Enter a valid otpauth:// URI or Base32 secret.".to_string())
+                                            };
+                                            match res {
+                                                Ok(entry) => {
+                                                    self.vault.totp.push(entry);
+                                                    self.vault_otp_input.clear();
+                                                    let _ = save_vault(&self.vault_path, &self.vault);
+                                                    self.set_notice("Authenticator account added & encrypted.", false);
+                                                }
+                                                Err(e) => self.set_notice(e, true),
+                                            }
+                                        }
+                                    });
+                                    let now = now_secs();
+                                    let mut rm_totp: Option<u64> = None;
+                                    let mut vault_notice: Option<String> = None;
+                                    for entry in &self.vault.totp {
+                                        if let Some((code, rem)) = generate_totp(&entry.secret_b32, now, entry.digits, entry.period) {
+                                            ui.add_space(6.0);
+                                            ui.horizontal(|ui| {
+                                                ui.label(egui::RichText::new(format!("{} {}", entry.issuer, entry.account)).size(12.2).color(p.ink));
+                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                    if widgets::apple_button(ui, win_ctx, "Remove", p).clicked() {
+                                                        rm_totp = Some(entry.id);
+                                                    }
+                                                    if widgets::apple_button(ui, win_ctx, "Copy", p).clicked() {
+                                                        ctx.copy_text(code.clone());
+                                                        vault_notice = Some(format!("Copied 2FA code {code}"));
+                                                    }
+                                                    ui.label(egui::RichText::new(format!("{rem}s")).size(11.0).color(if rem <= 5 { p.error } else { p.ink_muted }));
+                                                    ui.label(egui::RichText::new(&code).monospace().strong().size(16.0).color(p.accent));
+                                                });
+                                            });
+                                        }
+                                    }
+                                    if !self.vault.totp.is_empty() {
+                                        win_ctx.request_repaint_after(Duration::from_secs(1));
+                                    }
+                                    if let Some(msg) = vault_notice {
+                                        self.set_notice(msg, false);
+                                    }
+                                    if let Some(rid) = rm_totp {
+                                        self.vault.totp.retain(|e| e.id != rid);
+                                        let _ = save_vault(&self.vault_path, &self.vault);
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Passwords & Passkey Vault").strong());
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized([150.0, 26.0], egui::TextEdit::singleline(&mut self.vault_pw_site).hint_text("Site"));
+                                        ui.add_sized([140.0, 26.0], egui::TextEdit::singleline(&mut self.vault_pw_user).hint_text("Email/User"));
+                                        ui.add_sized([130.0, 26.0], egui::TextEdit::singleline(&mut self.vault_pw_pass).password(true).hint_text("Password"));
+                                        if widgets::apple_primary_button(ui, win_ctx, "Save", p).clicked() && !self.vault_pw_site.trim().is_empty() {
+                                            let id = self.vault.alloc_id();
+                                            self.vault.passwords.push(PasswordEntry {
+                                                id,
+                                                site: self.vault_pw_site.trim().to_string(),
+                                                username: self.vault_pw_user.trim().to_string(),
+                                                password: self.vault_pw_pass.clone(),
+                                                notes: String::new(),
+                                            });
+                                            self.vault_pw_site.clear();
+                                            self.vault_pw_user.clear();
+                                            self.vault_pw_pass.clear();
+                                            let _ = save_vault(&self.vault_path, &self.vault);
+                                        }
+                                    });
+                                    let mut rm_pw = None;
+                                    let mut pw_copied = false;
+                                    for pw in &self.vault.passwords {
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(format!("{} · {}", pw.site, pw.username)).size(12.0));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if widgets::apple_button(ui, win_ctx, "Delete", p).clicked() { rm_pw = Some(pw.id); }
+                                                if widgets::apple_button(ui, win_ctx, "Copy Pass", p).clicked() {
+                                                    ctx.copy_text(pw.password.clone());
+                                                    pw_copied = true;
+                                                }
+                                            });
+                                        });
+                                    }
+                                    if pw_copied {
+                                        self.set_notice("Password copied.", false);
+                                    }
+                                    if let Some(id) = rm_pw {
+                                        self.vault.passwords.retain(|e| e.id != id);
+                                        let _ = save_vault(&self.vault_path, &self.vault);
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Wallet & Payment Cards").strong());
+                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.add_sized([120.0, 26.0], egui::TextEdit::singleline(&mut self.vault_wallet_label).hint_text("Label (Visa/ETH)"));
+                                        ui.add_sized([110.0, 26.0], egui::TextEdit::singleline(&mut self.vault_wallet_sub).hint_text("Network/Name"));
+                                        ui.add_sized([180.0, 26.0], egui::TextEdit::singleline(&mut self.vault_wallet_val).hint_text("Number / Address"));
+                                        if widgets::apple_primary_button(ui, win_ctx, "Add", p).clicked() && !self.vault_wallet_val.trim().is_empty() {
+                                            let id = self.vault.alloc_id();
+                                            let is_crypto = self.vault_wallet_val.trim().starts_with("0x") || self.vault_wallet_val.trim().len() > 26;
+                                            self.vault.wallet.push(WalletEntry {
+                                                id,
+                                                kind: if is_crypto { WalletKind::Crypto } else { WalletKind::Card },
+                                                label: self.vault_wallet_label.trim().to_string(),
+                                                subtitle: self.vault_wallet_sub.trim().to_string(),
+                                                value: self.vault_wallet_val.trim().to_string(),
+                                                expiry: String::new(),
+                                            });
+                                            self.vault_wallet_label.clear();
+                                            self.vault_wallet_sub.clear();
+                                            self.vault_wallet_val.clear();
+                                            let _ = save_vault(&self.vault_path, &self.vault);
+                                        }
+                                    });
+                                    let mut rm_w = None;
+                                    let mut w_copied = false;
+                                    for w in &self.vault.wallet {
+                                        ui.add_space(4.0);
+                                        let masked = if w.value.len() > 8 {
+                                            format!("•••• {}", &w.value[w.value.len() - 4..])
+                                        } else {
+                                            w.value.clone()
+                                        };
+                                        ui.horizontal(|ui| {
+                                            ui.label(format!("{} ({}) · {masked}", w.label, w.kind.label()));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if widgets::apple_button(ui, win_ctx, "Remove", p).clicked() { rm_w = Some(w.id); }
+                                                if widgets::apple_button(ui, win_ctx, "Copy", p).clicked() {
+                                                    ctx.copy_text(w.value.clone());
+                                                    w_copied = true;
+                                                }
+                                            });
+                                        });
+                                    }
+                                    if w_copied {
+                                        self.set_notice("Wallet entry copied.", false);
+                                    }
+                                    if let Some(id) = rm_w {
+                                        self.vault.wallet.retain(|e| e.id != id);
+                                        let _ = save_vault(&self.vault_path, &self.vault);
+                                    }
+                                });
+                            }
+
+                            if show_sec(
+                                SettingsSection::Pdf,
+                                "pdf studio reader editor annotate sign redact",
+                            ) {
+                                ui.label(egui::RichText::new("Vane PDF Studio").size(19.0).strong().color(p.ink));
+                                ui.add_space(10.0);
+                                card(ui, &mut |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label("Enable built-in Vane PDF Studio");
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let mut en = self.state.pdf_studio_enabled;
+                                            if safari_toggle(ui, win_ctx, egui::Id::new("tg_pdf_en"), &mut en, p) {
+                                                self.state.pdf_studio_enabled = en;
+                                                self.persist();
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(8.0);
+                                    ui.label(egui::RichText::new("Includes Pen, Highlighter, Rectangle, Arrow, Text, Redact, Signature Pad, Rotate, Dark Read & real PDF export.").size(12.0).color(p.ink_muted));
+                                    ui.add_space(8.0);
+                                    if widgets::apple_primary_button(ui, win_ctx, "Open Vane PDF Studio", p).clicked() {
+                                        let id = self.open_new_tab("vane://pdf", true);
+                                        self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                                        close_win = true;
+                                    }
                                 });
                             }
 
@@ -9391,48 +9842,89 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new("vEngine Sonic · 10-Band Audio Engine").strong());
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let bar_r = egui::Rect::from_min_size(ui.cursor().min - egui::vec2(84.0, 0.0), egui::vec2(80.0, 8.0));
+                                            ui.painter().rect_filled(bar_r, 4.0, p.border);
+                                            let fw = (bar_r.width() * self.audio_live_level.clamp(0.0, 1.0)).max(2.0);
+                                            ui.painter().rect_filled(
+                                                egui::Rect::from_min_size(bar_r.min, egui::vec2(fw, 8.0)),
+                                                4.0,
+                                                if self.audio_live_level > 0.85 { p.error } else { p.shield_green },
+                                            );
+                                            ui.add_space(86.0);
+                                        });
+                                    });
                                     ui.label(
-                                        egui::RichText::new("Volume Boost & Spatial 3D Audio").strong(),
+                                        egui::RichText::new("Preamp Boost (100%–400%), 10-Band Graphic EQ, Mid-Side Stereo Width, Room Ambience & Mastering Limiter.")
+                                            .size(11.5)
+                                            .color(p.ink_muted),
                                     );
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "True Mid-Side stereo widener, 4-band sculpted EQ, Haas crossfeed & soft limiter (100%–300%).",
-                                        )
-                                        .size(11.5)
-                                        .color(p.ink_muted),
-                                    );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let mut changed_audio = false;
                                     ui.horizontal(|ui| {
-                                        ui.label(format!("Boost: {}%", self.state.audio_boost_pct));
+                                        ui.label(format!("Preamp Boost: {}%", self.state.audio_boost_pct));
                                         let mut bf = self.state.audio_boost_pct as f32;
-                                        if ui
-                                            .add(egui::Slider::new(&mut bf, 100.0..=300.0).step_by(25.0).show_value(false))
-                                            .changed()
-                                        {
+                                        ui.style_mut().spacing.slider_width = 180.0;
+                                        if ui.add(egui::Slider::new(&mut bf, 100.0..=400.0).step_by(10.0).show_value(false)).changed() {
                                             self.state.audio_boost_pct = bf.round() as u16;
                                             changed_audio = true;
                                         }
                                     });
-                                    ui.add_space(4.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(format!("Stereo Width: {}%", self.state.audio_spatial_width));
+                                        let mut wf = self.state.audio_spatial_width as f32;
+                                        ui.style_mut().spacing.slider_width = 160.0;
+                                        if ui.add(egui::Slider::new(&mut wf, 0.0..=200.0).step_by(5.0).show_value(false)).changed() {
+                                            self.state.audio_spatial_width = wf.round() as u16;
+                                            changed_audio = true;
+                                        }
+                                        ui.label(format!("Ambience: {}%", self.state.audio_ambience));
+                                        let mut af = self.state.audio_ambience as f32;
+                                        ui.style_mut().spacing.slider_width = 100.0;
+                                        if ui.add(egui::Slider::new(&mut af, 0.0..=100.0).step_by(5.0).show_value(false)).changed() {
+                                            self.state.audio_ambience = af.round() as u16;
+                                            changed_audio = true;
+                                        }
+                                    });
+                                    ui.add_space(6.0);
                                     ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                                         for mode in AudioSpatialMode::ALL {
-                                            if ui
-                                                .selectable_label(
-                                                    self.state.audio_spatial_mode == mode,
-                                                    mode.label(),
-                                                )
-                                                .clicked()
-                                            {
+                                            let is_cur = self.state.audio_spatial_mode == mode;
+                                            if is_cur {
+                                                let _ = widgets::apple_primary_button(ui, win_ctx, mode.label(), p);
+                                            } else if widgets::apple_button(ui, win_ctx, mode.label(), p).clicked() {
                                                 self.state.audio_spatial_mode = mode;
                                                 changed_audio = true;
                                             }
                                         }
                                     });
+                                    ui.add_space(8.0);
+                                    ui.label(egui::RichText::new("10-Band Graphic EQ (-12 dB to +12 dB)").size(11.5).color(p.ink_muted));
+                                    let band_labels = ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
+                                    ui.horizontal(|ui| {
+                                        ui.spacing_mut().item_spacing.x = 6.0;
+                                        for (idx, lbl) in band_labels.iter().enumerate() {
+                                            ui.vertical(|ui| {
+                                                let mut val = self.state.audio_eq_bands[idx];
+                                                if ui.add(egui::Slider::new(&mut val, -12.0..=12.0).vertical().show_value(false)).changed() {
+                                                    self.state.audio_eq_bands[idx] = val;
+                                                    self.state.audio_spatial_mode = AudioSpatialMode::Custom;
+                                                    changed_audio = true;
+                                                }
+                                                ui.label(egui::RichText::new(*lbl).size(9.5).color(p.ink_muted));
+                                            });
+                                        }
+                                    });
                                     if changed_audio {
-                                        self.engine.set_audio_enhance_all(
+                                        self.engine.set_sonic_all(
                                             self.state.audio_boost_pct,
                                             self.state.audio_spatial_mode.id(),
+                                            &self.state.audio_eq_bands,
+                                            self.state.audio_spatial_width,
+                                            self.state.audio_ambience,
                                         );
                                         self.refresh_open_internal_tabs();
                                         self.persist();
@@ -9608,6 +10100,36 @@ impl VaneApp {
                                     );
                                 });
                                 card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Periodic Auto-Refresh").strong());
+                                    ui.label(egui::RichText::new("Automatically reloads the active web tab on a schedule.").size(11.8).color(p.ink_muted));
+                                    ui.add_space(6.0);
+                                    let cur_ar = match self.state.auto_refresh_secs {
+                                        30 => 1,
+                                        60 => 2,
+                                        300 => 3,
+                                        900 => 4,
+                                        _ => 0,
+                                    };
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_auto_refresh"),
+                                        &["Off", "30s", "1m", "5m", "15m"],
+                                        cur_ar,
+                                        p,
+                                    ) {
+                                        self.state.auto_refresh_secs = match pick {
+                                            1 => 30,
+                                            2 => 60,
+                                            3 => 300,
+                                            4 => 900,
+                                            _ => 0,
+                                        };
+                                        self.last_auto_refresh = Instant::now();
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Split View").strong());
                                     ui.label(
                                         egui::RichText::new(format!(
@@ -9739,7 +10261,7 @@ impl VaneApp {
                                 );
                                 ui.add_space(12.0);
                                 card(ui, &mut |ui| {
-                                    ui.label("Version: 1.2.0");
+                                    ui.label("Version: 1.3.0");
                                     ui.label(format!(
                                         "Engine: vEngine Chromium Runtime ({})",
                                         self.webview2_version
@@ -10380,10 +10902,13 @@ impl VaneApp {
             actions.push(None);
         }
         if has_img {
-            actions.push(Some(("open_img", "Open Image in New Tab".to_string(), "")));
-            actions.push(Some(("lens_img", "Search Image with Google Lens".to_string(), "")));
-            actions.push(Some(("gemini_img", "Google Lens in AI Side Panel".to_string(), "")));
-            actions.push(Some(("copy_img", "Copy Image URL".to_string(), "")));
+            actions.push(Some(("open_img", "Open image in new tab".to_string(), "")));
+            actions.push(Some(("save_img", "Save image as...".to_string(), "")));
+            actions.push(Some(("copy_img_px", "Copy image".to_string(), "")));
+            actions.push(Some(("copy_img", "Copy image address".to_string(), "")));
+            actions.push(Some(("lens_img", "Search image with Vane Lens".to_string(), "")));
+            actions.push(Some(("gemini_img", "Ask Gemini about image".to_string(), "")));
+            actions.push(Some(("qr_img", "Create QR code for image".to_string(), "")));
             actions.push(None);
         }
         if info.is_editable {
@@ -10400,25 +10925,26 @@ impl VaneApp {
             )));
             actions.push(None);
         }
-        actions.push(Some(("back", "Back".to_string(), "Alt+←")));
-        actions.push(Some(("forward", "Forward".to_string(), "Alt+→")));
+        actions.push(Some(("back", "Back".to_string(), "Alt+Left")));
+        actions.push(Some(("forward", "Forward".to_string(), "Alt+Right")));
         actions.push(Some(("reload", "Reload".to_string(), "Ctrl+R")));
         actions.push(None);
-        actions.push(Some(("new_tab", "New Tab".to_string(), "Ctrl+T")));
-        actions.push(Some(("new_priv", "New Private Tab".to_string(), "Ctrl+Shift+N")));
-        actions.push(None);
+        actions.push(Some(("ask_gemini_tab", "Ask Gemini".to_string(), "")));
+        actions.push(Some(("circle_search", "Circle to Search this tab".to_string(), "")));
         if !is_vane_url(&info.page_url) && !info.page_url.is_empty() {
-            actions.push(Some(("copy_page", "Copy Page URL".to_string(), "")));
+            actions.push(Some(("translate_page", "Translate to English".to_string(), "")));
+            actions.push(Some(("qr_page", "Create QR code for page".to_string(), "")));
+            actions.push(Some(("copy_page", "Copy page URL".to_string(), "")));
             actions.push(Some(("print", "Print...".to_string(), "Ctrl+P")));
-            actions.push(Some(("view_source", "View Page Source".to_string(), "")));
+            actions.push(Some(("view_source", "View page source".to_string(), "Ctrl+U")));
         }
-        actions.push(Some(("inspect", "Inspect Element".to_string(), "F12")));
+        actions.push(Some(("inspect", "Inspect (vEngine DevTools)".to_string(), "F12")));
 
         let mut height = 14.0_f32;
         for a in &actions {
-            height += if a.is_some() { 28.0 } else { 9.0 };
+            height += if a.is_some() { 27.0 } else { 9.0 };
         }
-        let pop_w = 248.0_f32;
+        let pop_w = 292.0_f32;
         let pop_h = height.round();
         let root_rect = ctx
             .input(|i| i.viewport().inner_rect)
@@ -10565,17 +11091,39 @@ impl VaneApp {
                 "lens_img" => {
                     let enc = vane_engine::suggest::percent_encode_query(&info.img_url);
                     let lens_url = format!("https://lens.google.com/uploadbyurl?url={enc}");
-                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
-                        url: lens_url,
-                        is_private: is_priv,
-                    });
-                }
-                "gemini_img" => {
-                    let enc = vane_engine::suggest::percent_encode_query(&info.img_url);
-                    let lens_url = format!("https://lens.google.com/uploadbyurl?url={enc}");
                     self.pending_ctx_action = Some(PendingContextAction::OpenInAiPanel(lens_url));
                 }
+                "gemini_img" => {
+                    ctx.copy_text(info.img_url);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenInAiPanel(GEMINI_URL.to_string()));
+                    self.set_notice("Image URL copied — paste in Gemini.", false);
+                }
+                "save_img" => {
+                    let js_u = serde_json::to_string(&info.img_url).unwrap_or_else(|_| "\"\"".to_string());
+                    self.engine.eval_js(
+                        tab_id,
+                        &format!("(function(){{ const a = document.createElement('a'); a.href = {js_u}; a.download = ''; document.body.appendChild(a); a.click(); a.remove(); }})();"),
+                    );
+                }
+                "copy_img_px" => {
+                    self.engine.copy_image_via_page(tab_id, &info.img_url);
+                }
                 "copy_img" => ctx.copy_text(info.img_url),
+                "qr_img" => self.qr_popup_url = Some(info.img_url),
+                "qr_page" => self.qr_popup_url = Some(info.page_url),
+                "translate_page" => {
+                    let enc = vane_engine::suggest::percent_encode_query(&info.page_url);
+                    let t_url = format!("https://translate.google.com/translate?sl=auto&tl=en&u={enc}");
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl { url: t_url, is_private: is_priv });
+                }
+                "ask_gemini_tab" => {
+                    self.pending_gemini_prompt = Some(String::new());
+                    self.engine.request_page_context(tab_id);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenInAiPanel(GEMINI_URL.to_string()));
+                }
+                "circle_search" => {
+                    self.start_circle_to_search(frame, ctx);
+                }
                 "copy_sel" => ctx.copy_text(info.selected_text),
                 "cut" => self.engine.eval_js(tab_id, "document.execCommand('cut');"),
                 "paste" => self.engine.eval_js(tab_id, "document.execCommand('paste');"),
@@ -12105,7 +12653,11 @@ impl VaneApp {
                             lens_r.center(),
                             if lresp.hovered() { p.accent } else { p.ink_muted },
                         );
-                        if mresp.on_hover_text("Open Vane AI Island").clicked() {
+                        let is_hov = pop_ctx.input(|i| i.pointer.hover_pos().is_some());
+                        if is_hov {
+                            self.ai_island_hover_at = Some(Instant::now());
+                        }
+                        if mresp.on_hover_text("Hover or click for Vane AI").clicked() {
                             toggle_expand = true;
                         }
                         if lresp.on_hover_text("Circle to Search").clicked() {
@@ -12491,24 +13043,28 @@ impl VaneApp {
             self.circle_search_points.clear();
             self.circle_search_selection = None;
         } else if let Some(act) = action {
-            if let Some((_, _png, rgba, cw, ch)) = self.circle_search_selection.take() {
-                match copy_rgba_to_windows_clipboard(&rgba, cw, ch) {
-                    Ok(()) => match act {
-                        1 => {
-                            self.state.ai_panel_open = true;
-                            self.ai_panel_url = GOOGLE_LENS_URL.to_string();
-                            self.set_notice("Selection copied — press Ctrl+V in Google Lens.", false);
-                        }
-                        2 => {
-                            self.state.ai_panel_open = true;
-                            self.ai_panel_url = GEMINI_URL.to_string();
-                            self.set_notice("Selection copied — press Ctrl+V in Gemini.", false);
-                        }
-                        _ => {
-                            self.set_notice("Selected region copied to clipboard.", false);
-                        }
-                    },
-                    Err(e) => self.set_notice(e, true),
+            if let Some((_, png_bytes, rgba, cw, ch)) = self.circle_search_selection.take() {
+                let _ = copy_rgba_to_windows_clipboard(&rgba, cw, ch);
+                match act {
+                    1 => {
+                        // Auto-submit cropped PNG directly to Google Lens via multipart POST form inside AI Side Panel!
+                        let b64 = vane_engine::capture::encode_base64(&png_bytes);
+                        let post_html = format!(
+                            r#"<!DOCTYPE html><html><body style="font-family:system-ui;display:flex;align-items:center;justify-content:center;height:100vh;margin:0;background:#F5F5F7;color:#1D1D1F;"><div style="text-align:center;"><p style="font-size:14px;font-weight:600;">Searching with Vane Lens...</p><p style="font-size:12px;color:#6E6E73;">Analyzing circled region</p></div><form id="f" method="POST" action="https://lens.google.com/v3/upload" enctype="multipart/form-data"><input type="file" name="encoded_image" id="inp" style="display:none;"></form><script>(function(){{ const bin = atob('{b64}'); const arr = new Uint8Array(bin.length); for(let i=0;i<bin.length;i++) arr[i]=bin.charCodeAt(i); const file = new File([arr], 'vane-lens.png', {{type:'image/png'}}); const dt = new DataTransfer(); dt.items.add(file); document.getElementById('inp').files = dt.files; document.getElementById('f').submit(); }})();</script></body></html>"#
+                        );
+                        self.pending_lens_post_html = Some(post_html);
+                        self.state.ai_panel_open = true;
+                        self.ai_panel_url = GOOGLE_LENS_URL.to_string();
+                        self.set_notice("Vane Lens is searching your selection...", false);
+                    }
+                    2 => {
+                        self.state.ai_panel_open = true;
+                        self.ai_panel_url = GEMINI_URL.to_string();
+                        self.set_notice("Selection copied — press Ctrl+V in Gemini.", false);
+                    }
+                    _ => {
+                        self.set_notice("Selected region copied to clipboard.", false);
+                    }
                 }
             }
             self.circle_search_frame = None;
@@ -12521,10 +13077,199 @@ impl VaneApp {
             self.circle_search_selection = None;
         }
     }
+    /// Docked in-window vEngine DevTools (Elements, Console, Network, Storage, Source).
+    fn render_docked_devtools(
+        &mut self,
+        ui: &mut egui::Ui,
+        ctx: &egui::Context,
+        rect: egui::Rect,
+        p: theme::Palette,
+        focused_id: u64,
+    ) {
+        ui.painter().rect_filled(rect, 10.0, p.surface_elevated);
+        ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+
+        let inner = rect.shrink2(egui::vec2(10.0, 8.0));
+        ui.scope_builder(egui::UiBuilder::new().max_rect(inner), |ui| {
+            ui.horizontal(|ui| {
+                ui.label(egui::RichText::new("vEngine DevTools").size(12.2).strong().color(p.ink));
+                ui.add_space(6.0);
+                for (i, lbl) in [(0usize, "Elements"), (1, "Console"), (2, "Network"), (3, "Storage"), (4, "Source")] {
+                    if ui.selectable_label(self.devtools_tab == i, egui::RichText::new(lbl).size(11.2)).clicked() {
+                        self.devtools_tab = i;
+                        if matches!(i, 0 | 3 | 4) {
+                            self.engine.request_devtools_snapshot(focused_id);
+                        }
+                    }
+                }
+                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                    if ui.small_button("×").on_hover_text("Close DevTools").clicked() {
+                        self.devtools_open = false;
+                    }
+                    if ui.small_button(if self.state.devtools_dock_bottom { "Dock Right" } else { "Dock Bottom" }).clicked() {
+                        self.state.devtools_dock_bottom = !self.state.devtools_dock_bottom;
+                        self.persist();
+                    }
+                    if ui.small_button("Refresh").clicked() {
+                        self.engine.request_devtools_snapshot(focused_id);
+                    }
+                });
+            });
+            ui.separator();
+            let body_h = (ui.available_height() - if self.devtools_tab == 1 { 34.0 } else { 4.0 }).max(60.0);
+            egui::ScrollArea::vertical()
+                .max_height(body_h)
+                .show(ui, |ui| {
+                    match self.devtools_tab {
+                        0 => {
+                            let txt = if self.devtools_dom.is_empty() {
+                                "Click Refresh to inspect the live DOM tree."
+                            } else {
+                                &self.devtools_dom
+                            };
+                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(10.8).color(p.ink)).selectable(true));
+                        }
+                        1 => {
+                            if self.devtools_logs.is_empty() {
+                                ui.label(egui::RichText::new("Console ready — console.log / errors appear here.").size(11.0).color(p.ink_muted));
+                            }
+                            for (lvl, msg) in &self.devtools_logs {
+                                let col = match lvl.as_str() {
+                                    "error" => p.error,
+                                    "warn" => p.warning,
+                                    _ => p.ink,
+                                };
+                                ui.label(egui::RichText::new(format!("[{lvl}] {msg}")).monospace().size(10.8).color(col));
+                            }
+                        }
+                        2 => {
+                            if self.devtools_net.is_empty() {
+                                ui.label(egui::RichText::new("Listening for fetch / XHR requests...").size(11.0).color(p.ink_muted));
+                            }
+                            for (method, url, status, ms) in &self.devtools_net {
+                                let col = if *status >= 400 || *status == 0 { p.error } else { p.shield_green };
+                                ui.horizontal(|ui| {
+                                    ui.label(egui::RichText::new(format!("{method} {status} {ms}ms")).monospace().size(10.5).color(col));
+                                    ui.label(egui::RichText::new(truncate_chars(url, 72)).monospace().size(10.5).color(p.ink_muted));
+                                });
+                            }
+                        }
+                        3 => {
+                            let txt = if self.devtools_storage.is_empty() {
+                                "Click Refresh to inspect localStorage & cookies."
+                            } else {
+                                &self.devtools_storage
+                            };
+                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(10.8).color(p.ink)).selectable(true));
+                        }
+                        _ => {
+                            let txt = if self.devtools_source.is_empty() {
+                                "Click Refresh to view page HTML source."
+                            } else {
+                                &self.devtools_source
+                            };
+                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(10.5).color(p.ink)).selectable(true));
+                        }
+                    }
+                });
+            if self.devtools_tab == 1 {
+                ui.horizontal(|ui| {
+                    let w = (ui.available_width() - 62.0).max(120.0);
+                    let resp = ui.add_sized(
+                        [w, 24.0],
+                        egui::TextEdit::singleline(&mut self.devtools_eval_input)
+                            .font(egui::FontId::monospace(11.2))
+                            .hint_text("Evaluate JS in active tab..."),
+                    );
+                    let enter = resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
+                    if (enter || widgets::apple_button(ui, ctx, "Run", p).clicked())
+                        && !self.devtools_eval_input.trim().is_empty()
+                    {
+                        let code = self.devtools_eval_input.clone();
+                        self.devtools_eval_input.clear();
+                        self.engine.eval_devtools(focused_id, &code);
+                    }
+                });
+            }
+        });
+    }
+
+    /// Clean QR Code share modal popup.
+    fn render_qr_popup_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+    ) {
+        let Some(url) = self.qr_popup_url.clone() else {
+            return;
+        };
+        let root_rect = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or_else(|| egui::Rect::from_min_size(egui::pos2(120.0, 80.0), egui::vec2(1200.0, 760.0)));
+        let pop_w = 276.0_f32;
+        let pop_h = 316.0_f32;
+        let pop_x = (root_rect.center().x - pop_w * 0.5).round();
+        let pop_y = (root_rect.center().y - pop_h * 0.5).round();
+        let mut close_qr = false;
+        let vp_id = egui::ViewportId::from_hash_of("vane_qr_popup");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane QR Code")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let dark = self.dark_mode();
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
+        ctx.show_viewport_immediate(vp_id, builder, |q_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane QR Code", dark, border_rgb);
+            if q_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close_qr = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(16)))
+                .show(q_ctx, |ui| {
+                    ui.vertical_centered(|ui| {
+                        ui.label(egui::RichText::new("Share Link").size(14.0).strong().color(p.ink));
+                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new(truncate_chars(&url, 38)).size(11.0).color(p.ink_muted));
+                        ui.add_space(10.0);
+                        let qr_url = format!(
+                            "https://api.qrserver.com/v1/create-qr-code/?size=180x180&data={}",
+                            vane_engine::suggest::percent_encode_query(&url)
+                        );
+                        ui.label(egui::RichText::new("Ready to scan or copy:").size(11.0).color(p.ink_muted));
+                        ui.add_space(6.0);
+                        if widgets::apple_primary_button(ui, q_ctx, "Open Scannable QR Tab", p).clicked() {
+                            self.pending_ctx_action = Some(PendingContextAction::OpenUrl { url: qr_url, is_private: false });
+                            close_qr = true;
+                        }
+                        ui.add_space(6.0);
+                        if widgets::apple_button(ui, q_ctx, "Copy URL", p).clicked() {
+                            ctx.copy_text(url.clone());
+                            self.set_notice("URL copied to clipboard.", false);
+                            close_qr = true;
+                        }
+                        ui.add_space(6.0);
+                        if widgets::apple_button(ui, q_ctx, "Close", p).clicked() {
+                            close_qr = true;
+                        }
+                    });
+                });
+        });
+        if close_qr {
+            self.qr_popup_url = None;
+        }
+    }
 }
 
 fn main() -> eframe::Result<()> {
     init_windows_app_identity();
+    notify_windows_icon_cache_refresh();
     let options = eframe::NativeOptions {
         viewport: egui::ViewportBuilder::default()
             .with_title("Vane")
