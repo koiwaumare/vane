@@ -209,7 +209,7 @@ mod tests {
         );
         assert!(
             normalize_input_url("rust browser")
-                .starts_with("https://www.google.com/search?hl=en&pws=0&safe=off&nfpr=1&q=")
+                .starts_with("https://www.google.com/search?gl=us&hl=en&pws=0&safe=off&nfpr=1&gws_rd=cr&q=")
         );
         assert!(
             normalize_input_url_with_engine("rust browser", SearchEngine::DuckDuckGo)
@@ -230,7 +230,7 @@ mod tests {
         );
         assert!(
             resolve_quick_search_url("vane://newtab", "rust browser", true, SearchEngine::Google)
-                .starts_with("https://www.google.com/search?hl=en&pws=0&safe=off&nfpr=1&q=")
+                .starts_with("https://www.google.com/search?gl=us&hl=en&pws=0&safe=off&nfpr=1&gws_rd=cr&q=")
         );
         assert!(
             resolve_quick_search_url(

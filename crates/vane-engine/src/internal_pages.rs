@@ -74,6 +74,17 @@ pub struct InternalPageData {
     pub custom_sidebar_hex: String,
     pub custom_tab_hex: String,
     pub custom_handle_hex: String,
+    pub enable_privacy_report: bool,
+    pub enable_vane_ai: bool,
+    pub enable_vane_acoustics: bool,
+    pub enable_tab_previews: bool,
+    pub enable_universal_search: bool,
+    pub enable_smart_memory: bool,
+    pub pdf_studio_enabled: bool,
+    pub ext_progress_state: String,
+    pub ext_progress_pct: u32,
+    pub ext_progress_msg: String,
+    pub top_blocked_domains: Vec<(String, u64)>,
 }
 
 fn html_escape(input: &str) -> String {
@@ -517,13 +528,123 @@ html[data-theme="dark"] .newtab-wrap {{
 .privacy-card {{
   width: 100%;
   display: flex;
-  align-items: center;
-  justify-content: space-between;
-  gap: 16px;
+  flex-direction: column;
+  gap: 14px;
   background: var(--nt-tile);
   border: 1px solid var(--nt-line);
   border-radius: 18px;
   padding: 16px 18px;
+}}
+.priv-top {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  flex-wrap: wrap;
+}}
+.priv-stats {{
+  display: grid;
+  grid-template-columns: repeat(4, minmax(0, 1fr));
+  gap: 10px;
+}}
+@media (max-width: 720px) {{
+  .priv-stats {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+}}
+.priv-stat {{
+  background: rgba(118, 118, 128, 0.08);
+  border: 1px solid var(--nt-line);
+  border-radius: 12px;
+  padding: 10px 12px;
+}}
+.priv-stat-num {{
+  font-size: 16px;
+  font-weight: 700;
+  color: var(--nt-ink);
+  font-variant-numeric: tabular-nums;
+  line-height: 1.2;
+}}
+.priv-stat-lbl {{
+  font-size: 11px;
+  color: var(--nt-muted);
+  margin-top: 2px;
+}}
+.priv-details summary {{
+  cursor: pointer;
+  font-size: 12px;
+  font-weight: 600;
+  color: var(--accent);
+  list-style: none;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+}}
+.priv-details summary::-webkit-details-marker {{ display: none; }}
+.priv-domains {{
+  margin-top: 10px;
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(210px, 1fr));
+  gap: 8px;
+}}
+.priv-domain-row {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  padding: 7px 10px;
+  border-radius: 10px;
+  background: rgba(118, 118, 128, 0.06);
+  border: 1px solid var(--nt-line);
+  font-size: 11.8px;
+}}
+.news-pager {{
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  margin-top: 16px;
+  flex-wrap: wrap;
+}}
+.news-pg-btn {{
+  min-width: 34px;
+  height: 32px;
+  padding: 0 11px;
+  border-radius: 999px;
+  border: 1px solid var(--nt-line);
+  background: var(--nt-tile);
+  color: var(--nt-ink);
+  font-size: 12.2px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+}}
+.news-pg-btn:hover {{
+  border-color: var(--accent);
+}}
+.news-pg-btn.active {{
+  background: var(--accent);
+  color: var(--accent-on);
+  border-color: var(--accent);
+  font-weight: 600;
+}}
+.news-more-btn {{
+  height: 32px;
+  padding: 0 16px;
+  border-radius: 999px;
+  border: 1px solid var(--accent);
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-size: 12.2px;
+  font-weight: 600;
+  cursor: pointer;
+  margin-left: 6px;
+  transition: background 120ms ease, transform 120ms ease;
+}}
+.news-more-btn:hover {{
+  background: var(--accent);
+  color: var(--accent-on);
+}}
+.news-card.pg-hidden {{
+  display: none !important;
 }}
 .privacy-left {{
   display: flex;
@@ -1384,6 +1505,9 @@ button.row:hover {{
   display: none; flex-direction: column; gap: 8px;
   background: var(--surface); border: 1px solid var(--border);
   border-radius: 14px; padding: 12px 15px; margin-bottom: 16px;
+}}
+.ext-prog-card.open {{
+  display: flex;
 }}
 .ext-prog-head {{
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
@@ -2371,6 +2495,40 @@ button.row:hover {{
       window.__vaneExtProgress("working", 20, "Downloading extension from Chrome Web Store...");
     }});
   }}
+  // News pagination (1, 2, 3, 4 + Show More News)
+  const newsGrid = document.getElementById("vane-news-grid");
+  const newsPager = document.getElementById("vane-news-pager");
+  if (newsGrid && newsPager) {{
+    const cards = Array.from(newsGrid.querySelectorAll(".news-card"));
+    const pageSize = 8;
+    const totalPages = Math.max(1, Math.ceil(cards.length / pageSize));
+    let curPage = 1;
+    let showAll = false;
+    function renderNewsPage() {{
+      cards.forEach(function(c, i) {{
+        const vis = showAll || (i >= (curPage - 1) * pageSize && i < curPage * pageSize);
+        c.classList.toggle("pg-hidden", !vis);
+      }});
+      newsPager.innerHTML = "";
+      if (totalPages > 1) {{
+        for (let p = 1; p <= totalPages; p++) {{
+          const b = document.createElement("button");
+          b.type = "button";
+          b.className = "news-pg-btn" + (!showAll && p === curPage ? " active" : "");
+          b.textContent = String(p);
+          b.addEventListener("click", function() {{ showAll = false; curPage = p; renderNewsPage(); }});
+          newsPager.appendChild(b);
+        }}
+        const more = document.createElement("button");
+        more.type = "button";
+        more.className = "news-more-btn";
+        more.textContent = showAll ? "Show Page 1" : "Show More News";
+        more.addEventListener("click", function() {{ showAll = !showAll; curPage = 1; renderNewsPage(); }});
+        newsPager.appendChild(more);
+      }}
+    }}
+    renderNewsPage();
+  }}
   applyHistoryGrouping();
   applyDownloadFilter();
 }})();
@@ -2494,33 +2652,85 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             html_escape(&data.dns_provider_label)
         )
     };
-    let privacy_action = if data.is_private {
-        r#"<button type="button" class="glass-pill" data-nav="vane://settings">Settings</button>"#
+    let privacy_html = if !data.enable_privacy_report && !data.is_private {
+        String::new()
     } else {
-        r#"<button type="button" class="glass-pill" data-cmd="new_private_tab">New Private</button>"#
-    };
-    let privacy_html = format!(
-        r##"<section class="safari-section" aria-label="Privacy Report">
+        let ubol_status = if data.ublock_active {
+            "Active (MV3)"
+        } else if data.shield_enabled {
+            "Shield JS"
+        } else {
+            "Paused"
+        };
+        let cookies_status = if data.block_third_party_cookies {
+            "Blocked"
+        } else {
+            "Allowed"
+        };
+        let domains_html = if data.top_blocked_domains.is_empty() {
+            r#"<div class="priv-domain-row"><span style="color:var(--nt-muted);">No trackers intercepted yet in this session.</span><span>0</span></div>"#.to_string()
+        } else {
+            data.top_blocked_domains
+                .iter()
+                .take(6)
+                .map(|(host, cnt)| {
+                    format!(
+                        r#"<div class="priv-domain-row"><span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">{}</span><strong style="font-variant-numeric:tabular-nums;">{}</strong></div>"#,
+                        html_escape(host),
+                        cnt
+                    )
+                })
+                .collect()
+        };
+        let dash_btns = if data.ublock_active {
+            r#"<button type="button" class="glass-pill" data-cmd="open_ubol_dashboard">uBlock Dashboard</button><button type="button" class="glass-pill" data-cmd="adblock_install_update">Update uBOL</button>"#
+        } else {
+            r#"<button type="button" class="glass-pill" data-nav="vane://extensions">Extensions</button>"#
+        };
+        let priv_btn = if data.is_private {
+            r#"<button type="button" class="glass-pill" data-nav="vane://settings">Settings</button>"#
+        } else {
+            r#"<button type="button" class="glass-pill" data-cmd="new_private_tab">New Private</button>"#
+        };
+        format!(
+            r##"<section class="safari-section" aria-label="Privacy Report">
       <h2 class="safari-section-title">Privacy Report</h2>
       <div class="privacy-card">
-        <div class="privacy-left">
-          <span class="privacy-icon">
-            <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
-              <path d="M12 3l7.5 3v5.4c0 4.8-3.2 8.7-7.5 9.8-4.3-1.1-7.5-5-7.5-9.8V6L12 3z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
-              <path d="M8.8 12.2l2.1 2.2 4.3-4.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
-            </svg>
-          </span>
-          <div>
-            <p class="privacy-title">{shield_title}</p>
-            <p class="privacy-sub">{shield_desc}</p>
+        <div class="priv-top">
+          <div class="privacy-left">
+            <span class="privacy-icon">
+              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" aria-hidden="true">
+                <path d="M12 3l7.5 3v5.4c0 4.8-3.2 8.7-7.5 9.8-4.3-1.1-7.5-5-7.5-9.8V6L12 3z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/>
+                <path d="M8.8 12.2l2.1 2.2 4.3-4.6" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
+              </svg>
+            </span>
+            <div>
+              <p class="privacy-title">{shield_title}</p>
+              <p class="privacy-sub">{shield_desc}</p>
+            </div>
+          </div>
+          <div class="privacy-meta">
+            {dash_btns}
+            {priv_btn}
           </div>
         </div>
-        <div class="privacy-meta">
-          {privacy_action}
+        <div class="priv-stats">
+          <div class="priv-stat"><div class="priv-stat-num">{}</div><div class="priv-stat-lbl">Trackers &amp; ads blocked</div></div>
+          <div class="priv-stat"><div class="priv-stat-num">{ubol_status}</div><div class="priv-stat-lbl">uBlock Origin Lite</div></div>
+          <div class="priv-stat"><div class="priv-stat-num">{}</div><div class="priv-stat-lbl">Encrypted DNS (DoH)</div></div>
+          <div class="priv-stat"><div class="priv-stat-num">{cookies_status}</div><div class="priv-stat-lbl">3rd-party cookies</div></div>
         </div>
+        <details class="priv-details">
+          <summary>Top blocked tracker domains ({})</summary>
+          <div class="priv-domains">{domains_html}</div>
+        </details>
       </div>
-    </section>"##
-    );
+    </section>"##,
+            data.blocked_total,
+            html_escape(&data.dns_provider_label),
+            data.top_blocked_domains.len()
+        )
+    };
 
     let mut insights_html = String::new();
     if !data.is_private && data.news_feed_mode_id != "off" {
@@ -2665,9 +2875,9 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             }
             side_html.push_str("</div>");
 
-            let mut grid = format!(r#"{cat_bar}<div class="news-mag-top">{carousel_html}{side_html}</div><div class="news-grid">"#);
+            let mut grid = format!(r#"{cat_bar}<div class="news-mag-top">{carousel_html}{side_html}</div><div id="vane-news-grid" class="news-grid">"#);
             for (title, url, source, category, published, image_url) in
-                data.news_items.iter().skip(hero_count + 2).take(10)
+                data.news_items.iter().skip(hero_count + 2).take(32)
             {
                 let dt = if published.is_empty() {
                     html_escape(source)
@@ -2689,7 +2899,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                     html_escape(category),
                 ));
             }
-            grid.push_str("</div>");
+            grid.push_str(r#"</div><div id="vane-news-pager" class="news-pager"></div>"#);
             grid
         };
 
@@ -3125,8 +3335,14 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
             } else {
                 format!("Matches: {}", html_escape(patterns))
             };
+            let is_ubol = id.to_ascii_lowercase().contains("ublock") || name.to_ascii_lowercase().contains("ublock");
+            let ubol_btns = if is_ubol {
+                r#"<button type="button" class="btn-primary" data-cmd="open_ubol_dashboard">Dashboard</button><button type="button" class="btn-ghost" data-cmd="adblock_install_update">Update uBOL</button>"#
+            } else {
+                ""
+            };
             rows_html.push_str(&format!(
-                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} · {}</p></div><div class="controls-row">{badge}{upd_btn}<button type="button" class="btn-ghost" data-cmd="ext_toggle:{}">{toggle_label}</button>{rm_btn}</div></div>"#,
+                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} · {}</p></div><div class="controls-row">{badge}{ubol_btns}{upd_btn}<button type="button" class="btn-ghost" data-cmd="ext_toggle:{}">{toggle_label}</button>{rm_btn}</div></div>"#,
                 html_escape(name),
                 html_escape(ver),
                 pat_text,
@@ -3158,6 +3374,29 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
     }
     catalog_html.push_str("</div>");
 
+    let prog_open = if !data.ext_progress_state.is_empty() { " open" } else { "" };
+    let prog_state = if data.ext_progress_state.is_empty() { "idle" } else { data.ext_progress_state.as_str() };
+    let prog_pct = data.ext_progress_pct.min(100);
+    let prog_pct_label = if prog_state == "done" {
+        "Done".to_string()
+    } else if prog_state == "error" {
+        "Error".to_string()
+    } else {
+        format!("{prog_pct}%")
+    };
+    let prog_fill_bg = if prog_state == "error" {
+        "var(--err)"
+    } else if prog_state == "done" {
+        "rgb(22,163,74)"
+    } else {
+        "var(--accent)"
+    };
+    let prog_msg = if data.ext_progress_msg.is_empty() {
+        "Ready".to_string()
+    } else {
+        html_escape(&data.ext_progress_msg)
+    };
+
     let body = format!(
         r#"<main class="page-wrap">
   <div class="page-head">
@@ -3177,15 +3416,15 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
     </div>
   </div>
   {}
-  <div id="vane-ext-progress" class="ext-prog-card" role="status" aria-live="polite">
+  <div id="vane-ext-progress" class="ext-prog-card{prog_open}" data-state="{prog_state}" role="status" aria-live="polite">
     <div class="ext-prog-head">
-      <span id="vane-ext-prog-msg">Checking Chrome Web Store for updates...</span>
+      <span id="vane-ext-prog-msg">{prog_msg}</span>
       <div style="display:flex;align-items:center;gap:8px;">
-        <span id="vane-ext-prog-pct" style="font-size:11.5px;color:var(--muted);">14%</span>
+        <span id="vane-ext-prog-pct" style="font-size:11.5px;color:var(--muted);">{prog_pct_label}</span>
         <button type="button" id="vane-ext-prog-close" class="btn-ghost" style="padding:2px 8px;font-size:11px;">×</button>
       </div>
     </div>
-    <div class="ext-prog-track"><div id="vane-ext-prog-fill" class="ext-prog-fill"></div></div>
+    <div class="ext-prog-track"><div id="vane-ext-prog-fill" class="ext-prog-fill" style="width:{prog_pct}%;background:{prog_fill_bg};"></div></div>
   </div>
   <section class="group">
     <h2 class="group-title">Install Any Chrome Web Store Extension</h2>
@@ -3422,7 +3661,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.6 · Made by koiwaumare · Chromium {}</p>
+        <p class="page-sub">Vane 1.6.1 · Made by koiwaumare · Chromium {}</p>
       </div>
     </div>
   </div>
@@ -3600,6 +3839,18 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       </div>
     </div>
   </section>
+  <section class="group">
+    <h2 class="group-title">Features (Master Toggles)</h2>
+    <div class="sf-card">
+      <div class="sf-row"><div><p class="row-title">Vane AI Assistant</p><p class="row-sub">Hovering AI capsule &amp; Circle-to-Search</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:vane_ai">{}</button></div>
+      <div class="sf-row"><div><p class="row-title">Vane Acoustics DSP</p><p class="row-sub">Volume boost, 10-band EQ &amp; 3D soundstage</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:vane_acoustics">{}</button></div>
+      <div class="sf-row"><div><p class="row-title">Tab Hover Previews</p><p class="row-sub">Live visual thumbnails when hovering tabs</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:tab_previews">{}</button></div>
+      <div class="sf-row"><div><p class="row-title">Start Page Privacy Dashboard</p><p class="row-sub">Safari-style blocked tracker &amp; uBOL stats card</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:privacy_report">{}</button></div>
+      <div class="sf-row"><div><p class="row-title">Vane Command (Ctrl+Space)</p><p class="row-sub">Universal search, math, currency &amp; unit conversions</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:universal_search">{}</button></div>
+      <div class="sf-row"><div><p class="row-title">Smart Tab Memory</p><p class="row-sub">Keeps recently used &amp; media tabs warm in RAM so switching never reloads</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:smart_memory">{}</button></div>
+      <div class="sf-row"><div><p class="row-title">Vane PDF Studio</p><p class="row-sub">Built-in PDF reader, annotator &amp; editor</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:pdf_studio">{}</button></div>
+    </div>
+  </section>
 </main>"#,
         vane_logo_svg(34),
         html_escape(&data.webview2_version),
@@ -3610,7 +3861,14 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         html_escape(if data.download_dir.is_empty() { "System Downloads folder" } else { &data.download_dir }),
         data.zoom_pct,
         data.tab_count,
-        data.suspended_count
+        data.suspended_count,
+        if data.enable_vane_ai { "active" } else { "" }, if data.enable_vane_ai { "On" } else { "Off" },
+        if data.enable_vane_acoustics { "active" } else { "" }, if data.enable_vane_acoustics { "On" } else { "Off" },
+        if data.enable_tab_previews { "active" } else { "" }, if data.enable_tab_previews { "On" } else { "Off" },
+        if data.enable_privacy_report { "active" } else { "" }, if data.enable_privacy_report { "On" } else { "Off" },
+        if data.enable_universal_search { "active" } else { "" }, if data.enable_universal_search { "On" } else { "Off" },
+        if data.enable_smart_memory { "active" } else { "" }, if data.enable_smart_memory { "On" } else { "Off" },
+        if data.pdf_studio_enabled { "active" } else { "" }, if data.pdf_studio_enabled { "On" } else { "Off" },
     );
     ("Settings".to_string(), page_shell("Settings", data, &body))
 }
@@ -4780,6 +5038,17 @@ mod tests {
             custom_sidebar_hex: String::new(),
             custom_tab_hex: String::new(),
             custom_handle_hex: String::new(),
+            enable_privacy_report: true,
+            enable_vane_ai: true,
+            enable_vane_acoustics: true,
+            enable_tab_previews: true,
+            enable_universal_search: true,
+            enable_smart_memory: true,
+            pdf_studio_enabled: true,
+            ext_progress_state: String::new(),
+            ext_progress_pct: 0,
+            ext_progress_msg: String::new(),
+            top_blocked_domains: vec![("doubleclick.net".to_string(), 8), ("googlesyndication.com".to_string(), 4)],
         }
     }
 

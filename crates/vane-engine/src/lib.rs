@@ -110,7 +110,7 @@ pub enum EngineEvent {
     DownloadCompleted { url: String, path: Option<String>, success: bool },
     TrackerBlocked { tab_id: u64, rule: String },
     MediaStateChanged { tab_id: u64, media: MediaInfo },
-    AudioLevel { tab_id: u64, level: f32, bands: [f32; 8] },
+    AudioLevel { tab_id: u64, level: f32, bands: [f32; 16] },
     ContextMenuRequested { tab_id: u64, info: ContextMenuInfo },
     FullScreenChanged { tab_id: u64, active: bool },
     TabHeartbeat { tab_id: u64 },
@@ -873,12 +873,12 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     } catch(_){}
   };
 
-  // vEngine Sonic: 10-band Graphic EQ + 400% Preamp Boost + Mid-Side Width + Room Ambience + Mastering Limiter + Live Meter
+  // vEngine Acoustics: 10-band EQ + 400% Preamp + High-Passed Mid-Side 3D Matrix + Mode-Specific Stereo IR Convolver + Mastering Limiter
   const SONIC_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   let vaneAudioCtx = null;
   let vaneAudioCfg = { boost: 100, mode: 'off', eq: [0,0,0,0,0,0,0,0,0,0], width: 100, ambience: 0 };
   let vaneSonicAnalyser = null;
-  let vaneSonicReverbBuf = null;
+  const vaneImpulseCache = {};
   const vaneNodeMap = new WeakMap();
   function resumeAudioCtx(){
     try {
@@ -890,17 +890,23 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   ['pointerdown','keydown','click','touchstart'].forEach(function(evt){
     document.addEventListener(evt, resumeAudioCtx, { capture: true, passive: true });
   });
-  function buildImpulse(ctx){
-    if(vaneSonicReverbBuf) return vaneSonicReverbBuf;
-    const len = Math.floor(ctx.sampleRate * 0.65);
+  function buildImpulse(ctx, mode){
+    const key = mode === 'concert_hall' ? 'hall' : mode === 'live_stage' ? 'stage' : mode === 'acoustic_lounge' ? 'lounge' : 'cinema';
+    if(vaneImpulseCache[key]) return vaneImpulseCache[key];
+    const dur = key === 'hall' ? 1.45 : key === 'stage' ? 0.95 : key === 'lounge' ? 0.58 : 0.72;
+    const decay = key === 'hall' ? 1.9 : key === 'stage' ? 2.4 : key === 'lounge' ? 3.1 : 2.3;
+    const len = Math.floor(ctx.sampleRate * dur);
     const buf = ctx.createBuffer(2, len, ctx.sampleRate);
     for(let ch = 0; ch < 2; ch++){
       const d = buf.getChannelData(ch);
       for(let i = 0; i < len; i++){
-        d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / len, 2.6);
+        const t = i / len;
+        // Early discrete reflections + smooth diffused stereo tail
+        const early = (i === Math.floor(ctx.sampleRate * (ch === 0 ? 0.014 : 0.019)) || i === Math.floor(ctx.sampleRate * (ch === 0 ? 0.029 : 0.036))) ? 0.85 : 0.0;
+        d[i] = early + (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * 0.55;
       }
     }
-    vaneSonicReverbBuf = buf;
+    vaneImpulseCache[key] = buf;
     return buf;
   }
   function ensureAudioChain(el){
@@ -922,12 +928,13 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       });
       const makeup = vaneAudioCtx.createGain(); makeup.gain.value = 1.0;
       const limiter = vaneAudioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -3.5;
-      limiter.knee.value = 10;
-      limiter.ratio.value = 12;
-      limiter.attack.value = 0.0025;
-      limiter.release.value = 0.11;
+      limiter.threshold.value = -3.0;
+      limiter.knee.value = 12;
+      limiter.ratio.value = 10;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.10;
 
+      // High-passed Mid-Side spatial matrix: tight sub-bass center, dramatically wide 3D highs/mids
       const split = vaneAudioCtx.createChannelSplitter(2);
       const merge = vaneAudioCtx.createChannelMerger(2);
       const midL = vaneAudioCtx.createGain(); midL.gain.value = 0.5;
@@ -935,19 +942,23 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       const sideL = vaneAudioCtx.createGain(); sideL.gain.value = 0.5;
       const sideR = vaneAudioCtx.createGain(); sideR.gain.value = -0.5;
       const midBus = vaneAudioCtx.createGain(); midBus.gain.value = 1.0;
+      const sideHp = vaneAudioCtx.createBiquadFilter(); sideHp.type = 'highpass'; sideHp.frequency.value = 155; sideHp.Q.value = 0.7;
       const sideBus = vaneAudioCtx.createGain(); sideBus.gain.value = 1.0;
       const invSide = vaneAudioCtx.createGain(); invSide.gain.value = -1.0;
 
-      const delayL = vaneAudioCtx.createDelay(0.05); delayL.delayTime.value = 0.009;
-      const delayR = vaneAudioCtx.createDelay(0.05); delayR.delayTime.value = 0.013;
+      // Haas psychoacoustic cross-feed wideners
+      const delayL = vaneAudioCtx.createDelay(0.05); delayL.delayTime.value = 0.011;
+      const delayR = vaneAudioCtx.createDelay(0.05); delayR.delayTime.value = 0.017;
       const haasWet = vaneAudioCtx.createGain(); haasWet.gain.value = 0.0;
 
+      // Stereo IR Soundstage Convolver
       const conv = vaneAudioCtx.createConvolver();
-      conv.buffer = buildImpulse(vaneAudioCtx);
+      conv.buffer = buildImpulse(vaneAudioCtx, 'dolby_cinema');
       const ambWet = vaneAudioCtx.createGain(); ambWet.gain.value = 0.0;
 
       const analyser = vaneAudioCtx.createAnalyser();
-      analyser.fftSize = 256;
+      analyser.fftSize = 512;
+      analyser.smoothingTimeConstant = 0.72;
       vaneSonicAnalyser = analyser;
 
       src.connect(gain);
@@ -956,7 +967,8 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       head.connect(split);
 
       split.connect(midL, 0); split.connect(midR, 1); midL.connect(midBus); midR.connect(midBus);
-      split.connect(sideL, 0); split.connect(sideR, 1); sideL.connect(sideBus); sideR.connect(sideBus); sideBus.connect(invSide);
+      split.connect(sideL, 0); split.connect(sideR, 1); sideL.connect(sideHp); sideR.connect(sideHp);
+      sideHp.connect(sideBus); sideBus.connect(invSide);
       midBus.connect(merge, 0, 0); midBus.connect(merge, 0, 1);
       sideBus.connect(merge, 0, 0); invSide.connect(merge, 0, 1);
 
@@ -975,7 +987,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       limiter.connect(analyser);
       analyser.connect(vaneAudioCtx.destination);
 
-      const chain = { gain, bands, sideBus, haasWet, ambWet, makeup, limiter };
+      const chain = { gain, bands, sideBus, haasWet, conv, ambWet, makeup, limiter, lastMode: '' };
       vaneNodeMap.set(el, chain);
       return chain;
     } catch(_){
@@ -983,10 +995,13 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     }
   }
   function presetEqFor(mode){
-    if(mode === 'dolby_cinema') return [6, 5, 2, -2, -1, 1, 3, 4, 5, 6];
-    if(mode === 'studio_clarity') return [-3, -2, -2, -1, 2, 4, 6, 5, 4, 3];
-    if(mode === 'bass_boost') return [10, 9, 6, 3, 0, -1, 0, 1, 2, 2];
-    if(mode === 'night_mode') return [-2, 0, 1, 2, 3, 3, 2, 0, -1, -2];
+    if(mode === 'dolby_cinema') return [6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5, 6, 6.5];
+    if(mode === 'concert_hall') return [4.5, 3.5, 2, 0.5, 0, 1.5, 3, 4.5, 5.5, 5];
+    if(mode === 'studio_clarity') return [-2.5, -1.5, -1, 0, 2, 4.5, 6, 5.5, 4.5, 3.5];
+    if(mode === 'live_stage') return [5.5, 4, 1.5, -1, 1, 3, 4.5, 5.5, 6, 5];
+    if(mode === 'bass_boost') return [10.5, 9.5, 6.5, 3, 0, -1, 0.5, 1.5, 2.5, 2];
+    if(mode === 'acoustic_lounge') return [3, 2.5, 1.5, 2, 1.5, 2.5, 3.5, 2.5, 2, 1.5];
+    if(mode === 'night_mode') return [-2, 0, 1.5, 2.5, 3.5, 3.5, 2, 0, -1.5, -2.5];
     return [0,0,0,0,0,0,0,0,0,0];
   }
   function applyAudioEnhanceToEl(el){
@@ -1000,24 +1015,31 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     if(!chain || !vaneAudioCtx) return;
     resumeAudioCtx();
     const now = vaneAudioCtx.currentTime;
-    chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.03);
+    chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.025);
     const eqVals = (mode === 'custom' && customEq) ? customEq : presetEqFor(mode);
     chain.bands.forEach(function(b, i){
       const g = Math.max(-12, Math.min(12, Number(eqVals[i]) || 0));
-      b.gain.setTargetAtTime(g, now, 0.04);
+      b.gain.setTargetAtTime(g, now, 0.035);
     });
+    if(chain.lastMode !== mode){
+      chain.conv.buffer = buildImpulse(vaneAudioCtx, mode);
+      chain.lastMode = mode;
+    }
     let sideW = widthPct / 100.0;
     let wet = 0.0;
-    let amb = ambPct / 100.0 * 0.42;
-    let mk = 1.0;
-    if(mode === 'dolby_cinema'){ sideW = Math.max(sideW, 1.85); wet = 0.28; mk = 1.18; amb = Math.max(amb, 0.16); }
-    else if(mode === 'studio_clarity'){ sideW = Math.max(sideW, 1.12); wet = 0.04; mk = 1.12; }
-    else if(mode === 'bass_boost'){ mk = 1.10; }
-    else if(mode === 'night_mode'){ chain.limiter.threshold.setTargetAtTime(-16, now, 0.05); mk = 1.35; }
-    else { chain.limiter.threshold.setTargetAtTime(-3.5, now, 0.05); }
-    chain.sideBus.gain.setTargetAtTime(sideW, now, 0.05);
-    chain.haasWet.gain.setTargetAtTime(wet, now, 0.05);
-    chain.ambWet.gain.setTargetAtTime(amb, now, 0.06);
+    let amb = ambPct / 100.0 * 0.55;
+    let mk = 1.05;
+    chain.limiter.threshold.setTargetAtTime(-3.0, now, 0.05);
+    if(mode === 'dolby_cinema'){ sideW = Math.max(sideW, 2.55); wet = 0.42; amb = Math.max(amb, 0.28); mk = 1.38; }
+    else if(mode === 'concert_hall'){ sideW = Math.max(sideW, 2.85); wet = 0.48; amb = Math.max(amb, 0.46); mk = 1.42; }
+    else if(mode === 'live_stage'){ sideW = Math.max(sideW, 3.15); wet = 0.52; amb = Math.max(amb, 0.34); mk = 1.45; }
+    else if(mode === 'acoustic_lounge'){ sideW = Math.max(sideW, 1.95); wet = 0.22; amb = Math.max(amb, 0.24); mk = 1.24; }
+    else if(mode === 'studio_clarity'){ sideW = Math.max(sideW, 1.35); wet = 0.08; mk = 1.22; }
+    else if(mode === 'bass_boost'){ sideW = Math.max(sideW, 1.15); mk = 1.24; }
+    else if(mode === 'night_mode'){ chain.limiter.threshold.setTargetAtTime(-16, now, 0.05); mk = 1.48; }
+    chain.sideBus.gain.setTargetAtTime(sideW, now, 0.04);
+    chain.haasWet.gain.setTargetAtTime(wet, now, 0.04);
+    chain.ambWet.gain.setTargetAtTime(amb, now, 0.05);
     chain.makeup.gain.setTargetAtTime(mk, now, 0.04);
   }
   window.__vaneSetAudioEnhance = function(boostPct, mode){
@@ -1047,23 +1069,23 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       vaneSonicAnalyser.getByteTimeDomainData(tArr);
       let sum = 0;
       for(let i = 0; i < tArr.length; i++){ const v = (tArr[i] - 128) / 128; sum += v * v; }
-      const rms = Math.min(1, Math.sqrt(sum / tArr.length) * 3.2);
+      const rms = Math.min(1, Math.sqrt(sum / tArr.length) * 3.4);
       const fArr = new Uint8Array(vaneSonicAnalyser.frequencyBinCount);
       vaneSonicAnalyser.getByteFrequencyData(fArr);
-      const edges = [0, 1, 2, 4, 7, 13, 24, 46, fArr.length];
+      const edges = [0,1,2,3,4,6,8,11,15,20,27,36,48,64,86,120,fArr.length];
       const bands = [];
-      for(let b = 0; b < 8; b++){
+      for(let b = 0; b < 16; b++){
         const lo = Math.min(edges[b], fArr.length - 1);
         const hi = Math.max(lo + 1, Math.min(edges[b + 1], fArr.length));
         let mx = 0;
         for(let j = lo; j < hi; j++){ if(fArr[j] > mx) mx = fArr[j]; }
         bands.push(Math.min(1, mx / 255).toFixed(2));
       }
-      if(window.ipc && window.ipc.postMessage && (rms > 0.012 || bands.some(function(x){ return Number(x) > 0.06; }))){
+      if(window.ipc && window.ipc.postMessage && (rms > 0.010 || bands.some(function(x){ return Number(x) > 0.05; }))){
         window.ipc.postMessage('vane_audio_lvl:' + rms.toFixed(3) + '|' + bands.join(','));
       }
     } catch(_){}
-  }, 120);
+  }, 90);
   document.addEventListener('play', function(ev){
     const t = ev.target;
     if(t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) applyAudioEnhanceToEl(t);
@@ -1490,7 +1512,7 @@ pub fn sync_active_extensions_dir_versioned(
     Ok((gen_dir, enabled.len()))
 }
 
-fn parse_cdp_target_frontend_url(port: u16, json_body: &str, page_url: &str) -> Option<String> {
+fn parse_cdp_target_ws_url(json_body: &str, page_url: &str) -> Option<String> {
     let val: serde_json::Value = serde_json::from_str(json_body).ok()?;
     let arr = val.as_array()?;
     let mut best_match: Option<(usize, String)> = None;
@@ -1506,10 +1528,10 @@ fn parse_cdp_target_frontend_url(port: u16, json_body: &str, page_url: &str) -> 
         if u.starts_with("devtools://") || u.contains("/devtools/inspector.html") {
             continue;
         }
-        let Some(fe) = item
-            .get("devtoolsFrontendUrl")
+        let Some(ws) = item
+            .get("webSocketDebuggerUrl")
             .and_then(|v| v.as_str())
-            .filter(|s| !s.is_empty())
+            .filter(|s| s.starts_with("ws://"))
         else {
             continue;
         };
@@ -1531,21 +1553,14 @@ fn parse_cdp_target_frontend_url(port: u16, json_body: &str, page_url: &str) -> 
         } else {
             10
         };
-        let full = if fe.starts_with("http://") || fe.starts_with("https://") {
-            fe.to_string()
-        } else if fe.starts_with('/') {
-            format!("http://127.0.0.1:{port}{fe}")
-        } else {
-            format!("http://127.0.0.1:{port}/{fe}")
-        };
         if best_match.as_ref().is_none_or(|(s, _)| score > *s) {
-            best_match = Some((score, full));
+            best_match = Some((score, ws.to_string()));
         }
     }
-    best_match.map(|(_, url)| url)
+    best_match.map(|(_, ws)| ws)
 }
 
-fn query_cdp_devtools_frontend_url(port: u16, page_url: &str) -> Option<String> {
+fn query_cdp_json(port: u16) -> Option<String> {
     use std::io::{Read, Write};
     use std::net::{SocketAddr, TcpStream};
     use std::time::Duration;
@@ -1554,15 +1569,192 @@ fn query_cdp_devtools_frontend_url(port: u16, page_url: &str) -> Option<String> 
     let mut stream = TcpStream::connect_timeout(&addr, Duration::from_millis(220)).ok()?;
     let _ = stream.set_read_timeout(Some(Duration::from_millis(320)));
     let _ = stream.set_write_timeout(Some(Duration::from_millis(220)));
-    let req = format!(
-        "GET /json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n"
-    );
+    let req = format!("GET /json HTTP/1.1\r\nHost: 127.0.0.1:{port}\r\nConnection: close\r\n\r\n");
     stream.write_all(req.as_bytes()).ok()?;
     let mut raw = Vec::new();
     let _ = stream.read_to_end(&mut raw);
     let text = String::from_utf8_lossy(&raw);
-    let body = text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(&text);
-    parse_cdp_target_frontend_url(port, body, page_url)
+    Some(text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(&text).to_string())
+}
+
+fn query_cdp_devtools_ws_url(port: u16, page_url: &str) -> Option<String> {
+    let body = query_cdp_json(port)?;
+    parse_cdp_target_ws_url(&body, page_url)
+}
+
+/// Discovers the live `chrome-extension://<id>/dashboard.html` URL for uBlock Origin Lite
+/// if WebView2 has loaded it in the background extension target.
+fn parse_ubol_extension_dashboard(json_body: &str) -> Option<String> {
+    let val: serde_json::Value = serde_json::from_str(json_body).ok()?;
+    let arr = val.as_array()?;
+    for item in arr {
+        let u = item.get("url").and_then(|v| v.as_str()).unwrap_or("");
+        let title = item.get("title").and_then(|v| v.as_str()).unwrap_or("").to_ascii_lowercase();
+        if u.starts_with("chrome-extension://")
+            && (title.contains("ublock") || u.to_ascii_lowercase().contains("ddkjiahejlhfcafbddmgiahcphecmpfh"))
+        {
+            if let Some(rest) = u.strip_prefix("chrome-extension://") {
+                if let Some((ext_id, _)) = rest.split_once('/') {
+                    return Some(format!("chrome-extension://{ext_id}/dashboard.html"));
+                }
+            }
+        }
+    }
+    None
+}
+
+/// Self-contained local real CDP WebSocket DevTools frontend (Elements + Live Picker +
+/// Styles/Computed + Console REPL + Network + Application) — ZERO Bing redirects.
+fn build_cdp_devtools_html(ws_url: &str, dark_mode: bool) -> String {
+    let (bg, bg2, border, ink, muted, accent, tag_c, attr_c, val_c) = if dark_mode {
+        ("#1E1E22", "#25252B", "#34343C", "#E4E4EA", "#9494A3", "#60A5FA", "#7DD3FC", "#FDE68A", "#86EFAC")
+    } else {
+        ("#FFFFFF", "#F6F7F9", "#E2E5EB", "#181C24", "#64748B", "#2563EB", "#1D4ED8", "#B45309", "#15803D")
+    };
+    let ws_js = serde_json::to_string(ws_url).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><style>
+*{{box-sizing:border-box}}html,body{{margin:0;height:100%;font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:11.5px;background:{bg};color:{ink};overflow:hidden}}
+.app{{display:flex;flex-direction:column;height:100vh}}
+.tabs{{display:flex;align-items:center;gap:2px;height:30px;background:{bg2};border-bottom:1px solid {border};padding:0 6px;flex-shrink:0}}
+.tab{{border:0;background:transparent;color:{muted};padding:4px 9px;font:600 11px system-ui,sans-serif;cursor:pointer;border-bottom:2px solid transparent}}
+.tab.active{{color:{accent};border-bottom-color:{accent}}}
+.badge{{margin-left:auto;font:500 10px system-ui,sans-serif;color:{muted};padding:2px 7px;border-radius:999px;border:1px solid {border}}}
+.pane{{display:none;flex:1;min-height:0;overflow:hidden}}.pane.active{{display:flex}}
+.el-split{{flex:1;display:flex;min-width:0;min-height:0}}
+.tree{{flex:1.4;overflow:auto;padding:8px;white-space:pre;line-height:1.55}}
+.styles{{flex:1;min-width:150px;border-left:1px solid {border};overflow:auto;padding:8px;background:{bg2}}}
+.node{{padding:1px 4px;border-radius:4px;cursor:pointer}}.node:hover{{background:rgba(37,99,235,.09)}}.node.sel{{background:rgba(37,99,235,.18)}}
+.t-tag{{color:{tag_c}}}.t-attr{{color:{attr_c}}}.t-val{{color:{val_c}}}
+.col-pane{{flex:1;display:flex;flex-direction:column;min-height:0}}
+.log-list{{flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:4px}}
+.log{{padding:3px 6px;border-bottom:1px solid {border};white-space:pre-wrap;word-break:break-word}}
+.log.error{{color:#DC2626}}.log.warning{{color:#D97706}}
+.repl{{display:flex;border-top:1px solid {border};background:{bg2};padding:4px 8px;gap:6px}}
+.repl input{{flex:1;border:0;background:transparent;color:{ink};outline:none;font:11.5px ui-monospace,Consolas,monospace}}
+table{{width:100%;border-collapse:collapse}}th,td{{text-align:left;padding:5px 8px;border-bottom:1px solid {border};font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}}
+th{{background:{bg2};color:{muted};position:sticky;top:0}}
+</style></head><body><div class="app">
+<nav class="tabs">
+  <button class="tab" id="btn-pick" title="Inspect element">⌖ Pick</button>
+  <button class="tab active" data-p="elements">Elements</button>
+  <button class="tab" data-p="console">Console</button>
+  <button class="tab" data-p="network">Network</button>
+  <button class="tab" data-p="app">Application</button>
+  <span class="badge" id="cdp-st">Connecting…</span>
+</nav>
+<section class="pane active" id="p-elements"><div class="el-split"><div class="tree" id="dom-tree">Loading live DOM via CDP…</div><div class="styles" id="styles-pane"><strong style="font-family:system-ui">Computed Styles</strong><div id="styles-body" style="margin-top:6px;color:{muted}">Select any element</div></div></div></section>
+<section class="pane col-pane" id="p-console"><div class="log-list" id="log-list"></div><form class="repl" id="repl-form"><span style="color:{accent}">&gt;</span><input id="repl-inp" placeholder="Evaluate JS in active tab…"></form></section>
+<section class="pane" id="p-network" style="overflow:auto"><table><thead><tr><th>Method</th><th>Status</th><th>Type</th><th>URL</th></tr></thead><tbody id="net-body"></tbody></table></section>
+<section class="pane" id="p-app" style="overflow:auto;padding:10px;white-space:pre-wrap" id="app-pane"><div id="app-body">Click Application tab to read localStorage &amp; cookies.</div></section>
+</div><script>
+(function(){{
+  const wsUrl = {ws_js};
+  const stEl = document.getElementById('cdp-st');
+  let seq = 1; const cbs = {{}}; let picking = false; const reqMap = {{}};
+  function send(method, params, cb){{
+    if(!ws || ws.readyState !== 1) return;
+    const id = seq++; if(cb) cbs[id] = cb;
+    ws.send(JSON.stringify({{ id, method, params: params || {{}} }}));
+  }}
+  function esc(s){{ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
+  function logRow(lvl, txt){{
+    const d = document.createElement('div'); d.className = 'log ' + lvl; d.textContent = txt;
+    const l = document.getElementById('log-list'); l.appendChild(d); l.scrollTop = l.scrollHeight;
+  }}
+  function renderNode(n, depth, root){{
+    if(!n || n.nodeType !== 1 || root.childElementCount > 240) return;
+    const el = document.createElement('div'); el.className = 'node';
+    el.style.paddingLeft = (6 + depth * 12) + 'px';
+    let attrs = '';
+    if(n.attributes) for(let i=0;i<Math.min(n.attributes.length,6);i+=2) attrs += ' <span class="t-attr">' + esc(n.attributes[i]) + '</span>=<span class="t-val">"' + esc(String(n.attributes[i+1]).slice(0,36)) + '"</span>';
+    el.innerHTML = '&lt;<span class="t-tag">' + esc(n.localName || n.nodeName.toLowerCase()) + '</span>' + attrs + '&gt;';
+    el.addEventListener('mouseenter', function(){{ send('Overlay.highlightNode', {{ nodeId: n.nodeId, highlightConfig: {{ showInfo: true, contentColor: {{ r:59,g:130,b:246,a:0.25 }}, borderColor: {{ r:37,g:99,b:235,a:0.85 }} }} }}); }});
+    el.addEventListener('click', function(ev){{
+      ev.stopPropagation();
+      document.querySelectorAll('.node.sel').forEach(x=>x.classList.remove('sel'));
+      el.classList.add('sel');
+      send('CSS.getComputedStyleForNode', {{ nodeId: n.nodeId }}, function(res){{
+        const sb = document.getElementById('styles-body'); sb.innerHTML = '';
+        if(res && res.computedStyle){{
+          const keep = ['display','position','width','height','margin','padding','color','background-color','font-family','font-size','font-weight','border-radius','z-index','flex-direction','gap'];
+          res.computedStyle.filter(p=>keep.includes(p.name)).forEach(p=>{{
+            const row = document.createElement('div'); row.style.padding='2px 0';
+            row.innerHTML = '<span class="t-attr">'+esc(p.name)+'</span>: <span class="t-val">'+esc(p.value)+'</span>';
+            sb.appendChild(row);
+          }});
+        }}
+      }});
+    }});
+    root.appendChild(el);
+    if(n.children) n.children.slice(0, 32).forEach(ch => renderNode(ch, depth + 1, root));
+  }}
+  function loadDom(){{
+    send('DOM.getDocument', {{ depth: 5 }}, function(res){{
+      const t = document.getElementById('dom-tree'); t.innerHTML = '';
+      if(res && res.root) renderNode(res.root.children ? res.root.children[0] : res.root, 0, t);
+    }});
+  }}
+  function loadApp(){{
+    send('Runtime.evaluate', {{ expression: 'JSON.stringify({{url:location.href,localStorage:Object.entries(localStorage||{{}}).slice(0,30),cookies:document.cookie}})', returnByValue: true }}, function(res){{
+      try {{
+        const v = JSON.parse(res.result.value);
+        document.getElementById('app-body').textContent = 'URL: ' + v.url + '\n\nCookies:\n' + (v.cookies||'(empty)') + '\n\nlocalStorage:\n' + (v.localStorage.map(p=>p[0]+' = '+String(p[1]).slice(0,80)).join('\n')||'(empty)');
+      }} catch(e){{}}
+    }});
+  }}
+  document.querySelectorAll('.tab[data-p]').forEach(btn=>btn.addEventListener('click', function(){{
+    document.querySelectorAll('.tab[data-p]').forEach(b=>b.classList.remove('active'));
+    document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
+    btn.classList.add('active');
+    const id = btn.getAttribute('data-p');
+    document.getElementById('p-'+id).classList.add('active');
+    if(id==='elements') loadDom();
+    if(id==='app') loadApp();
+  }}));
+  document.getElementById('btn-pick').addEventListener('click', function(){{
+    picking = !picking;
+    this.classList.toggle('active', picking);
+    send('Overlay.setInspectMode', {{ mode: picking ? 'searchForNode' : 'none', highlightConfig: {{ showInfo: true, contentColor: {{ r:59,g:130,b:246,a:0.28 }} }} }});
+  }});
+  document.getElementById('repl-form').addEventListener('submit', function(ev){{
+    ev.preventDefault(); const inp = document.getElementById('repl-inp'); const code = inp.value.trim(); if(!code) return; inp.value = '';
+    logRow('info', '> ' + code);
+    send('Runtime.evaluate', {{ expression: code, returnByValue: true }}, function(res){{
+      if(res && res.exceptionDetails) logRow('error', res.exceptionDetails.text || 'Error');
+      else if(res && res.result) logRow('log', String(res.result.value !== undefined ? JSON.stringify(res.result.value) : (res.result.description || 'undefined')));
+    }});
+  }});
+  const ws = new WebSocket(wsUrl);
+  ws.onopen = function(){{
+    stEl.textContent = 'Live CDP'; stEl.style.color = '{accent}';
+    send('DOM.enable'); send('CSS.enable'); send('Overlay.enable'); send('Runtime.enable'); send('Network.enable');
+    setTimeout(loadDom, 120);
+  }};
+  ws.onerror = function(){{ stEl.textContent = 'CDP blocked'; stEl.style.color = '#DC2626'; }};
+  ws.onmessage = function(ev){{
+    const msg = JSON.parse(ev.data);
+    if(msg.id && cbs[msg.id]){{ const fn = cbs[msg.id]; delete cbs[msg.id]; fn(msg.result); return; }}
+    if(msg.method === 'Runtime.consoleAPICalled'){{
+      const txt = (msg.params.args||[]).map(a=>a.value!==undefined?String(a.value):(a.description||a.type)).join(' ');
+      logRow(msg.params.type || 'log', txt);
+    }} else if(msg.method === 'Network.requestWillBeSent'){{
+      reqMap[msg.params.requestId] = {{ m: msg.params.request.method, u: msg.params.request.url, t: msg.params.type || 'Other' }};
+    }} else if(msg.method === 'Network.responseReceived'){{
+      const r = reqMap[msg.params.requestId] || {{ m:'GET', u:msg.params.response.url, t:msg.params.type||'Other' }};
+      const tr = document.createElement('tr');
+      const st = msg.params.response.status;
+      tr.innerHTML = '<td>'+esc(r.m)+'</td><td style="color:'+(st>=400?'#DC2626':'#16A34A')+'">'+st+'</td><td>'+esc(r.t)+'</td><td title="'+esc(r.u)+'">'+esc(r.u.slice(0,96))+'</td>';
+      document.getElementById('net-body').prepend(tr);
+    }} else if(msg.method === 'Overlay.inspectNodeRequested'){{
+      picking = false; document.getElementById('btn-pick').classList.remove('active');
+      send('Overlay.setInspectMode', {{ mode: 'none' }});
+      loadDom();
+    }}
+  }};
+}})();
+</script></body></html>"#
+    )
 }
 
 pub struct VaneEngine {
@@ -1753,9 +1945,11 @@ impl VaneEngine {
             .unwrap_or(9229);
         let mut chromium_args = format!(
             "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
---enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication \
+--enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication,CanvasOopRasterization,UseSkiaRenderer,ZeroCopyTabCapture \
 --enable-gpu-rasterization --enable-zero-copy --enable-quic \
---enable-accelerated-video-decode --disable-background-timer-throttling \
+--enable-accelerated-video-decode --enable-gpu-memory-buffer-video-frames \
+--v8-cache-options=code --max-active-webgl-contexts=16 \
+--disable-ipc-flooding-protection --disable-background-timer-throttling \
 --autoplay-policy=no-user-gesture-required \
 --remote-debugging-port={cdp_port} --remote-allow-origins=*"
         );
@@ -2137,16 +2331,16 @@ impl VaneEngine {
                         .split_once('|')
                         .unwrap_or((lvl_str.trim(), ""));
                     if let Ok(level) = rms_part.parse::<f32>() {
-                        let mut bands = [0.0_f32; 8];
+                        let mut bands = [0.0_f32; 16];
                         if !bands_part.is_empty() {
-                            for (i, s) in bands_part.split(',').take(8).enumerate() {
+                            for (i, s) in bands_part.split(',').take(16).enumerate() {
                                 if let Ok(v) = s.parse::<f32>() {
                                     bands[i] = v.clamp(0.0, 1.0);
                                 }
                             }
                         } else {
                             for (i, slot) in bands.iter_mut().enumerate() {
-                                let factor = 1.0 - (i as f32 - 2.5).abs() * 0.14;
+                                let factor = 1.0 - (i as f32 - 5.0).abs() * 0.08;
                                 *slot = (level * factor).clamp(0.0, 1.0);
                             }
                         }
@@ -2588,9 +2782,13 @@ impl VaneEngine {
         }
     }
 
-    /// Docks the real Chromium DevTools frontend (Elements/Styles/Console/Sources/Network/
-    /// Performance/Memory/Application) inside the given rect of the main window.
-    /// Returns `true` when the live Chromium DevTools view is active.
+    pub fn discover_ubol_dashboard_url(&self) -> Option<String> {
+        let body = query_cdp_json(self.cdp_port)?;
+        parse_ubol_extension_dashboard(&body)
+    }
+
+    /// Docks a self-contained local CDP WebSocket DevTools frontend (Elements + Picker +
+    /// Styles + Console REPL + Network + Application) inside the main window — ZERO Bing redirects.
     pub fn sync_docked_devtools<W: HasWindowHandle>(
         &mut self,
         parent: &W,
@@ -2607,15 +2805,17 @@ impl VaneEngine {
             self.hide_docked_devtools();
             return false;
         }
-        let Some(frontend_url) = query_cdp_devtools_frontend_url(self.cdp_port, active_page_url) else {
+        let Some(ws_url) = query_cdp_devtools_ws_url(self.cdp_port, active_page_url) else {
             self.hide_docked_devtools();
             return false;
         };
+        let key = format!("{ws_url}|{}", if dark_mode { "d" } else { "l" });
+        let html = build_cdp_devtools_html(&ws_url, dark_mode);
 
         if let Some(dv) = &self.devtools_view {
-            if self.devtools_target_url != frontend_url {
-                let _ = dv.load_url(&frontend_url);
-                self.devtools_target_url = frontend_url;
+            if self.devtools_target_url != key {
+                let _ = dv.load_html(&html);
+                self.devtools_target_url = key;
             }
             if !self.devtools_visible {
                 let _ = dv.set_visible(true);
@@ -2634,7 +2834,7 @@ impl VaneEngine {
         #[allow(unused_mut)]
         let mut builder = WebViewBuilder::new_with_web_context(&mut self.context_plain)
             .with_bounds(to_wry_rect(rect))
-            .with_url(&frontend_url)
+            .with_html(&html)
             .with_devtools(false);
         #[cfg(target_os = "windows")]
         {
@@ -2646,12 +2846,10 @@ impl VaneEngine {
                     Theme::Light
                 });
         }
-        #[cfg(not(target_os = "windows"))]
-        let _ = dark_mode;
 
         if let Ok(dv) = builder.build_as_child(parent) {
             self.devtools_view = Some(dv);
-            self.devtools_target_url = frontend_url;
+            self.devtools_target_url = key;
             self.devtools_last_rect = Some(rect);
             self.devtools_visible = true;
             true
@@ -2766,6 +2964,20 @@ impl VaneEngine {
         visible_panes: &[(u64, ContentRect)],
         is_resizing: bool,
     ) {
+        let empty = HashSet::new();
+        self.sync_panes_smart(visible_panes, is_resizing, &empty, false);
+    }
+
+    /// Smart tiered memory governor: keeps visible, playing-media, split, and warm
+    /// tabs (<10 min since last use) at `MemoryUsageLevel::Normal` so switching tabs
+    /// never discards or reloads pages/videos.
+    pub fn sync_panes_smart(
+        &mut self,
+        visible_panes: &[(u64, ContentRect)],
+        is_resizing: bool,
+        warm_tabs: &HashSet<u64>,
+        smart_memory: bool,
+    ) {
         let allow_resize = if is_resizing {
             match self.last_resize_sync {
                 Some(t) if t.elapsed() < std::time::Duration::from_millis(16) => false,
@@ -2803,7 +3015,14 @@ impl VaneEngine {
             } else if self.last_visible.get(&id).copied() != Some(false) {
                 let _ = view.set_visible(false);
                 #[cfg(target_os = "windows")]
-                let _ = view.set_memory_usage_level(MemoryUsageLevel::Low);
+                {
+                    let keep_warm = !smart_memory || warm_tabs.contains(&id);
+                    let _ = view.set_memory_usage_level(if keep_warm {
+                        MemoryUsageLevel::Normal
+                    } else {
+                        MemoryUsageLevel::Low
+                    });
+                }
                 self.last_visible.insert(id, false);
             }
         }
@@ -3004,13 +3223,10 @@ mod tests {
     #[test]
     fn parses_cdp_devtools_target_and_skips_devtools_pages() {
         let sample = r#"[
-          {"type":"page","url":"http://127.0.0.1:9229/devtools/inspector.html","devtoolsFrontendUrl":"/devtools/inspector.html?ws=1"},
-          {"type":"page","url":"https://example.com/app","devtoolsFrontendUrl":"/devtools/inspector.html?ws=127.0.0.1:9229/devtools/page/ABC"}
+          {"type":"page","url":"http://127.0.0.1:9229/devtools/inspector.html","webSocketDebuggerUrl":"ws://127.0.0.1:9229/devtools/page/SKIP"},
+          {"type":"page","url":"https://example.com/app","webSocketDebuggerUrl":"ws://127.0.0.1:9229/devtools/page/ABC"}
         ]"#;
-        let out = parse_cdp_target_frontend_url(9229, sample, "https://example.com/app").unwrap();
-        assert_eq!(
-            out,
-            "http://127.0.0.1:9229/devtools/inspector.html?ws=127.0.0.1:9229/devtools/page/ABC"
-        );
+        let out = parse_cdp_target_ws_url(sample, "https://example.com/app").unwrap();
+        assert_eq!(out, "ws://127.0.0.1:9229/devtools/page/ABC");
     }
 }

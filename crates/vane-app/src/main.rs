@@ -285,8 +285,12 @@ struct VaneApp {
     pending_lens_post_html: Option<String>,
     pending_gemini_prompt: Option<String>,
     audio_live_level: f32,
-    audio_live_bands: [f32; 8],
-    audio_smooth_bands: [f32; 16],
+    audio_live_bands: [f32; 16],
+    audio_smooth_bands: [f32; 28],
+    tab_last_used: HashMap<u64, Instant>,
+    ext_progress_state: String,
+    ext_progress_pct: u32,
+    ext_progress_msg: String,
     tab_thumbnails: HashMap<u64, egui::TextureHandle>,
     last_thumb_capture_at: Instant,
     ext_check_total: usize,
@@ -696,8 +700,12 @@ impl VaneApp {
             pending_lens_post_html: None,
             pending_gemini_prompt: None,
             audio_live_level: 0.0,
-            audio_live_bands: [0.0; 8],
-            audio_smooth_bands: [0.0; 16],
+            audio_live_bands: [0.0; 16],
+            audio_smooth_bands: [0.0; 28],
+            tab_last_used: HashMap::new(),
+            ext_progress_state: String::new(),
+            ext_progress_pct: 0,
+            ext_progress_msg: String::new(),
             tab_thumbnails: HashMap::new(),
             last_thumb_capture_at: Instant::now(),
             ext_check_total: 0,
@@ -733,7 +741,10 @@ impl VaneApp {
         }
     }
 
-    fn push_ext_progress(&self, state: &str, pct: u32, msg: &str) {
+    fn push_ext_progress(&mut self, state: &str, pct: u32, msg: &str) {
+        self.ext_progress_state = state.to_string();
+        self.ext_progress_pct = pct.min(100);
+        self.ext_progress_msg = msg.to_string();
         let st_js = serde_json::to_string(state).unwrap_or_else(|_| "\"working\"".to_string());
         let msg_js = serde_json::to_string(msg).unwrap_or_else(|_| "\"\"".to_string());
         let script = format!(
@@ -747,6 +758,9 @@ impl VaneApp {
     }
 
     fn capture_tab_thumbnail(&mut self, tab_id: u64, ctx: &egui::Context, frame: &eframe::Frame) {
+        if !self.state.enable_tab_previews || self.hover_preview.is_some() {
+            return;
+        }
         let Some(idx) = self.tab_index(tab_id) else {
             return;
         };
@@ -1228,6 +1242,10 @@ impl VaneApp {
     }
 
     fn toggle_ai_panel(&mut self) {
+        if !self.state.enable_vane_ai {
+            self.set_notice("Vane AI is turned off in Settings.", false);
+            return;
+        }
         self.state.ai_panel_open = !self.state.ai_panel_open;
         if !self.state.ai_panel_open {
             // Keep view unloaded only if desired, or let sync_panes hide it instantly.
@@ -1249,6 +1267,10 @@ impl VaneApp {
     }
 
     fn open_quick_search(&mut self) {
+        if !self.state.enable_universal_search {
+            self.set_notice("Vane Command is turned off in Settings.", false);
+            return;
+        }
         let cur_url = self
             .tab_index(self.focused_tab_id())
             .map(|i| self.state.tabs[i].url.clone())
@@ -1562,6 +1584,33 @@ impl VaneApp {
             custom_sidebar_hex: self.state.custom_sidebar_hex.clone(),
             custom_tab_hex: self.state.custom_tab_hex.clone(),
             custom_handle_hex: self.state.custom_handle_hex.clone(),
+            enable_privacy_report: self.state.enable_privacy_report,
+            enable_vane_ai: self.state.enable_vane_ai,
+            enable_vane_acoustics: self.state.enable_vane_acoustics,
+            enable_tab_previews: self.state.enable_tab_previews,
+            enable_universal_search: self.state.enable_universal_search,
+            enable_smart_memory: self.state.enable_smart_memory,
+            pdf_studio_enabled: self.state.pdf_studio_enabled,
+            ext_progress_state: self.ext_progress_state.clone(),
+            ext_progress_pct: self.ext_progress_pct,
+            ext_progress_msg: self.ext_progress_msg.clone(),
+            top_blocked_domains: {
+                let mut counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
+                for ev in &self.state.blocked_log {
+                    let key = if !ev.host.trim().is_empty() {
+                        ev.host.trim().to_ascii_lowercase()
+                    } else if !ev.rule.trim().is_empty() {
+                        ev.rule.trim().to_ascii_lowercase()
+                    } else {
+                        continue;
+                    };
+                    *counts.entry(key).or_insert(0) += 1;
+                }
+                let mut v: Vec<(String, u64)> = counts.into_iter().collect();
+                v.sort_by(|a, b| b.1.cmp(&a.1));
+                v.truncate(8);
+                v
+            },
         }
     }
 
@@ -1828,6 +1877,10 @@ impl VaneApp {
         }
         if let Some(t) = self.state.tabs.iter_mut().find(|t| t.id == id) {
             t.touch();
+        }
+        self.tab_last_used.insert(id, Instant::now());
+        if let Some(pid) = partner {
+            self.tab_last_used.insert(pid, Instant::now());
         }
         for tid in [id, self.state.active_tab_id] {
             if self.dirty_internal_tabs.remove(&tid) {
@@ -2388,8 +2441,16 @@ impl VaneApp {
         } else if let Some(mode_id) = cmd.strip_prefix("audio_spatial:") {
             if let Some(mode) = AudioSpatialMode::from_id(mode_id) {
                 self.state.audio_spatial_mode = mode;
-                self.engine
-                    .set_audio_enhance_all(self.state.audio_boost_pct, mode.id());
+                if let Some(preset) = mode.preset_eq_bands() {
+                    self.state.audio_eq_bands = preset;
+                }
+                self.engine.set_sonic_all(
+                    self.state.audio_boost_pct,
+                    mode.id(),
+                    &self.state.audio_eq_bands,
+                    self.state.audio_spatial_width,
+                    self.state.audio_ambience,
+                );
                 self.refresh_open_internal_tabs();
                 self.persist();
             }
@@ -2401,20 +2462,83 @@ impl VaneApp {
             self.state.quick_search_site_default = !self.state.quick_search_site_default;
             self.refresh_open_internal_tabs();
             self.persist();
-        } else if cmd == "adblock_check_update" {
-            self.adblock_status.message = "Checking Chrome Web Store...".to_string();
-            self.cws_installer.update_ublock_lite();
-            self.set_notice("Updating uBlock Origin Lite from Chrome Web Store...", false);
+        } else if cmd == "open_ubol_dashboard" {
+            if let Some(dash_url) = self.engine.discover_ubol_dashboard_url() {
+                let id = self.open_new_tab(&dash_url, true);
+                self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                self.set_notice("Opened uBlock Origin Lite dashboard.", false);
+            } else {
+                self.set_notice(
+                    "uBlock Origin Lite dashboard opens once its MV3 worker is active. Visit any web page first, then retry.",
+                    false,
+                );
+            }
+        } else if let Some(feat) = cmd.strip_prefix("feature_toggle:") {
+            match feat {
+                "vane_ai" => {
+                    self.state.enable_vane_ai = !self.state.enable_vane_ai;
+                    if !self.state.enable_vane_ai {
+                        self.ai_island_open = false;
+                        self.ai_bar_open = false;
+                        self.state.ai_panel_open = false;
+                    }
+                }
+                "vane_acoustics" => {
+                    self.state.enable_vane_acoustics = !self.state.enable_vane_acoustics;
+                    if !self.state.enable_vane_acoustics {
+                        self.acoustics_popover_open = false;
+                        self.audio_panel_open = false;
+                    }
+                }
+                "tab_previews" => {
+                    self.state.enable_tab_previews = !self.state.enable_tab_previews;
+                    if !self.state.enable_tab_previews {
+                        self.hover_preview = None;
+                    }
+                }
+                "privacy_report" => {
+                    self.state.enable_privacy_report = !self.state.enable_privacy_report;
+                }
+                "universal_search" => {
+                    self.state.enable_universal_search = !self.state.enable_universal_search;
+                    if !self.state.enable_universal_search {
+                        self.quick_search_open = false;
+                    }
+                }
+                "smart_memory" => {
+                    self.state.enable_smart_memory = !self.state.enable_smart_memory;
+                }
+                "pdf_studio" => {
+                    self.state.pdf_studio_enabled = !self.state.pdf_studio_enabled;
+                }
+                _ => {}
+            }
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "adblock_check_update" || cmd == "adblock_install_update" {
+            let ver = self
+                .ublock_extension_index()
+                .map(|i| self.extensions[i].manifest.version.clone())
+                .unwrap_or_else(|| "0.0.0".to_string());
+            let auto_inst = cmd == "adblock_install_update" || self.state.adblock_auto_update;
+            self.adblock_status.message =
+                "Checking official uBlockOrigin/uBOL-home releases...".to_string();
+            self.adblock_checker
+                .check_with_auto(ver, auto_inst, self.extensions_dir.clone());
+            self.push_ext_progress(
+                "working",
+                18,
+                "Checking official uBlockOrigin/uBOL-home GitHub Releases...",
+            );
+            self.set_notice(
+                "Checking official uBlockOrigin/uBOL-home GitHub Releases...",
+                false,
+            );
             self.refresh_open_internal_tabs();
         } else if cmd == "adblock_auto_toggle" {
             self.state.adblock_auto_update = !self.state.adblock_auto_update;
             self.refresh_open_internal_tabs();
             self.persist();
-        } else if cmd == "adblock_install_update" {
-            self.adblock_status.message = "Downloading from Chrome Web Store...".to_string();
-            self.cws_installer.update_ublock_lite();
-            self.set_notice("Installing latest uBlock Origin Lite...", false);
-            self.refresh_open_internal_tabs();
         } else if let Some(wp) = cmd.strip_prefix("wallpaper:") {
             let clean = if wp == "none" {
                 ""
@@ -3741,6 +3865,10 @@ impl eframe::App for VaneApp {
             self.fx_rates_usd = rates;
         }
         for ev in self.cws_installer.poll() {
+            if !ev.finished {
+                self.push_ext_progress("working", ev.progress_pct as u32, &ev.message);
+                continue;
+            }
             if self.ext_check_total > 0 {
                 self.ext_check_done += 1;
                 if ev.success {
@@ -3816,40 +3944,53 @@ impl eframe::App for VaneApp {
         if let Some(st) = self.adblock_checker.poll() {
             let msg = st.message.clone();
             let installed_now = st.installed_now;
+            let prog_state = if !st.checked_ok {
+                "error"
+            } else {
+                "done"
+            };
             self.adblock_status = st;
             self.state.adblock_last_checked_secs = now_secs();
             if installed_now {
                 self.rescan_extensions();
+                self.engine.invalidate_extension_contexts();
+                self.engine.sync_extensions(&self.extensions);
                 self.extensions_dirty = true;
             }
-            self.set_notice(msg, false);
+            self.push_ext_progress(prog_state, 100, &msg);
+            self.set_notice(msg, prog_state == "error");
             self.refresh_open_internal_tabs();
         }
         // Keep open tabs & playing videos safely in memory — never force-reload active sessions.
-        // Smooth 16-band spectrum decay for Vane Acoustics visualizer.
-        for i in 0..16 {
-            let src_idx = (i / 2).min(7);
-            let next_idx = (src_idx + 1).min(7);
-            let frac = if i % 2 == 0 { 0.0 } else { 0.5 };
+        // Smooth 28-band spectrum interpolation & decay for Vane Acoustics visualizer.
+        for i in 0..28 {
+            let pos = (i as f32 / 27.0) * 15.0;
+            let src_idx = (pos.floor() as usize).min(15);
+            let next_idx = (src_idx + 1).min(15);
+            let frac = pos - pos.floor();
             let target = self.audio_live_bands[src_idx] * (1.0 - frac)
                 + self.audio_live_bands[next_idx] * frac;
             let cur = self.audio_smooth_bands[i];
             self.audio_smooth_bands[i] = if target >= cur {
-                cur + (target - cur) * 0.45
+                cur + (target - cur) * 0.48
             } else {
-                (cur * 0.88).max(0.0)
+                (cur * 0.87).max(0.0)
             };
         }
         for b in &mut self.audio_live_bands {
             *b = (*b * 0.90).max(0.0);
         }
         self.audio_live_level = (self.audio_live_level * 0.92).max(0.0);
-        if self.last_thumb_capture_at.elapsed() >= Duration::from_secs(6)
+        if self.state.enable_tab_previews
+            && self.last_thumb_capture_at.elapsed() >= Duration::from_secs(6)
             && is_vane_process_foreground()
             && !is_minimized
             && !self.top_bar_open
             && !self.quick_search_open
             && !self.settings_window_open
+            && self.hover_preview.is_none()
+            && self.tab_action_menu.is_none()
+            && !self.acoustics_popover_open
             && self.context_menu.is_none()
         {
             self.last_thumb_capture_at = Instant::now();
@@ -4313,25 +4454,7 @@ impl eframe::App for VaneApp {
                                     self.tab_action_opened_at = Some(Instant::now());
                                     self.tab_action_was_focused = false;
                                 } else if t_resp.clicked() {
-                                    if tid == focused_id {
-                                        let root_origin = ctx
-                                            .input(|i| i.viewport().inner_rect)
-                                            .map(|r| r.min)
-                                            .unwrap_or(egui::pos2(120.0, 80.0));
-                                        let pos = egui::pos2(
-                                            root_origin.x + 48.0,
-                                            root_origin.y + slide_rect.min.y,
-                                        );
-                                        if self.tab_action_menu.as_ref().is_some_and(|(id, _)| *id == tid)
-                                        {
-                                            self.tab_action_menu = None;
-                                        } else {
-                                            self.close_transient_overlays();
-                                            self.tab_action_menu = Some((tid, pos));
-                                            self.tab_action_opened_at = Some(Instant::now());
-                                            self.tab_action_was_focused = false;
-                                        }
-                                    } else {
+                                    if tid != focused_id {
                                         rail_switch = Some(tid);
                                     }
                                 }
@@ -4515,34 +4638,36 @@ impl eframe::App for VaneApp {
                                         self.engine.media_toggle_play(mtab_id);
                                     }
                                     // Vane Acoustics quick button in collapsed hover rail
-                                    let ac_on = self.acoustics_popover_open
-                                        || self.state.audio_boost_pct > 100
-                                        || self.state.audio_spatial_mode != AudioSpatialMode::Off;
-                                    let (ar, aresp, aic) = widgets::vane_rail_pill_button(
-                                        ui,
-                                        ctx,
-                                        egui::Id::new("rail_acoustics_pill"),
-                                        26.0,
-                                        ac_on,
-                                        p,
-                                    );
-                                    draw_acoustics_icon(ui.painter(), ar.center(), 11.0, aic);
-                                    if aresp.hovered() {
-                                        self.hover_preview = Some(HoverPreview {
-                                            title: "Vane Acoustics".to_string(),
-                                            subtitle: format!(
-                                                "Boost {}% · {}",
-                                                self.state.audio_boost_pct,
-                                                self.state.audio_spatial_mode.short_label()
-                                            ),
-                                            anchor_y: ar.min.y,
-                                            badge: if ac_on { Some("Active") } else { None },
-                                            tab_id: None,
-                                            url: String::new(),
-                                        });
-                                    }
-                                    if aresp.clicked() {
-                                        self.acoustics_popover_open = !self.acoustics_popover_open;
+                                    if self.state.enable_vane_acoustics {
+                                        let ac_on = self.acoustics_popover_open
+                                            || self.state.audio_boost_pct > 100
+                                            || self.state.audio_spatial_mode != AudioSpatialMode::Off;
+                                        let (ar, aresp, aic) = widgets::vane_rail_pill_button(
+                                            ui,
+                                            ctx,
+                                            egui::Id::new("rail_acoustics_pill"),
+                                            26.0,
+                                            ac_on,
+                                            p,
+                                        );
+                                        draw_acoustics_icon(ui.painter(), ar.center(), 11.0, aic);
+                                        if aresp.hovered() {
+                                            self.hover_preview = Some(HoverPreview {
+                                                title: "Vane Acoustics".to_string(),
+                                                subtitle: format!(
+                                                    "Boost {}% · {}",
+                                                    self.state.audio_boost_pct,
+                                                    self.state.audio_spatial_mode.short_label()
+                                                ),
+                                                anchor_y: ar.min.y,
+                                                badge: if ac_on { Some("Active") } else { None },
+                                                tab_id: None,
+                                                url: String::new(),
+                                            });
+                                        }
+                                        if aresp.clicked() {
+                                            self.acoustics_popover_open = !self.acoustics_popover_open;
+                                        }
                                     }
                                 }
                                 let (more_r, more_resp) = ui.allocate_exact_size(
@@ -5254,7 +5379,12 @@ impl eframe::App for VaneApp {
             );
             fg_painter.rect_filled(handle, 2.0, lerp_color(p.handle_col, p.accent, handle_t));
         }
-        if !self.ai_bar_open && !self.ai_island_open && is_root_focused && !is_minimized {
+        if self.state.enable_vane_ai
+            && !self.ai_bar_open
+            && !self.ai_island_open
+            && is_root_focused
+            && !is_minimized
+        {
             let ai_t = motion::hover_t(ctx, egui::Id::new("ai_handle_anim"), in_top_right_ai_zone);
             let ah = egui::Rect::from_min_size(
                 egui::pos2(screen.max.x - 62.0 - ai_t * 16.0, screen.min.y + 3.0),
@@ -5328,9 +5458,23 @@ impl eframe::App for VaneApp {
             self.navigate_tab(tid, "vane://newtab", frame);
         }
 
-        self.engine.sync_panes_with_mode(
+        let mut warm_tabs: std::collections::HashSet<u64> =
+            visible_panes.iter().map(|(id, _)| *id).collect();
+        for (mid, info) in &self.tab_media {
+            if info.playing || info.in_pip {
+                warm_tabs.insert(*mid);
+            }
+        }
+        for (tid, last) in &self.tab_last_used {
+            if last.elapsed() < Duration::from_secs(600) {
+                warm_tabs.insert(*tid);
+            }
+        }
+        self.engine.sync_panes_smart(
             &visible_panes,
             self.resizing_split || self.resizing_sidebar || self.resizing_ai_panel,
+            &warm_tabs,
+            self.state.enable_smart_memory,
         );
     }
 }
@@ -6420,11 +6564,134 @@ impl VaneApp {
                     }
                 }
 
+                let mut rendered_split_pair: Option<(u64, u64)> = None;
                 for (idx, tid, t_title, t_url, t_loading, t_suspended, t_private, group_col) in
                     &render_items
                 {
                     let idx = *idx;
                     let tid = *tid;
+                    if let Some((a, b)) = rendered_split_pair {
+                        if tid == b && tid != a {
+                            continue;
+                        }
+                    }
+                    // Collapse active split-screen pair into one unified side-by-side pill row
+                    if self.state.split_view.enabled
+                        && tid == self.state.active_tab_id
+                    {
+                        if let Some(sec_id) = self.state.split_view.secondary_tab_id {
+                            if sec_id != tid {
+                                if let Some((_, _, s_title, s_url, _, _, s_priv, _)) =
+                                    render_items.iter().find(|it| it.1 == sec_id)
+                                {
+                                    rendered_split_pair = Some((tid, sec_id));
+                                    let (pair_r, _) = ui.allocate_exact_size(
+                                        egui::vec2(inner_w, 36.0),
+                                        egui::Sense::hover(),
+                                    );
+                                    paint_elevated_pill(
+                                        ui.painter(),
+                                        pair_r,
+                                        11.0,
+                                        p.surface_active,
+                                        lerp_color(p.border, p.accent, 0.42),
+                                        0.35,
+                                    );
+                                    let mid_x = pair_r.center().x;
+                                    let left_r = egui::Rect::from_min_max(
+                                        pair_r.min,
+                                        egui::pos2(mid_x - 1.0, pair_r.max.y),
+                                    );
+                                    let right_r = egui::Rect::from_min_max(
+                                        egui::pos2(mid_x + 1.0, pair_r.min.y),
+                                        pair_r.max,
+                                    );
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(mid_x, pair_r.min.y + 7.0),
+                                            egui::pos2(mid_x, pair_r.max.y - 7.0),
+                                        ],
+                                        egui::Stroke::new(1.0_f32, p.border),
+                                    );
+                                    let left_resp = ui
+                                        .interact(left_r, ui.id().with(("split_l", tid)), egui::Sense::click())
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    let right_resp = ui
+                                        .interact(right_r, ui.id().with(("split_r", sec_id)), egui::Sense::click())
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if focused_id == tid {
+                                        ui.painter().rect_filled(left_r.shrink(2.5), 8.5, p.accent_soft);
+                                    } else if left_resp.hovered() {
+                                        ui.painter().rect_filled(left_r.shrink(2.5), 8.5, p.surface_hover);
+                                    }
+                                    if focused_id == sec_id {
+                                        ui.painter().rect_filled(right_r.shrink(2.5), 8.5, p.accent_soft);
+                                    } else if right_resp.hovered() {
+                                        ui.painter().rect_filled(right_r.shrink(2.5), 8.5, p.surface_hover);
+                                    }
+                                    paint_real_favicon(
+                                        ui.painter(),
+                                        egui::pos2(left_r.min.x + 14.0, left_r.center().y),
+                                        14.0,
+                                        t_url,
+                                        *t_private,
+                                        &self.favicon_textures,
+                                        &self.favicon_loader,
+                                        &mut self.favicon_requested,
+                                        p,
+                                    );
+                                    let max_c = ((left_r.width() - 32.0) / 6.3).floor().max(4.0) as usize;
+                                    ui.painter().text(
+                                        egui::pos2(left_r.min.x + 25.0, left_r.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(t_title, max_c),
+                                        egui::FontId::proportional(11.4),
+                                        if focused_id == tid { p.ink } else { p.ink_muted },
+                                    );
+                                    paint_real_favicon(
+                                        ui.painter(),
+                                        egui::pos2(right_r.min.x + 13.0, right_r.center().y),
+                                        14.0,
+                                        s_url,
+                                        *s_priv,
+                                        &self.favicon_textures,
+                                        &self.favicon_loader,
+                                        &mut self.favicon_requested,
+                                        p,
+                                    );
+                                    ui.painter().text(
+                                        egui::pos2(right_r.min.x + 24.0, right_r.center().y),
+                                        egui::Align2::LEFT_CENTER,
+                                        truncate_chars(s_title, max_c),
+                                        egui::FontId::proportional(11.4),
+                                        if focused_id == sec_id { p.ink } else { p.ink_muted },
+                                    );
+                                    if left_resp.clicked() {
+                                        switch_to = Some(tid);
+                                    } else if right_resp.clicked() {
+                                        switch_to = Some(sec_id);
+                                    }
+                                    if left_resp.secondary_clicked() {
+                                        let root_origin = ctx.input(|i| i.viewport().inner_rect).map(|r| r.min).unwrap_or(egui::pos2(120.0, 80.0));
+                                        let sw = self.state.sidebar_width.clamp(220.0, 360.0);
+                                        self.close_transient_overlays();
+                                        self.tab_action_menu = Some((tid, egui::pos2(root_origin.x + sw + 10.0, root_origin.y + pair_r.min.y)));
+                                        self.tab_action_opened_at = Some(Instant::now());
+                                        self.tab_action_was_focused = false;
+                                    } else if right_resp.secondary_clicked() {
+                                        let root_origin = ctx.input(|i| i.viewport().inner_rect).map(|r| r.min).unwrap_or(egui::pos2(120.0, 80.0));
+                                        let sw = self.state.sidebar_width.clamp(220.0, 360.0);
+                                        self.close_transient_overlays();
+                                        self.tab_action_menu = Some((sec_id, egui::pos2(root_origin.x + sw + 10.0, root_origin.y + pair_r.min.y)));
+                                        self.tab_action_opened_at = Some(Instant::now());
+                                        self.tab_action_was_focused = false;
+                                    }
+                                    ui.add_space(3.0);
+                                    continue;
+                                }
+                            }
+                        }
+                    }
                     let is_focused = tid == focused_id;
                     let is_secondary = secondary_id == Some(tid);
                     let is_dragged = drag_snapshot
@@ -6687,25 +6954,7 @@ impl VaneApp {
                         self.tab_action_opened_at = Some(Instant::now());
                         self.tab_action_was_focused = false;
                     } else if row_resp.clicked() {
-                        if tid == focused_id {
-                            let root_origin = ctx
-                                .input(|i| i.viewport().inner_rect)
-                                .map(|r| r.min)
-                                .unwrap_or(egui::pos2(120.0, 80.0));
-                            let sw = self.state.sidebar_width.clamp(220.0, 360.0);
-                            let pos = egui::pos2(
-                                root_origin.x + sw + 10.0,
-                                root_origin.y + row_rect.min.y,
-                            );
-                            if self.tab_action_menu.as_ref().is_some_and(|(id, _)| *id == tid) {
-                                self.tab_action_menu = None;
-                            } else {
-                                self.close_transient_overlays();
-                                self.tab_action_menu = Some((tid, pos));
-                                self.tab_action_opened_at = Some(Instant::now());
-                                self.tab_action_was_focused = false;
-                            }
-                        } else {
+                        if tid != focused_id {
                             switch_to = Some(tid);
                         }
                     }
@@ -6974,26 +7223,31 @@ impl VaneApp {
             self.ensure_tab_loaded(new_id, frame, self.last_pane_rect);
         }
 
-        // Arc-style bottom Media Pipe + PiP Card (with seekable progress bar!)
+        // Elevated Apple Music-style bottom Media Player Card
         if let Some((mtab_id, minfo)) = active_media {
-            ui.add_space(4.0);
-            let card_h = 68.0_f32;
+            ui.add_space(5.0);
+            let card_h = 84.0_f32;
             let card_rect = egui::Rect::from_min_size(
                 ui.cursor().min,
                 egui::vec2(inner_w, card_h),
             );
             ui.allocate_exact_size(egui::vec2(inner_w, card_h), egui::Sense::hover());
+            let card_bg = if self.dark_mode() {
+                egui::Color32::from_rgb(0x1E, 0x24, 0x33)
+            } else {
+                egui::Color32::from_rgb(0xF8, 0xFA, 0xFD)
+            };
             paint_elevated_pill(
                 ui.painter(),
                 card_rect,
-                12.0,
-                p.surface_active,
+                14.0,
+                card_bg,
                 if minfo.playing || minfo.in_pip {
-                    lerp_color(p.border, p.accent, 0.50)
+                    lerp_color(p.border, p.accent, 0.45)
                 } else {
                     p.border
                 },
-                0.45,
+                0.55,
             );
 
             let tab_url = self
@@ -7011,11 +7265,26 @@ impl VaneApp {
                 host_short(&tab_url)
             };
             let title_clean = strip_title_badge(&minfo.title);
-            let controls_w = 104.0_f32;
-            let content_cy = card_rect.min.y + 27.0;
-            let jump_rect = egui::Rect::from_min_size(
-                card_rect.min,
-                egui::vec2((card_rect.width() - controls_w).max(70.0), card_rect.height() - 14.0),
+            let top_cy = card_rect.min.y + 24.0;
+            let art_r = egui::Rect::from_center_size(
+                egui::pos2(card_rect.min.x + 24.0, top_cy),
+                egui::vec2(30.0, 30.0),
+            );
+            ui.painter().rect_filled(art_r, 8.0, p.accent_soft);
+            paint_real_favicon(
+                ui.painter(),
+                art_r.center(),
+                18.0,
+                &tab_url,
+                tab_priv,
+                &self.favicon_textures,
+                &self.favicon_loader,
+                &mut self.favicon_requested,
+                p,
+            );
+            let jump_rect = egui::Rect::from_min_max(
+                egui::pos2(card_rect.min.x + 6.0, card_rect.min.y + 4.0),
+                egui::pos2(card_rect.max.x - 10.0, card_rect.min.y + 44.0),
             );
             let jump_resp = ui
                 .interact(
@@ -7025,61 +7294,117 @@ impl VaneApp {
                 )
                 .on_hover_cursor(egui::CursorIcon::PointingHand)
                 .on_hover_text("Jump to playing tab");
-            paint_real_favicon(
-                ui.painter(),
-                egui::pos2(card_rect.min.x + 18.0, content_cy),
-                20.0,
-                &tab_url,
-                tab_priv,
-                &self.favicon_textures,
-                &self.favicon_loader,
-                &mut self.favicon_requested,
-                p,
-            );
-            if minfo.playing {
-                ui.painter().circle_filled(
-                    egui::pos2(card_rect.min.x + 26.0, content_cy + 8.0),
-                    3.2,
-                    p.accent,
-                );
-            }
-            let text_left = card_rect.min.x + 34.0;
-            let text_max = (jump_rect.max.x - text_left - 4.0).max(36.0);
-            let max_c = (text_max / 6.6).floor().max(6.0) as usize;
+            let text_left = art_r.max.x + 9.0;
+            let right_reserve = if minfo.playing { 28.0 } else { 10.0 };
+            let text_max = (card_rect.max.x - right_reserve - text_left).max(40.0);
+            let max_c = (text_max / 6.5).floor().max(6.0) as usize;
             ui.painter().text(
-                egui::pos2(text_left, content_cy - 7.5),
+                egui::pos2(text_left, top_cy - 6.8),
                 egui::Align2::LEFT_CENTER,
                 truncate_chars(&title_clean, max_c),
-                egui::FontId::proportional(11.6),
+                egui::FontId::proportional(11.9),
                 p.ink,
             );
             ui.painter().text(
-                egui::pos2(text_left, content_cy + 8.0),
+                egui::pos2(text_left, top_cy + 7.5),
                 egui::Align2::LEFT_CENTER,
                 truncate_chars(&sub, max_c),
-                egui::FontId::proportional(10.3),
+                egui::FontId::proportional(10.2),
                 if minfo.in_pip { p.accent } else { p.ink_muted },
             );
+            if minfo.playing {
+                for bi in 0..3 {
+                    let bx = card_rect.max.x - 22.0 + (bi as f32) * 5.0;
+                    let amp = self.audio_smooth_bands[(bi * 4).min(27)].max(0.24 + (bi as f32) * 0.09);
+                    let bh = 12.0 * amp.min(1.0);
+                    ui.painter().rect_filled(
+                        egui::Rect::from_center_size(
+                            egui::pos2(bx, top_cy),
+                            egui::vec2(3.0, bh.max(3.5)),
+                        ),
+                        1.5,
+                        p.accent,
+                    );
+                }
+            }
             if jump_resp.clicked() {
                 self.switch_to_tab(mtab_id);
                 self.ensure_tab_loaded(mtab_id, frame, self.last_pane_rect);
             }
 
+            // Progress seek bar across middle
+            let bar_rect = egui::Rect::from_min_max(
+                egui::pos2(card_rect.min.x + 12.0, card_rect.min.y + 47.0),
+                egui::pos2(card_rect.max.x - 12.0, card_rect.min.y + 50.5),
+            );
+            let bar_hit = bar_rect.expand2(egui::vec2(0.0, 4.0));
+            let bar_resp = ui
+                .interact(bar_hit, ui.id().with(("m_seek", mtab_id)), egui::Sense::click())
+                .on_hover_cursor(if minfo.duration > 0.0 {
+                    egui::CursorIcon::PointingHand
+                } else {
+                    egui::CursorIcon::Default
+                });
+            ui.painter().rect_filled(bar_rect, 2.0, p.border);
+            let ratio = if minfo.duration > 0.5 {
+                (minfo.current_time / minfo.duration).clamp(0.0, 1.0) as f32
+            } else {
+                0.0
+            };
+            if ratio > 0.002 {
+                let fill_r = egui::Rect::from_min_max(
+                    bar_rect.min,
+                    egui::pos2(bar_rect.min.x + bar_rect.width() * ratio, bar_rect.max.y),
+                );
+                ui.painter().rect_filled(fill_r, 2.0, p.accent);
+            }
+            if bar_resp.clicked() && minfo.duration > 0.5 {
+                if let Some(pos) = bar_resp.interact_pointer_pos() {
+                    let r = ((pos.x - bar_rect.min.x) / bar_rect.width().max(1.0)).clamp(0.0, 1.0);
+                    self.engine.media_seek(mtab_id, r as f64);
+                }
+            }
+
+            // Bottom transport row with circular accent Play/Pause button
+            let ctrl_cy = card_rect.max.y - 17.0;
             let mk_btn = |cx: f32, id_tag: &'static str, tip: &'static str| -> (egui::Rect, egui::Response) {
                 let r = egui::Rect::from_center_size(
-                    egui::pos2(cx, content_cy),
-                    egui::vec2(20.0, 22.0),
+                    egui::pos2(cx, ctrl_cy),
+                    egui::vec2(24.0, 22.0),
                 );
                 let resp = ui
                     .interact(r, ui.id().with((id_tag, mtab_id)), egui::Sense::click())
                     .on_hover_text(tip)
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if resp.hovered() {
-                    ui.painter().rect_filled(r, 6.0, p.surface_hover);
+                    ui.painter().rect_filled(r, 7.0, p.surface_hover);
                 }
                 (r, resp)
             };
-            let (prev_r, prev_resp) = mk_btn(card_rect.max.x - 94.0, "m_prev", "Previous");
+            let (pip_r, pip_resp) = mk_btn(
+                card_rect.min.x + 22.0,
+                "m_pip",
+                if minfo.in_pip {
+                    "Exit Picture-in-Picture (Alt+P)"
+                } else {
+                    "Picture-in-Picture (Alt+P)"
+                },
+            );
+            if minfo.in_pip {
+                ui.painter().rect_filled(pip_r, 7.0, p.accent_soft);
+            }
+            draw_pip_icon(
+                ui.painter(),
+                pip_r.center(),
+                minfo.in_pip,
+                if minfo.in_pip || pip_resp.hovered() { p.accent } else { p.ink_muted },
+            );
+            if pip_resp.clicked() {
+                self.engine.media_toggle_pip(mtab_id);
+            }
+
+            let center_x = card_rect.center().x;
+            let (prev_r, prev_resp) = mk_btn(center_x - 30.0, "m_prev", "Previous");
             draw_prev_track_icon(
                 ui.painter(),
                 prev_r.center(),
@@ -7089,26 +7414,33 @@ impl VaneApp {
                 self.engine.media_prev(mtab_id);
             }
 
-            let (pp_r, pp_resp) = mk_btn(
-                card_rect.max.x - 73.0,
-                "m_pp",
-                if minfo.playing { "Pause" } else { "Play" },
+            let pp_r = egui::Rect::from_center_size(
+                egui::pos2(center_x, ctrl_cy),
+                egui::vec2(26.0, 26.0),
             );
-            let pp_col = if minfo.playing || pp_resp.hovered() {
-                p.accent
-            } else {
-                p.ink
-            };
+            let pp_resp = ui
+                .interact(pp_r, ui.id().with(("m_pp", mtab_id)), egui::Sense::click())
+                .on_hover_text(if minfo.playing { "Pause" } else { "Play" })
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().circle_filled(
+                pp_r.center(),
+                13.0,
+                if pp_resp.hovered() {
+                    lerp_color(p.accent, egui::Color32::WHITE, 0.14)
+                } else {
+                    p.accent
+                },
+            );
             if minfo.playing {
-                draw_pause_icon(ui.painter(), pp_r.center(), pp_col);
+                draw_pause_icon(ui.painter(), pp_r.center(), p.accent_on);
             } else {
-                draw_play_icon(ui.painter(), pp_r.center(), pp_col);
+                draw_play_icon(ui.painter(), pp_r.center(), p.accent_on);
             }
             if pp_resp.clicked() {
                 self.engine.media_toggle_play(mtab_id);
             }
 
-            let (next_r, next_resp) = mk_btn(card_rect.max.x - 52.0, "m_next", "Next");
+            let (next_r, next_resp) = mk_btn(center_x + 30.0, "m_next", "Next");
             draw_next_track_icon(
                 ui.painter(),
                 next_r.center(),
@@ -7118,34 +7450,8 @@ impl VaneApp {
                 self.engine.media_next(mtab_id);
             }
 
-            let (pip_r, pip_resp) = mk_btn(
-                card_rect.max.x - 31.0,
-                "m_pip",
-                if minfo.in_pip {
-                    "Exit Picture-in-Picture (Alt+P)"
-                } else {
-                    "Picture-in-Picture (Alt+P)"
-                },
-            );
-            if minfo.in_pip {
-                ui.painter().rect_filled(pip_r, 6.0, p.accent_soft);
-            }
-            draw_pip_icon(
-                ui.painter(),
-                pip_r.center(),
-                minfo.in_pip,
-                if minfo.in_pip || pip_resp.hovered() {
-                    p.accent
-                } else {
-                    p.ink_muted
-                },
-            );
-            if pip_resp.clicked() {
-                self.engine.media_toggle_pip(mtab_id);
-            }
-
             let (vol_r, vol_resp) = mk_btn(
-                card_rect.max.x - 11.0,
+                card_rect.max.x - 22.0,
                 "m_vol",
                 if minfo.muted { "Unmute" } else { "Mute" },
             );
@@ -7165,42 +7471,8 @@ impl VaneApp {
                 self.engine.media_toggle_mute(mtab_id);
             }
 
-            // Slim interactive progress seek bar at bottom of media card
-            let bar_rect = egui::Rect::from_min_max(
-                egui::pos2(card_rect.min.x + 12.0, card_rect.max.y - 12.0),
-                egui::pos2(card_rect.max.x - 12.0, card_rect.max.y - 8.5),
-            );
-            let bar_hit = bar_rect.expand2(egui::vec2(0.0, 4.0));
-            let bar_resp = ui
-                .interact(bar_hit, ui.id().with(("m_seek", mtab_id)), egui::Sense::click())
-                .on_hover_cursor(if minfo.duration > 0.0 {
-                    egui::CursorIcon::PointingHand
-                } else {
-                    egui::CursorIcon::Default
-                });
-            ui.painter().rect_filled(bar_rect, 2.0, p.border);
-            let ratio = if minfo.duration > 0.5 {
-                (minfo.current_time / minfo.duration).clamp(0.0, 1.0) as f32
-            } else if minfo.playing {
-                0.0
-            } else {
-                0.0
-            };
-            if ratio > 0.002 {
-                let fill_r = egui::Rect::from_min_max(
-                    bar_rect.min,
-                    egui::pos2(bar_rect.min.x + bar_rect.width() * ratio, bar_rect.max.y),
-                );
-                ui.painter().rect_filled(fill_r, 2.0, p.accent);
-            }
-            if bar_resp.clicked() && minfo.duration > 0.5 {
-                if let Some(pos) = bar_resp.interact_pointer_pos() {
-                    let r = ((pos.x - bar_rect.min.x) / bar_rect.width().max(1.0)).clamp(0.0, 1.0);
-                    self.engine.media_seek(mtab_id, r as f64);
-                }
-            }
-
-            // Vane Acoustics pill + collapsible Spatial Audio tray (custom Apple Boost slider + presets)
+            // Vane Acoustics slim bar
+            if self.state.enable_vane_acoustics {
             ui.add_space(4.0);
             let fx_active = self.state.audio_boost_pct > 100
                 || self.state.audio_spatial_mode != AudioSpatialMode::Off;
@@ -7334,6 +7606,9 @@ impl VaneApp {
                                     .clicked()
                                 {
                                     self.state.audio_spatial_mode = mode;
+                                    if let Some(preset) = mode.preset_eq_bands() {
+                                        self.state.audio_eq_bands = preset;
+                                    }
                                     changed = true;
                                 }
                             }
@@ -7350,6 +7625,7 @@ impl VaneApp {
                             self.persist();
                         }
                     });
+            }
             }
         }
 
@@ -7436,14 +7712,15 @@ impl VaneApp {
                     if dl_resp.clicked() {
                         self.toggle_downloads_popover();
                     }
-                    if draw_dock_icon_btn(
-                        ui,
-                        DockIcon::Ai,
-                        self.ai_island_open || self.state.ai_panel_open,
-                        p,
-                        Some("Vane AI Island & Circle to Search"),
-                    )
-                    .clicked()
+                    if self.state.enable_vane_ai
+                        && draw_dock_icon_btn(
+                            ui,
+                            DockIcon::Ai,
+                            self.ai_island_open || self.state.ai_panel_open,
+                            p,
+                            Some("Vane AI Island & Circle to Search"),
+                        )
+                        .clicked()
                     {
                         self.ai_island_open = !self.ai_island_open;
                     }
@@ -10195,11 +10472,35 @@ impl VaneApp {
                                         self.persist();
                                     }
                                     ui.horizontal_wrapped(|ui| {
-                                        if ui.small_button("Update from Chrome Web Store").clicked() {
+                                        if ui.small_button("Update Official uBOL-home").clicked() {
+                                            let ver = self
+                                                .ublock_extension_index()
+                                                .map(|i| self.extensions[i].manifest.version.clone())
+                                                .unwrap_or_else(|| "0.0.0".to_string());
                                             self.adblock_status.message =
-                                                "Downloading uBlock Origin Lite from Chrome Web Store..."
+                                                "Checking official uBlockOrigin/uBOL-home releases..."
                                                     .to_string();
-                                            self.cws_installer.update_ublock_lite();
+                                            self.adblock_checker.check_with_auto(
+                                                ver,
+                                                true,
+                                                self.extensions_dir.clone(),
+                                            );
+                                            self.push_ext_progress(
+                                                "working",
+                                                18,
+                                                "Checking official uBlockOrigin/uBOL-home GitHub Releases...",
+                                            );
+                                        }
+                                        if ui.small_button("Open uBOL Dashboard").clicked() {
+                                            if let Some(dash_url) = self.engine.discover_ubol_dashboard_url() {
+                                                let id = self.open_new_tab(&dash_url, true);
+                                                self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                                            } else {
+                                                self.set_notice(
+                                                    "Visit any web page first to wake uBlock Origin Lite, then open its dashboard.",
+                                                    false,
+                                                );
+                                            }
                                         }
                                         if ui.small_button("Check Store Listing").clicked() {
                                             let id = self.open_new_tab(
@@ -10495,6 +10796,9 @@ impl VaneApp {
                                                 let _ = widgets::apple_primary_button(ui, win_ctx, mode.label(), p);
                                             } else if widgets::apple_button(ui, win_ctx, mode.label(), p).clicked() {
                                                 self.state.audio_spatial_mode = mode;
+                                                if let Some(preset) = mode.preset_eq_bands() {
+                                                    self.state.audio_eq_bands = preset;
+                                                }
                                                 changed_audio = true;
                                             }
                                         }
@@ -10743,6 +11047,53 @@ impl VaneApp {
                                         reset_split_ratio = true;
                                     }
                                 });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Master Feature Toggles").strong());
+                                    ui.label(egui::RichText::new("Turn built-in Vane features on or off at any time.").size(11.6).color(p.ink_muted));
+                                    ui.add_space(6.0);
+                                    for (id_key, label, val) in [
+                                        ("vane_ai", "Vane AI Assistant & Circle-to-Search", self.state.enable_vane_ai),
+                                        ("vane_acoustics", "Vane Acoustics DSP & Visualizer", self.state.enable_vane_acoustics),
+                                        ("tab_previews", "Tab Hover Previews & Thumbnails", self.state.enable_tab_previews),
+                                        ("privacy_report", "Start Page Privacy Dashboard", self.state.enable_privacy_report),
+                                        ("universal_search", "Vane Command (Ctrl+Space)", self.state.enable_universal_search),
+                                        ("smart_memory", "Smart Tab Memory (keep warm tabs in RAM)", self.state.enable_smart_memory),
+                                        ("pdf_studio", "Vane PDF Studio", self.state.pdf_studio_enabled),
+                                    ] {
+                                        let mut cur = val;
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(label).size(12.2).color(p.ink));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if safari_toggle(ui, win_ctx, egui::Id::new(("m_feat", id_key)), &mut cur, p) {
+                                                    match id_key {
+                                                        "vane_ai" => {
+                                                            self.state.enable_vane_ai = cur;
+                                                            if !cur { self.ai_island_open = false; self.ai_bar_open = false; self.state.ai_panel_open = false; }
+                                                        }
+                                                        "vane_acoustics" => {
+                                                            self.state.enable_vane_acoustics = cur;
+                                                            if !cur { self.acoustics_popover_open = false; self.audio_panel_open = false; }
+                                                        }
+                                                        "tab_previews" => {
+                                                            self.state.enable_tab_previews = cur;
+                                                            if !cur { self.hover_preview = None; }
+                                                        }
+                                                        "privacy_report" => self.state.enable_privacy_report = cur,
+                                                        "universal_search" => {
+                                                            self.state.enable_universal_search = cur;
+                                                            if !cur { self.quick_search_open = false; }
+                                                        }
+                                                        "smart_memory" => self.state.enable_smart_memory = cur,
+                                                        "pdf_studio" => self.state.pdf_studio_enabled = cur,
+                                                        _ => {}
+                                                    }
+                                                    self.refresh_open_internal_tabs();
+                                                    self.persist();
+                                                }
+                                            });
+                                        });
+                                    }
+                                });
                             }
 
                             if show_sec(
@@ -10867,7 +11218,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.0 · Made by koiwaumare",
+                                            "Version 1.6.1 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );
@@ -14081,7 +14432,8 @@ impl VaneApp {
         frame: &eframe::Frame,
         rail_w: f32,
     ) {
-        if self.tab_action_menu.is_some()
+        if !self.state.enable_tab_previews
+            || self.tab_action_menu.is_some()
             || self.rail_more_open
             || self.acoustics_popover_open
             || self.top_bar_open
@@ -14400,8 +14752,8 @@ impl VaneApp {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.min)
             .unwrap_or(egui::pos2(120.0, 80.0));
-        let pop_w = 308.0_f32;
-        let pop_h = 332.0_f32;
+        let pop_w = 324.0_f32;
+        let pop_h = 360.0_f32;
         let root_h = ctx
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
@@ -14498,6 +14850,9 @@ impl VaneApp {
                         for mode in AudioSpatialMode::ALL {
                             if widgets::vane_chip_button(ui, pop_ctx, mode.short_label(), self.state.audio_spatial_mode == mode, p).clicked() {
                                 self.state.audio_spatial_mode = mode;
+                                if let Some(preset) = mode.preset_eq_bands() {
+                                    self.state.audio_eq_bands = preset;
+                                }
                                 changed = true;
                             }
                         }
@@ -14539,79 +14894,127 @@ impl VaneApp {
     }
 }
 
-/// Real-time 16-band FFT spectrum visualizer + live EQ response curve overlay.
+/// Real-time 28-bar glowing FFT spectrum visualizer + reflection floor + Catmull-Rom EQ curve.
 fn draw_acoustics_visualizer(
     painter: &egui::Painter,
     rect: egui::Rect,
-    bands: &[f32; 16],
+    bands: &[f32; 28],
     eq: &[f32; 10],
     boost_pct: u16,
     mode: AudioSpatialMode,
     p: theme::Palette,
 ) {
-    let stage_bg = egui::Color32::from_rgb(0x0D, 0x11, 0x1A);
-    painter.rect_filled(rect, 11.0, stage_bg);
-    painter.rect_stroke(rect, 11.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24)), egui::StrokeKind::Inside);
+    let stage_bg = egui::Color32::from_rgb(0x0B, 0x0F, 0x18);
+    painter.rect_filled(rect, 12.0, stage_bg);
+    painter.rect_stroke(
+        rect,
+        12.0,
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        egui::StrokeKind::Inside,
+    );
 
     let inner = rect.shrink2(egui::vec2(10.0, 12.0));
+    let floor_y = inner.max.y - 12.0;
+    let main_h = (floor_y - inner.min.y).max(24.0);
+
     // Horizontal dB guide lines
     for i in 0..=3 {
-        let y = inner.min.y + inner.height() * (i as f32 / 3.0);
+        let y = inner.min.y + main_h * (i as f32 / 3.0);
         painter.line_segment(
             [egui::pos2(inner.min.x, y), egui::pos2(inner.max.x, y)],
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 16)),
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 14)),
         );
     }
 
-    // 16 animated vertical spectrum bars
+    // 28 animated glowing bars + subtle mirror reflection below horizon
     let count = bands.len() as f32;
-    let gap = 3.5_f32;
+    let gap = 2.4_f32;
     let bw = ((inner.width() - gap * (count - 1.0)) / count).max(2.0);
     for (i, &amp_raw) in bands.iter().enumerate() {
         let amp = amp_raw.clamp(0.03, 1.0);
         let x = inner.min.x + (i as f32) * (bw + gap);
-        let bh = (inner.height() - 10.0) * amp;
+        let bh = (main_h - 8.0) * amp;
         let bar_r = egui::Rect::from_min_max(
-            egui::pos2(x, inner.max.y - bh),
-            egui::pos2(x + bw, inner.max.y),
+            egui::pos2(x, floor_y - bh),
+            egui::pos2(x + bw, floor_y),
         );
-        let col = if amp > 0.78 {
+        let t = i as f32 / (count - 1.0).max(1.0);
+        let base_col = if amp > 0.80 {
             egui::Color32::from_rgb(0xF5, 0x9E, 0x0B)
-        } else if amp > 0.42 {
-            egui::Color32::from_rgb(0x10, 0xB9, 0x81)
         } else {
-            p.accent
+            lerp_color(p.accent, egui::Color32::from_rgb(0x10, 0xB9, 0x81), t * 0.85)
         };
-        painter.rect_filled(bar_r, 2.5, col);
-        let cap_y = (bar_r.min.y - 3.0).max(inner.min.y);
+        // Soft outer glow behind bar
+        painter.rect_filled(
+            bar_r.expand2(egui::vec2(1.2, 1.0)),
+            3.0,
+            base_col.gamma_multiply(0.18),
+        );
+        painter.rect_filled(bar_r, 2.0, base_col);
+        // Mirror reflection
+        let refl_h = (bh * 0.22).min(10.0);
+        let refl_r = egui::Rect::from_min_max(
+            egui::pos2(x, floor_y + 1.5),
+            egui::pos2(x + bw, floor_y + 1.5 + refl_h),
+        );
+        painter.rect_filled(refl_r, 1.5, base_col.gamma_multiply(0.22));
+        // Floating peak cap
+        let cap_y = (bar_r.min.y - 2.6).max(inner.min.y);
         painter.line_segment(
             [egui::pos2(x, cap_y), egui::pos2(x + bw, cap_y)],
-            egui::Stroke::new(1.6_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 190)),
+            egui::Stroke::new(1.4_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 195)),
         );
     }
 
-    // Live translucent EQ curve overlay
-    let mut eq_pts = Vec::with_capacity(10);
-    for (i, &db) in eq.iter().enumerate() {
-        let t = i as f32 / 9.0;
-        let norm = ((db + 12.0) / 24.0).clamp(0.0, 1.0);
-        eq_pts.push(egui::pos2(
-            inner.min.x + t * inner.width(),
-            inner.max.y - norm * (inner.height() - 12.0) - 6.0,
-        ));
+    // Horizon line
+    painter.line_segment(
+        [egui::pos2(inner.min.x, floor_y + 0.5), egui::pos2(inner.max.x, floor_y + 0.5)],
+        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 32)),
+    );
+
+    // Smooth Catmull-Rom spline EQ response curve overlay
+    let ctrl: Vec<egui::Pos2> = eq
+        .iter()
+        .enumerate()
+        .map(|(i, &db)| {
+            let t = i as f32 / 9.0;
+            let norm = ((db + 12.0) / 24.0).clamp(0.0, 1.0);
+            egui::pos2(
+                inner.min.x + t * inner.width(),
+                floor_y - norm * (main_h - 10.0) - 5.0,
+            )
+        })
+        .collect();
+    let mut curve_pts = Vec::with_capacity(64);
+    for i in 0..ctrl.len() - 1 {
+        let p0 = ctrl[i.saturating_sub(1)];
+        let p1 = ctrl[i];
+        let p2 = ctrl[i + 1];
+        let p3 = ctrl[(i + 2).min(ctrl.len() - 1)];
+        for s in 0..6 {
+            let t = s as f32 / 6.0;
+            let t2 = t * t;
+            let t3 = t2 * t;
+            let x = 0.5 * ((2.0 * p1.x) + (-p0.x + p2.x) * t + (2.0 * p0.x - 5.0 * p1.x + 4.0 * p2.x - p3.x) * t2 + (-p0.x + 3.0 * p1.x - 3.0 * p2.x + p3.x) * t3);
+            let y = 0.5 * ((2.0 * p1.y) + (-p0.y + p2.y) * t + (2.0 * p0.y - 5.0 * p1.y + 4.0 * p2.y - p3.y) * t2 + (-p0.y + 3.0 * p1.y - 3.0 * p2.y + p3.y) * t3);
+            curve_pts.push(egui::pos2(x, y.clamp(inner.min.y, floor_y)));
+        }
+    }
+    if let Some(&last) = ctrl.last() {
+        curve_pts.push(last);
     }
     painter.add(egui::Shape::line(
-        eq_pts,
-        egui::Stroke::new(1.8_f32, egui::Color32::from_rgba_unmultiplied(147, 197, 253, 210)),
+        curve_pts,
+        egui::Stroke::new(1.8_f32, egui::Color32::from_rgba_unmultiplied(147, 197, 253, 215)),
     ));
 
     let db = 20.0 * ((boost_pct as f32 / 100.0).max(0.01)).log10();
     painter.text(
-        egui::pos2(rect.min.x + 10.0, rect.min.y + 8.0),
+        egui::pos2(rect.min.x + 10.0, rect.min.y + 7.0),
         egui::Align2::LEFT_TOP,
         format!("{} · +{:.1} dB", mode.short_label(), db),
         egui::FontId::proportional(9.8),
-        egui::Color32::from_rgba_unmultiplied(226, 232, 240, 215),
+        egui::Color32::from_rgba_unmultiplied(226, 232, 240, 220),
     );
 }
 

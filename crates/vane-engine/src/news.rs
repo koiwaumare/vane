@@ -302,22 +302,31 @@ impl NewsFetcher {
 
 fn fetch_feeds(region: &str, category: &str) -> Vec<NewsItem> {
     let specs = build_feeds_for(region, category);
-    let mut buckets: Vec<Vec<NewsItem>> = Vec::with_capacity(specs.len());
-    for spec in &specs {
-        let raw = http_get_https(&spec.host, &spec.path);
-        let parsed = if raw.is_empty() {
-            Vec::new()
-        } else {
-            parse_feed_xml(&raw, &spec.source, &spec.category, 8)
-        };
-        buckets.push(parsed);
-    }
+    let buckets: Vec<Vec<NewsItem>> = thread::scope(|s| {
+        let handles: Vec<_> = specs
+            .iter()
+            .map(|spec| {
+                s.spawn(move || {
+                    let raw = http_get_https(&spec.host, &spec.path);
+                    if raw.is_empty() {
+                        Vec::new()
+                    } else {
+                        parse_feed_xml(&raw, &spec.source, &spec.category, 14)
+                    }
+                })
+            })
+            .collect();
+        handles
+            .into_iter()
+            .map(|h| h.join().unwrap_or_default())
+            .collect()
+    });
 
     // Prioritize image-bearing stories first inside round-robin so carousel hero looks rich
     let mut with_img = Vec::new();
     let mut without_img = Vec::new();
     let mut seen = HashSet::new();
-    for round in 0..8 {
+    for round in 0..14 {
         for bucket in &buckets {
             if let Some(item) = bucket.get(round) {
                 let key = item.title.to_ascii_lowercase();
@@ -332,7 +341,7 @@ fn fetch_feeds(region: &str, category: &str) -> Vec<NewsItem> {
         }
     }
     with_img.extend(without_img);
-    with_img.truncate(24);
+    with_img.truncate(48);
     with_img
 }
 

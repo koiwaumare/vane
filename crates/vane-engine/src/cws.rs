@@ -78,6 +78,8 @@ pub struct CwsInstallEvent {
     pub display_name: String,
     pub version: Option<String>,
     pub success: bool,
+    pub finished: bool,
+    pub progress_pct: u8,
     pub message: String,
 }
 
@@ -156,7 +158,7 @@ impl CwsInstaller {
 
         thread::spawn(move || {
             while let Ok(req) = req_rx.recv() {
-                let ev = install_cws_package(&extensions_dir, &req);
+                let ev = install_cws_package(&extensions_dir, &req, &res_tx, &repaint);
                 if res_tx.send(ev).is_ok() {
                     (repaint)();
                 }
@@ -200,14 +202,35 @@ impl CwsInstaller {
     }
 }
 
-fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsInstallEvent {
+fn install_cws_package(
+    extensions_dir: &Path,
+    req: &CwsInstallRequest,
+    progress_tx: &Sender<CwsInstallEvent>,
+    repaint: &Arc<dyn Fn() + Send + Sync>,
+) -> CwsInstallEvent {
+    let emit = |pct: u8, msg: String| {
+        let _ = progress_tx.send(CwsInstallEvent {
+            extension_id: req.extension_id.clone(),
+            display_name: req.display_name.clone(),
+            version: None,
+            success: false,
+            finished: false,
+            progress_pct: pct,
+            message: msg,
+        });
+        (repaint)();
+    };
     let fail = |msg: String| CwsInstallEvent {
         extension_id: req.extension_id.clone(),
         display_name: req.display_name.clone(),
         version: None,
         success: false,
+        finished: true,
+        progress_pct: 100,
         message: msg,
     };
+
+    emit(15, format!("Connecting to Chrome Web Store for {}...", req.display_name));
 
     let crx_urls = [
         format!(
@@ -240,6 +263,7 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
         None => return fail(format!("{} download failed: {last_err}", req.display_name)),
     };
 
+    emit(48, format!("Downloaded {} ({} KB) — unpacking CRX3...", req.display_name, (bytes.len() / 1024).max(1)));
     let zip_slice = match strip_crx_header_to_zip(&bytes) {
         Ok(z) => z,
         Err(e) => return fail(format!("{} package error: {e}", req.display_name)),
@@ -261,6 +285,7 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
         return fail(format!("Could not write archive: {e}"));
     }
 
+    emit(74, format!("Extracting & sanitizing {} manifest...", req.display_name));
     if let Err(e) = extract_zip_windows(&zip_path, &extract_dir) {
         let _ = fs::remove_dir_all(&temp_root);
         return fail(format!("{} extraction failed: {e}", req.display_name));
@@ -327,6 +352,8 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
         display_name: parsed_name.clone(),
         version: Some(version.clone()),
         success: true,
+        finished: true,
+        progress_pct: 100,
         message: format!("{parsed_name} v{version} installed from Chrome Web Store."),
     }
 }

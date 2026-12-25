@@ -161,18 +161,24 @@ pub enum AudioSpatialMode {
     #[default]
     Off,
     DolbyCinema,
+    ConcertHall,
     StudioClarity,
+    LiveStage,
     BassBoost,
+    AcousticLounge,
     NightMode,
     Custom,
 }
 
 impl AudioSpatialMode {
-    pub const ALL: [AudioSpatialMode; 6] = [
+    pub const ALL: [AudioSpatialMode; 9] = [
         AudioSpatialMode::Off,
         AudioSpatialMode::DolbyCinema,
+        AudioSpatialMode::ConcertHall,
         AudioSpatialMode::StudioClarity,
+        AudioSpatialMode::LiveStage,
         AudioSpatialMode::BassBoost,
+        AudioSpatialMode::AcousticLounge,
         AudioSpatialMode::NightMode,
         AudioSpatialMode::Custom,
     ];
@@ -180,10 +186,13 @@ impl AudioSpatialMode {
     pub fn label(self) -> &'static str {
         match self {
             AudioSpatialMode::Off => "Flat",
-            AudioSpatialMode::DolbyCinema => "Cinema 3D",
+            AudioSpatialMode::DolbyCinema => "Spatial 3D",
+            AudioSpatialMode::ConcertHall => "Concert Hall",
             AudioSpatialMode::StudioClarity => "Studio Clarity",
+            AudioSpatialMode::LiveStage => "Live Stage",
             AudioSpatialMode::BassBoost => "Deep Bass",
-            AudioSpatialMode::NightMode => "Night Mode",
+            AudioSpatialMode::AcousticLounge => "Acoustic Lounge",
+            AudioSpatialMode::NightMode => "Night Cinema",
             AudioSpatialMode::Custom => "Custom",
         }
     }
@@ -192,8 +201,11 @@ impl AudioSpatialMode {
         match self {
             AudioSpatialMode::Off => "Flat",
             AudioSpatialMode::DolbyCinema => "3D",
+            AudioSpatialMode::ConcertHall => "Hall",
             AudioSpatialMode::StudioClarity => "Clarity",
+            AudioSpatialMode::LiveStage => "Stage",
             AudioSpatialMode::BassBoost => "Bass",
+            AudioSpatialMode::AcousticLounge => "Lounge",
             AudioSpatialMode::NightMode => "Night",
             AudioSpatialMode::Custom => "Custom",
         }
@@ -203,8 +215,11 @@ impl AudioSpatialMode {
         match self {
             AudioSpatialMode::Off => "off",
             AudioSpatialMode::DolbyCinema => "dolby_cinema",
+            AudioSpatialMode::ConcertHall => "concert_hall",
             AudioSpatialMode::StudioClarity => "studio_clarity",
+            AudioSpatialMode::LiveStage => "live_stage",
             AudioSpatialMode::BassBoost => "bass_boost",
+            AudioSpatialMode::AcousticLounge => "acoustic_lounge",
             AudioSpatialMode::NightMode => "night_mode",
             AudioSpatialMode::Custom => "custom",
         }
@@ -214,11 +229,28 @@ impl AudioSpatialMode {
         match raw.trim().to_ascii_lowercase().as_str() {
             "off" | "normal" | "flat" => Some(AudioSpatialMode::Off),
             "dolby_cinema" | "dolby" | "3d" | "cinema_3d" => Some(AudioSpatialMode::DolbyCinema),
+            "concert_hall" | "hall" => Some(AudioSpatialMode::ConcertHall),
             "studio_clarity" | "clarity" => Some(AudioSpatialMode::StudioClarity),
+            "live_stage" | "stage" => Some(AudioSpatialMode::LiveStage),
             "bass_boost" | "bass" | "deep_bass" => Some(AudioSpatialMode::BassBoost),
+            "acoustic_lounge" | "lounge" => Some(AudioSpatialMode::AcousticLounge),
             "night_mode" | "night" => Some(AudioSpatialMode::NightMode),
             "custom" => Some(AudioSpatialMode::Custom),
             _ => None,
+        }
+    }
+
+    pub fn preset_eq_bands(self) -> Option<[f32; 10]> {
+        match self {
+            AudioSpatialMode::Off => Some([0.0; 10]),
+            AudioSpatialMode::DolbyCinema => Some([6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5.0, 6.0, 6.5]),
+            AudioSpatialMode::ConcertHall => Some([4.5, 3.5, 2.0, 0.5, 0.0, 1.5, 3.0, 4.5, 5.5, 5.0]),
+            AudioSpatialMode::StudioClarity => Some([-2.5, -1.5, -1.0, 0.0, 2.0, 4.5, 6.0, 5.5, 4.5, 3.5]),
+            AudioSpatialMode::LiveStage => Some([5.5, 4.0, 1.5, -1.0, 1.0, 3.0, 4.5, 5.5, 6.0, 5.0]),
+            AudioSpatialMode::BassBoost => Some([10.5, 9.5, 6.5, 3.0, 0.0, -1.0, 0.5, 1.5, 2.5, 2.0]),
+            AudioSpatialMode::AcousticLounge => Some([3.0, 2.5, 1.5, 2.0, 1.5, 2.5, 3.5, 2.5, 2.0, 1.5]),
+            AudioSpatialMode::NightMode => Some([-2.0, 0.0, 1.5, 2.5, 3.5, 3.5, 2.0, 0.0, -1.5, -2.5]),
+            AudioSpatialMode::Custom => None,
         }
     }
 }
@@ -277,7 +309,7 @@ impl SearchEngine {
         match self {
             SearchEngine::Google => {
                 format!(
-                    "https://www.google.com/search?hl=en&pws=0&safe=off&nfpr=1&q={encoded_query}"
+                    "https://www.google.com/search?gl=us&hl=en&pws=0&safe=off&nfpr=1&gws_rd=cr&q={encoded_query}"
                 )
             }
             SearchEngine::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded_query}"),
@@ -756,6 +788,18 @@ pub struct AppStateSnapshot {
     #[serde(default = "default_true")]
     pub pdf_studio_enabled: bool,
     #[serde(default = "default_true")]
+    pub enable_vane_ai: bool,
+    #[serde(default = "default_true")]
+    pub enable_vane_acoustics: bool,
+    #[serde(default = "default_true")]
+    pub enable_tab_previews: bool,
+    #[serde(default = "default_true")]
+    pub enable_privacy_report: bool,
+    #[serde(default = "default_true")]
+    pub enable_universal_search: bool,
+    #[serde(default = "default_true")]
+    pub enable_smart_memory: bool,
+    #[serde(default = "default_true")]
     pub quick_search_show_history: bool,
     #[serde(default = "default_true")]
     pub quick_search_site_default: bool,
@@ -853,6 +897,12 @@ impl Default for AppStateSnapshot {
             site_perm_location: "ask".to_string(),
             preferred_language: "en-US".to_string(),
             pdf_studio_enabled: true,
+            enable_vane_ai: true,
+            enable_vane_acoustics: true,
+            enable_tab_previews: true,
+            enable_privacy_report: true,
+            enable_universal_search: true,
+            enable_smart_memory: true,
             quick_search_show_history: true,
             quick_search_site_default: true,
             quick_search_shortcuts: default_quick_search_shortcuts(),
@@ -1110,7 +1160,7 @@ mod tests {
         assert!(parsed.custom_sidebar_hex.is_empty());
         assert!(parsed.custom_tab_hex.is_empty());
         assert!(parsed.custom_handle_hex.is_empty());
-        assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Cinema 3D");
+        assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Spatial 3D");
         assert_eq!(AudioSpatialMode::DolbyCinema.short_label(), "3D");
     }
 }
