@@ -146,14 +146,14 @@ pub fn apple_segmented(
     picked
 }
 
-/// Clean macOS System Settings sidebar row with colorful rounded-square icon badge
-/// and solid high-contrast `#007AFF` active selection pill.
+/// Clean macOS System Settings sidebar row with colorful rounded-square squircle
+/// vector icon badge and solid high-contrast `#007AFF` active selection pill.
 pub fn apple_sidebar_row(
     ui: &mut Ui,
     ctx: &egui::Context,
     icon_bg: Color32,
     label: &str,
-    glyph: &str,
+    icon: crate::icons::SettingsIcon,
     active: bool,
     p: theme::Palette,
 ) -> Response {
@@ -167,29 +167,69 @@ pub fn apple_sidebar_row(
     } else if resp.hovered() {
         ui.painter().rect_filled(r, 8.0, Color32::from_rgba_unmultiplied(128, 128, 140, 28));
     }
-    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 17.0, r.center().y), Vec2::splat(21.0));
+    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 17.0, r.center().y), Vec2::splat(22.0));
     ui.painter().rect_filled(
         badge_r,
-        5.5,
+        6.0,
         if active {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+            Color32::from_rgba_unmultiplied(255, 255, 255, 52)
         } else {
             icon_bg
         },
     );
+    crate::icons::draw_settings_icon(ui.painter(), badge_r.center(), icon, Color32::WHITE);
     ui.painter().text(
-        badge_r.center(),
-        egui::Align2::CENTER_CENTER,
-        glyph,
-        egui::FontId::proportional(11.5),
-        Color32::WHITE,
-    );
-    ui.painter().text(
-        egui::pos2(r.min.x + 35.0, r.center().y),
+        egui::pos2(r.min.x + 36.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(12.6),
         if active { Color32::WHITE } else { p.ink },
     );
     resp
+}
+
+/// Crisp Apple-grade custom horizontal slider (rounded track, accent fill, white thumb).
+pub fn apple_slider(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    id: egui::Id,
+    val: &mut f32,
+    range: std::ops::RangeInclusive<f32>,
+    width: f32,
+    p: theme::Palette,
+) -> bool {
+    let w = width.max(72.0);
+    let (rect, resp) = ui.allocate_exact_size(Vec2::new(w, 20.0), Sense::click_and_drag());
+    if resp.hovered() || resp.dragged() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let min = *range.start();
+    let max = *range.end();
+    let span = (max - min).max(0.0001);
+    let mut changed = false;
+    if (resp.clicked() || resp.dragged()) && resp.interact_pointer_pos().is_some() {
+        let px = resp.interact_pointer_pos().unwrap().x;
+        let t = ((px - (rect.min.x + 7.0)) / (rect.width() - 14.0).max(1.0)).clamp(0.0, 1.0);
+        let next = min + t * span;
+        if (next - *val).abs() > 0.001 {
+            *val = next;
+            changed = true;
+        }
+    }
+    let t = ((*val - min) / span).clamp(0.0, 1.0);
+    let track_r = egui::Rect::from_center_size(rect.center(), Vec2::new(w - 6.0, 5.0));
+    ui.painter().rect_filled(track_r, 2.5, p.border);
+    let fill_w = (track_r.width() * t).max(0.0);
+    if fill_w > 1.0 {
+        let fill_r = egui::Rect::from_min_size(track_r.min, Vec2::new(fill_w, 5.0));
+        ui.painter().rect_filled(fill_r, 2.5, p.accent);
+    }
+    let thumb_x = rect.min.x + 7.0 + t * (rect.width() - 14.0);
+    let hov = crate::motion::snappy_hover_t(ctx, id, resp.hovered() || resp.dragged());
+    let thumb_rad = 6.5 + hov * 1.2;
+    let tc = egui::pos2(thumb_x, rect.center().y);
+    ui.painter().circle_filled(tc + egui::vec2(0.0, 1.0), thumb_rad + 0.4, Color32::from_rgba_unmultiplied(0, 0, 0, 38));
+    ui.painter().circle_filled(tc, thumb_rad, Color32::WHITE);
+    ui.painter().circle_stroke(tc, thumb_rad, Stroke::new(1.0_f32, p.border));
+    changed
 }

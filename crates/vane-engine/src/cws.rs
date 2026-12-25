@@ -210,7 +210,7 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
     };
 
     let crx_url = format!(
-        "https://clients2.google.com/service/update2/crx?response=redirect&prodversion=132.0.0.0&acceptformat=crx2,crx3&x=id%3D{}%26uc",
+        "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromiumcrx&prodchannel=unknown&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion=134.0.6998.89&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
         req.extension_id
     );
     let bytes = match download_https_with_redirects(&crx_url, 6, 48 * 1024 * 1024) {
@@ -274,6 +274,7 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
         .map(|s| s.to_string())
         .unwrap_or_else(|| req.display_name.clone());
 
+    strip_crx_metadata(&extract_dir);
     let folder_name = req
         .target_dir_name
         .clone()
@@ -304,6 +305,15 @@ fn install_cws_package(extensions_dir: &Path, req: &CwsInstallRequest) -> CwsIns
         version: Some(version.clone()),
         success: true,
         message: format!("{parsed_name} v{version} installed from Chrome Web Store."),
+    }
+}
+
+/// Removes `_metadata` emitted by Chrome Web Store CRX archives so Chromium/WebView2
+/// unpacked extension loaders accept the package cleanly without verification errors.
+pub fn strip_crx_metadata(ext_dir: &Path) {
+    let meta_dir = ext_dir.join("_metadata");
+    if meta_dir.exists() {
+        let _ = fs::remove_dir_all(&meta_dir);
     }
 }
 
@@ -370,9 +380,10 @@ fn download_https_with_redirects(
     use windows_sys::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
         WinHttpQueryDataAvailable, WinHttpQueryHeaders, WinHttpReadData, WinHttpReceiveResponse,
-        WinHttpSendRequest, WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT,
-        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE, WINHTTP_QUERY_FLAG_NUMBER,
-        WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
+        WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT,
+        WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
+        WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
+        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
     };
 
     let mut current = url_str.to_string();
@@ -423,6 +434,13 @@ fn download_https_with_redirects(
                     WINHTTP_FLAG_SECURE,
                 );
                 if !req.is_null() {
+                    let redir_policy: u32 = WINHTTP_OPTION_REDIRECT_POLICY_NEVER;
+                    let _ = WinHttpSetOption(
+                        req,
+                        WINHTTP_OPTION_REDIRECT_POLICY,
+                        &redir_policy as *const u32 as *const core::ffi::c_void,
+                        core::mem::size_of::<u32>() as u32,
+                    );
                     if WinHttpSendRequest(req, ptr::null(), 0, ptr::null(), 0, 0, 0) != 0
                         && WinHttpReceiveResponse(req, ptr::null_mut()) != 0
                     {
@@ -568,5 +586,19 @@ mod tests {
         crx2.extend_from_slice(&[0xAA; 6]);
         crx2.extend_from_slice(b"PK\x03\x04zip2");
         assert_eq!(strip_crx_header_to_zip(&crx2).unwrap(), b"PK\x03\x04zip2");
+    }
+
+    #[test]
+    fn strips_crx_metadata_folder_cleanly() {
+        let root = std::env::temp_dir().join(format!("vane_cws_meta_{}", std::process::id()));
+        let meta = root.join("_metadata");
+        let _ = fs::remove_dir_all(&root);
+        fs::create_dir_all(&meta).unwrap();
+        fs::write(meta.join("verified_contents.json"), "{}").unwrap();
+        fs::write(root.join("manifest.json"), "{}").unwrap();
+        strip_crx_metadata(&root);
+        assert!(!meta.exists());
+        assert!(root.join("manifest.json").exists());
+        let _ = fs::remove_dir_all(&root);
     }
 }

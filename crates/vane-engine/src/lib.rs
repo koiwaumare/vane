@@ -1232,6 +1232,64 @@ const DEVTOOLS_BRIDGE_JS: &str = r#"(function(){
   };
 })();"#;
 
+const CWS_BRIDGE_JS: &str = r#"(function(){
+  const host = (location.hostname || '').toLowerCase();
+  if(host !== 'chromewebstore.google.com' && host !== 'chrome.google.com') return;
+  if(window.__vaneCwsHooked) return;
+  window.__vaneCwsHooked = true;
+  function extractId(){
+    const segs = (location.pathname || '').split('/').filter(Boolean);
+    for(let i = segs.length - 1; i >= 0; i--){
+      const s = segs[i].toLowerCase();
+      if(s.length === 32 && /^[a-p]{32}$/.test(s)) return s;
+    }
+    return null;
+  }
+  function postInstall(id){
+    if(window.ipc && window.ipc.postMessage){
+      window.ipc.postMessage('vane_cmd:cws_install:' + id);
+    }
+  }
+  function mountBanner(){
+    const id = extractId();
+    const existing = document.getElementById('vane-cws-bar');
+    if(!id){ if(existing) existing.remove(); return; }
+    if(existing && existing.getAttribute('data-ext') === id) return;
+    if(existing) existing.remove();
+    const bar = document.createElement('div');
+    bar.id = 'vane-cws-bar';
+    bar.setAttribute('data-ext', id);
+    bar.style.cssText = 'position:fixed;right:20px;bottom:20px;z-index:2147483647;display:flex;align-items:center;gap:12px;background:#FFFFFF;color:#141821;border:1px solid #D2D7E0;border-radius:14px;padding:10px 14px;box-shadow:0 12px 32px rgba(10,14,24,0.18);font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",system-ui,sans-serif;font-size:13px;';
+    bar.innerHTML = '<div style="display:flex;flex-direction:column;gap:2px;"><strong style="font-size:13px;">Install in Vane</strong><span style="font-size:11px;color:#5C6678;">Extension ID: ' + id.slice(0,12) + '…</span></div><button id="vane-cws-btn" type="button" style="border:0;border-radius:9px;background:#2563EB;color:#FFFFFF;font-weight:600;font-size:12.5px;padding:8px 14px;cursor:pointer;">Add to Vane</button>';
+    document.body.appendChild(bar);
+    const btn = document.getElementById('vane-cws-btn');
+    if(btn){
+      btn.addEventListener('click', function(){
+        btn.textContent = 'Installing…';
+        btn.style.background = '#1E40AF';
+        postInstall(id);
+        setTimeout(function(){ btn.textContent = 'Added — Reload'; }, 2400);
+      });
+    }
+  }
+  document.addEventListener('click', function(ev){
+    const btn = ev.target && ev.target.closest ? ev.target.closest('button') : null;
+    if(!btn) return;
+    const txt = (btn.innerText || btn.textContent || '').trim().toLowerCase();
+    if(txt === 'add to chrome' || txt === 'add extension' || txt === 'get' || txt === 'switch to chrome'){
+      const id = extractId();
+      if(id){
+        ev.preventDefault();
+        ev.stopPropagation();
+        postInstall(id);
+      }
+    }
+  }, true);
+  setInterval(mountBanner, 900);
+  if(document.body) mountBanner();
+  else document.addEventListener('DOMContentLoaded', mountBanner);
+})();"#;
+
 const CONTEXT_MENU_JS: &str = r#"(function(){
   if(window.__vaneCtxHooked) return;
   window.__vaneCtxHooked = true;
@@ -1564,6 +1622,18 @@ impl VaneEngine {
                 is_error: true,
             });
             (self.repaint)();
+        }
+    }
+
+    /// Marks existing extension-enabled WebViews stale so the next reload recreates them
+    /// with the updated `profiles/active-extensions` directory (needed for WebView2).
+    pub fn invalidate_extension_contexts(&mut self) {
+        let stamp_path = self.staging_dir.with_extension("stamp");
+        let _ = fs::remove_file(&stamp_path);
+        for (_, kind) in self.view_context_kind.iter_mut() {
+            if *kind != 2 {
+                *kind = 99;
+            }
         }
     }
 
@@ -1951,9 +2021,11 @@ impl VaneEngine {
         // internal tabs so navigating from vane://newtab to YouTube/Netflix/etc.
         // still gets fullscreen + media controls without recreating the WebView.
         builder = builder
+            .with_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
             .with_initialization_script_for_main_only(MEDIA_BRIDGE_JS, false)
             .with_initialization_script_for_main_only(DEVTOOLS_BRIDGE_JS, false)
-            .with_initialization_script_for_main_only(CONTEXT_MENU_JS, false);
+            .with_initialization_script_for_main_only(CONTEXT_MENU_JS, false)
+            .with_initialization_script_for_main_only(CWS_BRIDGE_JS, false);
 
         let shield_js =
             ShieldEngine::build_webview_init_script(shield.enabled, &shield.custom_blocked_hosts);

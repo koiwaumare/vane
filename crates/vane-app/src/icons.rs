@@ -33,8 +33,10 @@ pub enum WinBtn {
 pub enum SettingsIcon {
     General,
     Appearance,
+    Vault,
     Privacy,
     Media,
+    Pdf,
     Downloads,
     Tabs,
     Extensions,
@@ -624,6 +626,27 @@ pub fn draw_more_dots_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
     }
 }
 
+/// Apple-style concentric acoustic soundwave logo for Vane Acoustics / Spatial Audio.
+pub fn draw_acoustics_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32) {
+    let s = size / 12.0;
+    let st = Stroke::new((1.45_f32 * s).max(1.1), color);
+    // Center waveform bar triad (crisp, legible at 12px and 20px)
+    let bars: &[(f32, f32)] = &[
+        (-4.2, 2.6),
+        (-2.1, 4.8),
+        (0.0, 6.2),
+        (2.1, 4.2),
+        (4.2, 2.2),
+    ];
+    for &(dx, hh) in bars {
+        let x = c.x + dx * s;
+        painter.line_segment(
+            [Pos2::new(x, c.y - hh * s), Pos2::new(x, c.y + hh * s)],
+            st,
+        );
+    }
+}
+
 pub fn draw_settings_icon(painter: &egui::Painter, c: Pos2, kind: SettingsIcon, color: Color32) {
     let st = Stroke::new(1.35_f32, color);
     match kind {
@@ -643,6 +666,23 @@ pub fn draw_settings_icon(painter: &egui::Painter, c: Pos2, kind: SettingsIcon, 
             painter.circle_filled(Pos2::new(c.x - 1.8, c.y - 1.6), 1.0, color);
             painter.circle_filled(Pos2::new(c.x + 1.8, c.y - 1.6), 1.0, color);
             painter.circle_filled(Pos2::new(c.x, c.y + 2.0), 1.1, color);
+        }
+        SettingsIcon::Vault => {
+            // Precision padlock + keyhole
+            let body = Rect::from_center_size(Pos2::new(c.x, c.y + 1.8), egui::vec2(8.6, 6.4));
+            painter.rect_stroke(body, 1.8, st, egui::StrokeKind::Middle);
+            painter.add(Shape::line(
+                vec![
+                    Pos2::new(c.x - 2.6, c.y - 1.4),
+                    Pos2::new(c.x - 2.6, c.y - 3.6),
+                    Pos2::new(c.x - 1.6, c.y - 4.8),
+                    Pos2::new(c.x + 1.6, c.y - 4.8),
+                    Pos2::new(c.x + 2.6, c.y - 3.6),
+                    Pos2::new(c.x + 2.6, c.y - 1.4),
+                ],
+                st,
+            ));
+            painter.circle_filled(Pos2::new(c.x, c.y + 1.9), 1.05, color);
         }
         SettingsIcon::Privacy => {
             let pts = vec![
@@ -668,13 +708,27 @@ pub fn draw_settings_icon(painter: &egui::Painter, c: Pos2, kind: SettingsIcon, 
             draw_download_icon(painter, c, color);
         }
         SettingsIcon::Media => {
-            painter.circle_stroke(c, 5.2, st);
+            draw_acoustics_icon(painter, c, 10.5, color);
+        }
+        SettingsIcon::Pdf => {
+            // Clean document page with folded corner & 2 text lines
             let pts = vec![
-                Pos2::new(c.x - 1.6, c.y - 2.6),
-                Pos2::new(c.x + 2.8, c.y),
-                Pos2::new(c.x - 1.6, c.y + 2.6),
+                Pos2::new(c.x - 4.0, c.y - 5.4),
+                Pos2::new(c.x + 1.4, c.y - 5.4),
+                Pos2::new(c.x + 4.0, c.y - 2.8),
+                Pos2::new(c.x + 4.0, c.y + 5.4),
+                Pos2::new(c.x - 4.0, c.y + 5.4),
+                Pos2::new(c.x - 4.0, c.y - 5.4),
             ];
-            painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+            painter.add(Shape::line(pts, st));
+            painter.line_segment(
+                [Pos2::new(c.x - 2.1, c.y + 0.4), Pos2::new(c.x + 2.1, c.y + 0.4)],
+                st,
+            );
+            painter.line_segment(
+                [Pos2::new(c.x - 2.1, c.y + 2.8), Pos2::new(c.x + 1.2, c.y + 2.8)],
+                st,
+            );
         }
         SettingsIcon::Tabs => {
             let r = Rect::from_center_size(c, egui::vec2(10.8, 8.8));

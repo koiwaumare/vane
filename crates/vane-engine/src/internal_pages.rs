@@ -3455,159 +3455,728 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
 }
 
 fn build_pdf_studio(data: &InternalPageData) -> (String, String) {
-    let body = format!(
-        r##"<main class="page-wrap" style="max-width:1320px;padding:16px 20px 28px;">
-  <div class="page-head" style="margin-bottom:12px;">
-    <div class="page-brand">
-      {}
-      <div>
-        <h1 class="page-title" style="font-size:21px;">Vane PDF Studio</h1>
-        <p class="page-sub">Read, annotate, sign, redact &amp; export real PDF documents locally</p>
+    let dark = if data.dark_mode { "dark" } else { "light" };
+    let accent = html_escape(&data.accent_hex);
+    let logo = vane_logo_svg(22);
+    let html = format!(
+        r##"<!DOCTYPE html>
+<html lang="en" data-theme="{dark}">
+<head>
+<meta charset="utf-8">
+<title>Vane PDF Studio</title>
+<script src="https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.min.js" defer></script>
+<style>
+:root {{
+  --bg: #E8EBF0;
+  --chrome: #FFFFFF;
+  --chrome-2: #F4F5F8;
+  --border: #D5DAE3;
+  --ink: #141821;
+  --muted: #626C7D;
+  --accent: {accent};
+  --accent-soft: rgba(37,99,235,0.12);
+  --shadow: 0 10px 30px rgba(10,14,24,0.14);
+}}
+html[data-theme="dark"] {{
+  --bg: #181A20;
+  --chrome: #21242C;
+  --chrome-2: #1B1E25;
+  --border: #323744;
+  --ink: #F2F4F8;
+  --muted: #98A2B3;
+  --accent-soft: rgba(96,165,250,0.20);
+  --shadow: 0 12px 34px rgba(0,0,0,0.45);
+}}
+* {{ box-sizing: border-box; }}
+html, body {{
+  margin: 0; padding: 0; height: 100vh; overflow: hidden;
+  font-family: -apple-system, BlinkMacSystemFont, "SF Pro Text", "Segoe UI", system-ui, sans-serif;
+  background: var(--bg); color: var(--ink); font-size: 12px;
+  -webkit-font-smoothing: antialiased;
+}}
+.studio {{ display: flex; flex-direction: column; height: 100vh; }}
+.ribbon {{
+  height: 46px; flex: 0 0 46px; display: flex; align-items: center; gap: 6px;
+  padding: 0 10px; background: var(--chrome); border-bottom: 1px solid var(--border);
+  overflow-x: auto; white-space: nowrap;
+}}
+.ribbon::-webkit-scrollbar {{ height: 0; }}
+.brand {{ display: flex; align-items: center; gap: 7px; padding-right: 8px; border-right: 1px solid var(--border); }}
+.doc-name {{
+  border: 0; background: transparent; color: var(--ink); font-weight: 600; font-size: 12.2px;
+  width: 138px; padding: 4px 6px; border-radius: 6px;
+}}
+.doc-name:hover, .doc-name:focus {{ background: var(--chrome-2); outline: none; }}
+.sep {{ width: 1px; height: 22px; background: var(--border); margin: 0 3px; flex-shrink: 0; }}
+.tb {{
+  height: 30px; min-width: 30px; padding: 0 7px; border-radius: 7px;
+  border: 1px solid transparent; background: transparent; color: var(--ink);
+  display: inline-flex; align-items: center; justify-content: center; gap: 5px;
+  font-size: 11.5px; font-weight: 500; cursor: pointer; flex-shrink: 0;
+  transition: background 110ms ease, color 110ms ease, border-color 110ms ease;
+}}
+.tb:hover {{ background: var(--chrome-2); border-color: var(--border); }}
+.tb.active {{ background: var(--accent-soft); color: var(--accent); border-color: var(--accent); font-weight: 600; }}
+.tb.primary {{ background: var(--accent); color: #FFFFFF; border-color: var(--accent); font-weight: 600; }}
+.tb.primary:hover {{ filter: brightness(1.07); }}
+.tb svg {{ width: 15px; height: 15px; stroke: currentColor; fill: none; stroke-width: 1.85; stroke-linecap: round; stroke-linejoin: round; }}
+.page-pill {{
+  font-size: 11.5px; color: var(--muted); font-variant-numeric: tabular-nums;
+  padding: 0 4px;
+}}
+.work {{ flex: 1; display: flex; min-height: 0; position: relative; }}
+.rail-l {{
+  width: 184px; flex: 0 0 184px; background: var(--chrome-2);
+  border-right: 1px solid var(--border); display: flex; flex-direction: column;
+  transition: width 160ms ease;
+}}
+.rail-l.collapsed {{ width: 0; flex-basis: 0; overflow: hidden; border-right: 0; }}
+.rail-r {{
+  width: 244px; flex: 0 0 244px; background: var(--chrome);
+  border-left: 1px solid var(--border); display: flex; flex-direction: column;
+  overflow-y: auto; transition: width 160ms ease;
+}}
+.rail-r.collapsed {{ width: 0; flex-basis: 0; overflow: hidden; border-left: 0; }}
+.rail-hdr {{
+  height: 34px; display: flex; align-items: center; justify-content: space-between;
+  padding: 0 10px; border-bottom: 1px solid var(--border); font-weight: 600; font-size: 11.2px;
+  color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em;
+}}
+.thumb-list {{ flex: 1; overflow-y: auto; padding: 10px; display: flex; flex-direction: column; gap: 10px; }}
+.thumb-card {{
+  border: 2px solid var(--border); border-radius: 8px; background: #FFFFFF; padding: 4px;
+  cursor: pointer; position: relative; transition: border-color 120ms ease, transform 120ms ease;
+}}
+.thumb-card.active {{ border-color: var(--accent); }}
+.thumb-card canvas {{ width: 100%; display: block; border-radius: 4px; }}
+.thumb-foot {{
+  display: flex; align-items: center; justify-content: space-between; margin-top: 4px;
+  font-size: 10.5px; color: #334155;
+}}
+.thumb-acts button {{
+  border: 0; background: #F1F5F9; color: #334155; border-radius: 4px;
+  padding: 1px 4px; font-size: 10px; cursor: pointer; margin-left: 2px;
+}}
+.thumb-acts button:hover {{ background: #E2E8F0; }}
+.stage {{
+  flex: 1; overflow: auto; display: flex; flex-direction: column; align-items: center;
+  gap: 20px; padding: 24px 28px 64px; position: relative;
+}}
+.stage.dark-paper .page-shell {{ filter: invert(0.92) hue-rotate(180deg); }}
+.page-shell {{
+  position: relative; background: #FFFFFF; border-radius: 4px; box-shadow: var(--shadow);
+  flex-shrink: 0; overflow: hidden;
+}}
+.page-shell canvas.pdf-layer {{ display: block; width: 100%; height: 100%; }}
+.page-shell canvas.ann-layer {{
+  position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; touch-action: none;
+}}
+.page-badge {{
+  position: absolute; top: 8px; right: 8px; z-index: 5; font-size: 10px; font-weight: 600;
+  background: rgba(15,23,42,0.72); color: #FFFFFF; border-radius: 999px; padding: 2px 7px;
+  pointer-events: none;
+}}
+.insp-sec {{ padding: 12px 14px; border-bottom: 1px solid var(--border); }}
+.insp-title {{ font-size: 11px; font-weight: 700; color: var(--muted); text-transform: uppercase; letter-spacing: 0.04em; margin: 0 0 8px; }}
+.swatches {{ display: grid; grid-template-columns: repeat(8, 1fr); gap: 5px; margin-bottom: 8px; }}
+.sw {{
+  width: 22px; height: 22px; border-radius: 6px; border: 2px solid transparent; cursor: pointer;
+}}
+.sw.active {{ border-color: var(--ink); transform: scale(1.08); }}
+.prop-row {{ display: flex; align-items: center; justify-content: space-between; gap: 8px; margin: 6px 0; }}
+.prop-row input[type="range"] {{ width: 118px; accent-color: var(--accent); }}
+.comment-item {{
+  background: var(--chrome-2); border: 1px solid var(--border); border-radius: 8px;
+  padding: 7px 9px; margin-bottom: 6px; font-size: 11.2px; cursor: pointer;
+}}
+.comment-item strong {{ display: flex; justify-content: space-between; margin-bottom: 2px; }}
+.find-bar {{
+  position: fixed; top: 54px; right: 260px; z-index: 30;
+  display: none; align-items: center; gap: 6px;
+  background: var(--chrome); border: 1px solid var(--border); border-radius: 10px;
+  padding: 6px 10px; box-shadow: var(--shadow);
+}}
+.find-bar.open {{ display: flex; }}
+.find-bar input {{
+  border: 1px solid var(--border); background: var(--chrome-2); color: var(--ink);
+  border-radius: 6px; padding: 4px 8px; width: 170px; font-size: 12px;
+}}
+.modal-bg {{
+  position: fixed; inset: 0; z-index: 60; background: rgba(10,14,24,0.48);
+  display: none; align-items: center; justify-content: center;
+}}
+.modal-bg.open {{ display: flex; }}
+.modal {{
+  width: 440px; max-width: 92vw; background: var(--chrome); border: 1px solid var(--border);
+  border-radius: 14px; padding: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+}}
+#sig-pad {{
+  width: 100%; height: 150px; background: #FFFFFF; border: 1px dashed #94A3B8;
+  border-radius: 10px; cursor: crosshair; display: block;
+}}
+.status-bar {{
+  height: 24px; flex: 0 0 24px; background: var(--chrome); border-top: 1px solid var(--border);
+  padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
+  font-size: 11px; color: var(--muted);
+}}
+</style>
+</head>
+<body>
+<div class="studio">
+  <header class="ribbon">
+    <div class="brand">
+      {logo}
+      <input id="doc-name" class="doc-name" value="Untitled Document.pdf" aria-label="Document name">
+    </div>
+    <button type="button" class="tb primary" data-cmd="pdf_open_dialog" title="Open PDF file">
+      <svg viewBox="0 0 24 24"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2z"/></svg>
+      Open
+    </button>
+    <button type="button" class="tb" id="btn-export" title="Export annotated PDF">
+      <svg viewBox="0 0 24 24"><path d="M12 3v12m0 0-4-4m4 4 4-4M4 19h16"/></svg>
+      Export PDF
+    </button>
+    <button type="button" class="tb" id="btn-print" title="Print document">
+      <svg viewBox="0 0 24 24"><path d="M6 9V3h12v6M6 18H4a2 2 0 0 1-2-2v-5a2 2 0 0 1 2-2h16a2 2 0 0 1 2 2v5a2 2 0 0 1-2 2h-2M6 14h12v7H6z"/></svg>
+    </button>
+    <div class="sep"></div>
+    <button type="button" class="tb" id="btn-toggle-left" title="Toggle Pages rail">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M9 4v16"/></svg>
+    </button>
+    <span class="page-pill" id="page-ind">1 / 1</span>
+    <div class="sep"></div>
+    <button type="button" class="tb active" data-tool="hand" title="Pan / Scroll">
+      <svg viewBox="0 0 24 24"><path d="M12 3v8M8 5v6m8-4v6m-4-2V7a2 2 0 1 1 4 0v6c0 4.5-2.5 8-6 8s-6-2.5-6-6v-3a1.5 1.5 0 0 1 3 0"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="pen" title="Freehand Pen">
+      <svg viewBox="0 0 24 24"><path d="M12 20h9M16.5 3.5a2.1 2.1 0 1 1 3 3L7 19l-4 1 1-4z"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="highlight" title="Highlighter">
+      <svg viewBox="0 0 24 24"><path d="m9 11-6 6v3h3l6-6m2-2 5-5-3-3-5 5zM4 20h16"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="underline" title="Underline">
+      <svg viewBox="0 0 24 24"><path d="M6 4v7a6 6 0 0 0 12 0V4M4 20h16"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="strike" title="Strikethrough">
+      <svg viewBox="0 0 24 24"><path d="M4 12h16M7 7a4 4 0 0 1 8-1c0 2-2 3-3 3m-4 8a4 4 0 0 0 8 1"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="eraser" title="Eraser">
+      <svg viewBox="0 0 24 24"><path d="m7 21-4.3-4.3a2 2 0 0 1 0-2.8L13 3.6a2 2 0 0 1 2.8 0L21 8.8a2 2 0 0 1 0 2.8L11.6 21zM13 21h8"/></svg>
+    </button>
+    <div class="sep"></div>
+    <button type="button" class="tb" data-tool="text" title="Insert Text Box">
+      <svg viewBox="0 0 24 24"><path d="M4 7V4h16v3M9 20h6M12 4v16"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="note" title="Sticky Note">
+      <svg viewBox="0 0 24 24"><path d="M4 4h16v11l-5 5H4zM15 20v-5h5"/></svg>
+    </button>
+    <button type="button" class="tb" id="btn-sign-modal" title="Signature Studio">
+      <svg viewBox="0 0 24 24"><path d="M3 17c3-4 4-8 6-8s1 7 3 7 3-5 5-5 1 4 4 2M3 20h18"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="stamp" title="Date / Approved Stamp">
+      <svg viewBox="0 0 24 24"><path d="M5 17h14v3H5zM8 17v-3a4 4 0 0 1 8 0v3M12 4a2 2 0 1 0 0 4 2 2 0 0 0 0-4z"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="whiteout" title="Whiteout Cover">
+      <svg viewBox="0 0 24 24"><rect x="4" y="6" width="16" height="12" rx="2"/></svg>
+    </button>
+    <div class="sep"></div>
+    <button type="button" class="tb" data-tool="rect" title="Rectangle">
+      <svg viewBox="0 0 24 24"><rect x="4" y="5" width="16" height="14" rx="1.5"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="ellipse" title="Ellipse">
+      <svg viewBox="0 0 24 24"><ellipse cx="12" cy="12" rx="8" ry="6"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="line" title="Line">
+      <svg viewBox="0 0 24 24"><path d="M5 19 19 5"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="arrow" title="Arrow">
+      <svg viewBox="0 0 24 24"><path d="M5 19 19 5M11 5h8v8"/></svg>
+    </button>
+    <button type="button" class="tb" data-tool="redact" title="Permanent Redact">
+      <svg viewBox="0 0 24 24"><rect x="3" y="6" width="18" height="12" rx="2" fill="currentColor" opacity="0.75"/></svg>
+    </button>
+    <div class="sep"></div>
+    <button type="button" class="tb" id="btn-zout" title="Zoom out">−</button>
+    <span class="page-pill" id="zoom-lbl">100%</span>
+    <button type="button" class="tb" id="btn-zin" title="Zoom in">+</button>
+    <button type="button" class="tb" id="btn-rot" title="Rotate 90°">
+      <svg viewBox="0 0 24 24"><path d="M21 12a9 9 0 1 1-3-6.7L21 8M21 3v5h-5"/></svg>
+    </button>
+    <button type="button" class="tb" id="btn-find" title="Find text (Ctrl+F)">
+      <svg viewBox="0 0 24 24"><circle cx="11" cy="11" r="7"/><path d="m20 20-3.5-3.5"/></svg>
+    </button>
+    <button type="button" class="tb" id="btn-dark" title="Dark Paper reading mode">
+      <svg viewBox="0 0 24 24"><path d="M20 14.5A8 8 0 0 1 9.5 4a8.5 8.5 0 1 0 10.5 10.5z"/></svg>
+    </button>
+    <button type="button" class="tb" id="btn-undo" title="Undo (Ctrl+Z)">
+      <svg viewBox="0 0 24 24"><path d="M9 14 4 9l5-5M4 9h11a5 5 0 0 1 0 10h-2"/></svg>
+    </button>
+    <button type="button" class="tb" id="btn-redo" title="Redo (Ctrl+Y)">
+      <svg viewBox="0 0 24 24"><path d="m15 14 5-5-5-5M20 9H9a5 5 0 0 0 0 10h2"/></svg>
+    </button>
+    <button type="button" class="tb" id="btn-toggle-right" title="Toggle Inspector">
+      <svg viewBox="0 0 24 24"><rect x="3" y="4" width="18" height="16" rx="2"/><path d="M15 4v16"/></svg>
+    </button>
+  </header>
+
+  <div class="find-bar" id="find-bar">
+    <input id="find-inp" placeholder="Find in PDF...">
+    <span id="find-res" class="page-pill">0</span>
+    <button type="button" class="tb" id="find-prev">‹</button>
+    <button type="button" class="tb" id="find-next">›</button>
+    <button type="button" class="tb" id="find-close">×</button>
+  </div>
+
+  <div class="work">
+    <aside class="rail-l" id="rail-l">
+      <div class="rail-hdr">
+        <span>Pages</span>
+        <button type="button" class="tb" id="btn-add-page" style="height:22px;padding:0 6px;">+ Page</button>
       </div>
+      <div class="thumb-list" id="thumb-list"></div>
+    </aside>
+
+    <main class="stage" id="stage"></main>
+
+    <aside class="rail-r" id="rail-r">
+      <div class="rail-hdr"><span>Inspector</span></div>
+      <section class="insp-sec">
+        <p class="insp-title">Style</p>
+        <div class="swatches" id="swatches"></div>
+        <div class="prop-row"><span>Custom</span><input type="color" id="prop-color" value="#2563EB" style="width:44px;height:24px;border:1px solid var(--border);border-radius:6px;background:transparent;"></div>
+        <div class="prop-row"><span>Size <b id="lbl-size">3</b></span><input type="range" id="prop-size" min="1" max="28" value="3"></div>
+        <div class="prop-row"><span>Opacity <b id="lbl-op">100%</b></span><input type="range" id="prop-op" min="15" max="100" value="100"></div>
+        <div class="prop-row">
+          <span>Font</span>
+          <select id="prop-font" style="border:1px solid var(--border);background:var(--chrome-2);color:var(--ink);border-radius:6px;padding:3px 6px;">
+            <option value="sans-serif">Sans</option>
+            <option value="Georgia, serif">Serif</option>
+            <option value="Consolas, monospace">Mono</option>
+          </select>
+        </div>
+        <div class="prop-row"><span>Fill Shapes</span><input type="checkbox" id="prop-fill"></div>
+      </section>
+      <section class="insp-sec">
+        <p class="insp-title">Saved Signatures</p>
+        <div id="sig-list" style="display:flex;flex-direction:column;gap:6px;"></div>
+        <button type="button" class="tb" id="btn-new-sig" style="width:100%;margin-top:6px;border-color:var(--border);">+ Create Signature</button>
+      </section>
+      <section class="insp-sec" style="border-bottom:0;flex:1;">
+        <p class="insp-title">Annotations (<span id="ann-cnt">0</span>)</p>
+        <div id="ann-list"></div>
+      </section>
+    </aside>
+  </div>
+
+  <footer class="status-bar">
+    <span id="status-msg">Vane PDF Studio ready — click Open to edit any PDF or annotate this blank sheet.</span>
+    <span>Adobe-compatible PDF 1.4 Export · Ctrl+F Find · Ctrl+Z Undo</span>
+  </footer>
+</div>
+
+<div class="modal-bg" id="sig-modal">
+  <div class="modal">
+    <h3 style="margin:0 0 8px;font-size:15px;">Signature Studio</h3>
+    <div style="display:flex;gap:6px;margin-bottom:8px;">
+      <button type="button" class="tb active" id="sig-tab-draw">Draw</button>
+      <button type="button" class="tb" id="sig-tab-type">Type</button>
+      <input id="sig-type-inp" placeholder="Type full name..." style="flex:1;display:none;border:1px solid var(--border);border-radius:7px;padding:4px 8px;">
     </div>
-    <div class="controls-row">
-      <button type="button" class="btn-primary" id="pdf-open-btn" data-cmd="pdf_open_dialog">Open PDF...</button>
-      <button type="button" class="btn-ghost" id="pdf-export-btn">Export PDF</button>
-      <button type="button" class="btn-ghost" onclick="window.print()">Print</button>
-      <button type="button" class="btn-ghost" data-nav="vane://newtab">Home</button>
+    <canvas id="sig-pad" width="408" height="150"></canvas>
+    <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
+      <button type="button" class="tb" id="sig-clear">Clear</button>
+      <button type="button" class="tb" id="sig-cancel">Cancel</button>
+      <button type="button" class="tb primary" id="sig-save">Save &amp; Place</button>
     </div>
   </div>
-  <div class="sf-card" style="padding:10px 12px;margin-bottom:12px;display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
-    <button type="button" class="seg-btn active" data-pdf-tool="select">Select</button>
-    <button type="button" class="seg-btn" data-pdf-tool="pen">Pen</button>
-    <button type="button" class="seg-btn" data-pdf-tool="highlight">Highlight</button>
-    <button type="button" class="seg-btn" data-pdf-tool="rect">Rectangle</button>
-    <button type="button" class="seg-btn" data-pdf-tool="arrow">Arrow</button>
-    <button type="button" class="seg-btn" data-pdf-tool="text">Text</button>
-    <button type="button" class="seg-btn" data-pdf-tool="redact">Redact</button>
-    <button type="button" class="seg-btn" id="pdf-sign-btn">Signature</button>
-    <input type="color" id="pdf-color" value="#2563EB" title="Stroke color" style="width:28px;height:26px;border:1px solid var(--border);border-radius:6px;cursor:pointer;background:transparent;">
-    <input type="range" id="pdf-size" min="1" max="24" value="3" title="Stroke width" style="width:76px;">
-    <button type="button" class="seg-btn" id="pdf-rotate-btn">Rotate</button>
-    <button type="button" class="seg-btn" id="pdf-dark-btn">Dark Read</button>
-    <button type="button" class="seg-btn" id="pdf-undo-btn">Undo</button>
-    <button type="button" class="seg-btn" id="pdf-clear-btn">Clear</button>
-    <span id="pdf-status" style="margin-left:auto;font-size:11.5px;color:var(--muted);">Ready — blank canvas or open any PDF</span>
-  </div>
-  <div id="pdf-stage-wrap" style="position:relative;display:flex;justify-content:center;background:var(--surface);border:1px solid var(--border);border-radius:14px;padding:18px;min-height:680px;overflow:auto;">
-    <div id="pdf-sheet" style="position:relative;width:820px;min-height:1060px;background:#FFFFFF;border-radius:6px;box-shadow:0 12px 36px rgba(0,0,0,0.14);overflow:hidden;transform-origin:top center;">
-      <embed id="pdf-embed" type="application/pdf" style="position:absolute;inset:0;width:100%;height:100%;border:0;display:none;">
-      <canvas id="pdf-canvas" width="820" height="1060" style="position:relative;z-index:2;display:block;width:100%;height:100%;cursor:crosshair;"></canvas>
-    </div>
-  </div>
-</main>
+</div>
+
 <script>
 (function(){{
-  const canvas = document.getElementById("pdf-canvas");
-  const ctx = canvas.getContext("2d");
-  const embed = document.getElementById("pdf-embed");
-  const sheet = document.getElementById("pdf-sheet");
-  const statusEl = document.getElementById("pdf-status");
-  let tool = "select";
-  let drawing = false;
-  let startX = 0, startY = 0;
-  let ops = [];
-  let currentFile = "vane-annotated.pdf";
-  let rot = 0, darkRead = false;
+  const COLORS = ["#111827","#2563EB","#DC2626","#16A34A","#F59E0B","#7C3AED","#EC4899","#FFFFFF"];
+  let tool = "hand", color = "#2563EB", size = 3, opacity = 1.0, fontFam = "sans-serif", fillShape = false;
+  let zoom = 1.0, activePage = 0, darkPaper = false;
+  let pages = []; // {{ w, h, rot, pdfCanvas, ops, redo, text }}
+  let savedSigs = [];
+  let activeSigData = null;
+  let drawing = null;
+  let statusEl = document.getElementById("status-msg");
+  let stage = document.getElementById("stage");
+  let thumbList = document.getElementById("thumb-list");
 
-  function redraw() {{
-    ctx.clearRect(0, 0, canvas.width, canvas.height);
-    ops.forEach(function(op) {{
-      ctx.save();
-      ctx.strokeStyle = op.color;
-      ctx.fillStyle = op.color;
-      ctx.lineWidth = op.size;
-      ctx.lineCap = "round";
-      ctx.lineJoin = "round";
-      if (op.tool === "highlight") {{ ctx.globalAlpha = 0.28; ctx.lineWidth = op.size * 5; }}
-      if (op.tool === "pen" || op.tool === "highlight") {{
-        ctx.beginPath();
-        op.pts.forEach(function(p, i) {{ if (i===0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); }});
-        ctx.stroke();
-      }} else if (op.tool === "rect") {{
-        ctx.strokeRect(op.x, op.y, op.w, op.h);
-      }} else if (op.tool === "redact") {{
-        ctx.fillStyle = "#0B0D12";
-        ctx.fillRect(op.x, op.y, op.w, op.h);
-      }} else if (op.tool === "arrow") {{
-        ctx.beginPath(); ctx.moveTo(op.x, op.y); ctx.lineTo(op.x2, op.y2); ctx.stroke();
-        const a = Math.atan2(op.y2 - op.y, op.x2 - op.x);
-        ctx.beginPath();
-        ctx.moveTo(op.x2, op.y2);
-        ctx.lineTo(op.x2 - 12 * Math.cos(a - 0.45), op.y2 - 12 * Math.sin(a - 0.45));
-        ctx.moveTo(op.x2, op.y2);
-        ctx.lineTo(op.x2 - 12 * Math.cos(a + 0.45), op.y2 - 12 * Math.sin(a + 0.45));
-        ctx.stroke();
-      }} else if (op.tool === "text") {{
-        ctx.font = "600 " + (14 + op.size) + "px -apple-system, Segoe UI, sans-serif";
-        ctx.fillText(op.text, op.x, op.y);
-      }}
-      ctx.restore();
+  function setStatus(s) {{ statusEl.textContent = s; }}
+  function mkBlankPage(w, h) {{
+    return {{ w: w || 794, h: h || 1028, rot: 0, bg: null, ops: [], redo: [], text: "" }};
+  }}
+  pages.push(mkBlankPage(794, 1028));
+
+  // Swatches
+  const swRoot = document.getElementById("swatches");
+  COLORS.forEach(function(hex) {{
+    const d = document.createElement("button");
+    d.type = "button";
+    d.className = "sw" + (hex === color ? " active" : "");
+    d.style.background = hex;
+    if (hex === "#FFFFFF") d.style.boxShadow = "inset 0 0 0 1px #CBD5E1";
+    d.addEventListener("click", function() {{
+      color = hex;
+      document.getElementById("prop-color").value = hex;
+      swRoot.querySelectorAll(".sw").forEach(function(x) {{ x.classList.toggle("active", x === d); }});
     }});
-  }}
-  function pt(ev) {{
-    const r = canvas.getBoundingClientRect();
-    return {{ x: (ev.clientX - r.left) * (canvas.width / r.width), y: (ev.clientY - r.top) * (canvas.height / r.height) }};
-  }}
-  document.querySelectorAll("[data-pdf-tool]").forEach(function(b) {{
+    swRoot.appendChild(d);
+  }});
+  document.getElementById("prop-color").addEventListener("input", function(e) {{ color = e.target.value; }});
+  document.getElementById("prop-size").addEventListener("input", function(e) {{ size = Number(e.target.value); document.getElementById("lbl-size").textContent = size; }});
+  document.getElementById("prop-op").addEventListener("input", function(e) {{ opacity = Number(e.target.value)/100; document.getElementById("lbl-op").textContent = e.target.value + "%"; }});
+  document.getElementById("prop-font").addEventListener("change", function(e) {{ fontFam = e.target.value; }});
+  document.getElementById("prop-fill").addEventListener("change", function(e) {{ fillShape = e.target.checked; }});
+
+  document.querySelectorAll("[data-cmd]").forEach(function(b) {{
     b.addEventListener("click", function() {{
-      tool = b.getAttribute("data-pdf-tool");
-      document.querySelectorAll("[data-pdf-tool]").forEach(function(x) {{ x.classList.toggle("active", x === b); }});
-      canvas.style.pointerEvents = (tool === "select" && embed.style.display !== "none") ? "none" : "auto";
+      if (window.ipc && window.ipc.postMessage) window.ipc.postMessage("vane_cmd:" + b.getAttribute("data-cmd"));
     }});
   }});
-  canvas.addEventListener("pointerdown", function(ev) {{
-    if (tool === "select") return;
-    const p = pt(ev);
-    const color = document.getElementById("pdf-color").value;
-    const size = Number(document.getElementById("pdf-size").value) || 3;
-    if (tool === "text") {{
-      const txt = prompt("Enter annotation text:");
-      if (txt) {{ ops.push({{ tool: "text", x: p.x, y: p.y, text: txt, color, size }}); redraw(); }}
-      return;
+  document.querySelectorAll("[data-tool]").forEach(function(b) {{
+    b.addEventListener("click", function() {{
+      tool = b.getAttribute("data-tool");
+      document.querySelectorAll("[data-tool]").forEach(function(x) {{ x.classList.toggle("active", x === b); }});
+      renderAll();
+    }});
+  }});
+
+  function drawOp(ctx, op) {{
+    ctx.save();
+    ctx.globalAlpha = op.tool === "highlight" ? Math.min(op.opacity, 0.32) : op.opacity;
+    ctx.strokeStyle = op.color;
+    ctx.fillStyle = op.color;
+    ctx.lineWidth = op.tool === "highlight" ? op.size * 5 : op.size;
+    ctx.lineCap = "round"; ctx.lineJoin = "round";
+    if (op.tool === "pen" || op.tool === "highlight") {{
+      ctx.beginPath();
+      op.pts.forEach(function(p, i) {{ if (i === 0) ctx.moveTo(p.x, p.y); else ctx.lineTo(p.x, p.y); }});
+      ctx.stroke();
+    }} else if (op.tool === "underline") {{
+      ctx.beginPath(); ctx.moveTo(op.x, op.y); ctx.lineTo(op.x2, op.y); ctx.stroke();
+    }} else if (op.tool === "strike") {{
+      ctx.beginPath(); ctx.moveTo(op.x, op.y); ctx.lineTo(op.x2, op.y); ctx.stroke();
+    }} else if (op.tool === "line") {{
+      ctx.beginPath(); ctx.moveTo(op.x, op.y); ctx.lineTo(op.x2, op.y2); ctx.stroke();
+    }} else if (op.tool === "arrow") {{
+      ctx.beginPath(); ctx.moveTo(op.x, op.y); ctx.lineTo(op.x2, op.y2); ctx.stroke();
+      const a = Math.atan2(op.y2 - op.y, op.x2 - op.x);
+      ctx.beginPath();
+      ctx.moveTo(op.x2, op.y2); ctx.lineTo(op.x2 - 12*Math.cos(a-0.42), op.y2 - 12*Math.sin(a-0.42));
+      ctx.moveTo(op.x2, op.y2); ctx.lineTo(op.x2 - 12*Math.cos(a+0.42), op.y2 - 12*Math.sin(a+0.42));
+      ctx.stroke();
+    }} else if (op.tool === "rect") {{
+      if (op.fill) ctx.fillRect(op.x, op.y, op.w, op.h);
+      else ctx.strokeRect(op.x, op.y, op.w, op.h);
+    }} else if (op.tool === "ellipse") {{
+      ctx.beginPath();
+      ctx.ellipse(op.x + op.w/2, op.y + op.h/2, Math.abs(op.w/2), Math.abs(op.h/2), 0, 0, Math.PI*2);
+      if (op.fill) ctx.fill(); else ctx.stroke();
+    }} else if (op.tool === "redact") {{
+      ctx.globalAlpha = 1; ctx.fillStyle = "#0A0C10"; ctx.fillRect(op.x, op.y, op.w, op.h);
+    }} else if (op.tool === "whiteout") {{
+      ctx.globalAlpha = 1; ctx.fillStyle = "#FFFFFF"; ctx.fillRect(op.x, op.y, op.w, op.h);
+    }} else if (op.tool === "text") {{
+      ctx.font = "600 " + (12 + op.size * 1.4) + "px " + (op.font || "sans-serif");
+      ctx.fillText(op.text, op.x, op.y);
+    }} else if (op.tool === "note") {{
+      ctx.globalAlpha = 0.96; ctx.fillStyle = "#FEF08A"; ctx.fillRect(op.x, op.y, 148, 56);
+      ctx.strokeStyle = "#CA8A04"; ctx.lineWidth = 1.2; ctx.strokeRect(op.x, op.y, 148, 56);
+      ctx.fillStyle = "#1E293B"; ctx.font = "500 11px sans-serif";
+      ctx.fillText((op.text || "Note").slice(0, 26), op.x + 8, op.y + 22);
+      ctx.fillText((op.text || "").slice(26, 52), op.x + 8, op.y + 38);
+    }} else if (op.tool === "stamp") {{
+      ctx.globalAlpha = 0.92; ctx.strokeStyle = op.color; ctx.lineWidth = 2.2;
+      ctx.strokeRect(op.x, op.y, 154, 34);
+      ctx.font = "700 12px sans-serif"; ctx.fillText(op.text, op.x + 10, op.y + 21);
+    }} else if (op.tool === "sig" && op.img) {{
+      ctx.drawImage(op.img, op.x, op.y, op.w || 180, op.h || 66);
     }}
-    drawing = true; startX = p.x; startY = p.y;
-    if (tool === "pen" || tool === "highlight") ops.push({{ tool, color, size, pts: [p] }});
-    else ops.push({{ tool, color, size, x: p.x, y: p.y, x2: p.x, y2: p.y, w: 0, h: 0 }});
+    ctx.restore();
+  }}
+
+  function renderPageOps(idx) {{
+    const cv = document.getElementById("ann-" + idx);
+    if (!cv) return;
+    const ctx = cv.getContext("2d");
+    ctx.clearRect(0, 0, cv.width, cv.height);
+    pages[idx].ops.forEach(function(op) {{ drawOp(ctx, op); }});
+  }}
+
+  function renderInspectorList() {{
+    const list = document.getElementById("ann-list");
+    list.innerHTML = "";
+    let total = 0;
+    pages.forEach(function(pg, pi) {{
+      pg.ops.forEach(function(op, oi) {{
+        total++;
+        const div = document.createElement("div");
+        div.className = "comment-item";
+        div.innerHTML = "<strong><span>P" + (pi + 1) + " · " + op.tool.toUpperCase() + "</span><span style='color:#DC2626;' data-del='1'>×</span></strong><span>" + String(op.text || "Markup").slice(0, 40) + "</span>";
+        div.addEventListener("click", function(ev) {{
+          if (ev.target && ev.target.getAttribute("data-del")) {{
+            pg.ops.splice(oi, 1); renderPageOps(pi); renderInspectorList(); return;
+          }}
+          activePage = pi;
+          const el = document.getElementById("pg-" + pi);
+          if (el) el.scrollIntoView({{ behavior: "smooth", block: "center" }});
+        }});
+        list.appendChild(div);
+      }});
+    }});
+    document.getElementById("ann-cnt").textContent = String(total);
+  }}
+
+  function renderThumbs() {{
+    thumbList.innerHTML = "";
+    pages.forEach(function(pg, i) {{
+      const card = document.createElement("div");
+      card.className = "thumb-card" + (i === activePage ? " active" : "");
+      const tcv = document.createElement("canvas");
+      tcv.width = 148; tcv.height = Math.round(148 * (pg.h / pg.w));
+      const tctx = tcv.getContext("2d");
+      tctx.fillStyle = "#FFFFFF"; tctx.fillRect(0, 0, tcv.width, tcv.height);
+      if (pg.bg) tctx.drawImage(pg.bg, 0, 0, tcv.width, tcv.height);
+      card.appendChild(tcv);
+      const foot = document.createElement("div");
+      foot.className = "thumb-foot";
+      foot.innerHTML = "<span>Page " + (i + 1) + "</span><span class='thumb-acts'><button data-a='up'>↑</button><button data-a='dn'>↓</button><button data-a='del'>×</button></span>";
+      foot.addEventListener("click", function(ev) {{
+        const a = ev.target && ev.target.getAttribute ? ev.target.getAttribute("data-a") : null;
+        if (!a) return;
+        ev.stopPropagation();
+        if (a === "up" && i > 0) {{ const t = pages[i-1]; pages[i-1] = pages[i]; pages[i] = t; renderAll(); }}
+        else if (a === "dn" && i + 1 < pages.length) {{ const t = pages[i+1]; pages[i+1] = pages[i]; pages[i] = t; renderAll(); }}
+        else if (a === "del" && pages.length > 1) {{ pages.splice(i, 1); activePage = Math.max(0, Math.min(activePage, pages.length-1)); renderAll(); }}
+      }});
+      card.appendChild(foot);
+      card.addEventListener("click", function() {{
+        activePage = i;
+        document.getElementById("pg-" + i).scrollIntoView({{ behavior: "smooth", block: "start" }});
+        renderThumbs();
+      }});
+      thumbList.appendChild(card);
+    }});
+    document.getElementById("page-ind").textContent = (activePage + 1) + " / " + pages.length;
+  }}
+
+  function attachCanvasEvents(cv, idx) {{
+    function pt(ev) {{
+      const r = cv.getBoundingClientRect();
+      return {{ x: (ev.clientX - r.left) * (cv.width / r.width), y: (ev.clientY - r.top) * (cv.height / r.height) }};
+    }}
+    cv.addEventListener("pointerdown", function(ev) {{
+      activePage = idx;
+      if (tool === "hand") return;
+      const p = pt(ev);
+      const pg = pages[idx];
+      if (tool === "eraser") {{
+        pg.ops = pg.ops.filter(function(op) {{
+          if (op.pts) return !op.pts.some(function(q) {{ return Math.hypot(q.x - p.x, q.y - p.y) < 18; }});
+          const ox = op.x || 0, oy = op.y || 0;
+          return Math.hypot(ox - p.x, oy - p.y) > 48;
+        }});
+        renderPageOps(idx); renderInspectorList(); return;
+      }}
+      if (tool === "text") {{
+        const txt = prompt("Enter text:");
+        if (txt) {{ pg.ops.push({{ tool: "text", x: p.x, y: p.y, text: txt, color, size, opacity, font: fontFam }}); pg.redo = []; renderPageOps(idx); renderInspectorList(); }}
+        return;
+      }}
+      if (tool === "note") {{
+        const txt = prompt("Enter sticky note comment:");
+        if (txt) {{ pg.ops.push({{ tool: "note", x: p.x, y: p.y, text: txt, color, size, opacity }}); pg.redo = []; renderPageOps(idx); renderInspectorList(); }}
+        return;
+      }}
+      if (tool === "stamp") {{
+        const d = new Date().toLocaleDateString();
+        pg.ops.push({{ tool: "stamp", x: p.x, y: p.y, text: "APPROVED · " + d, color, size, opacity }});
+        pg.redo = []; renderPageOps(idx); renderInspectorList(); return;
+      }}
+      if (tool === "sig" && activeSigData) {{
+        const img = new Image();
+        img.onload = function() {{
+          pg.ops.push({{ tool: "sig", x: p.x - 90, y: p.y - 33, w: 180, h: 66, img, opacity, text: "Signature" }});
+          pg.redo = []; renderPageOps(idx); renderInspectorList();
+        }};
+        img.src = activeSigData;
+        return;
+      }}
+      const op = (tool === "pen" || tool === "highlight")
+        ? {{ tool, color, size, opacity, pts: [p] }}
+        : {{ tool, color, size, opacity, fill: fillShape, x: p.x, y: p.y, x2: p.x, y2: p.y, w: 0, h: 0 }};
+      pg.ops.push(op); pg.redo = [];
+      drawing = {{ idx, op, sx: p.x, sy: p.y }};
+    }});
+    cv.addEventListener("pointermove", function(ev) {{
+      if (!drawing || drawing.idx !== idx) return;
+      const p = pt(ev);
+      const op = drawing.op;
+      if (op.pts) op.pts.push(p);
+      else if (op.tool === "line" || op.tool === "arrow" || op.tool === "underline" || op.tool === "strike") {{
+        op.x2 = p.x; op.y2 = p.y;
+      }} else {{
+        op.w = p.x - drawing.sx; op.h = p.y - drawing.sy;
+      }}
+      renderPageOps(idx);
+    }});
+    window.addEventListener("pointerup", function() {{
+      if (drawing) {{ drawing = null; renderInspectorList(); }}
+    }});
+  }}
+
+  function renderAll() {{
+    stage.innerHTML = "";
+    stage.classList.toggle("dark-paper", darkPaper);
+    pages.forEach(function(pg, i) {{
+      const sh = document.createElement("div");
+      sh.className = "page-shell";
+      sh.id = "pg-" + i;
+      const dw = Math.round(pg.w * zoom);
+      const dh = Math.round(pg.h * zoom);
+      sh.style.width = dw + "px";
+      sh.style.height = dh + "px";
+      sh.style.transform = pg.rot ? ("rotate(" + pg.rot + "deg)") : "";
+      const bgCv = document.createElement("canvas");
+      bgCv.className = "pdf-layer";
+      bgCv.width = pg.w; bgCv.height = pg.h;
+      const bctx = bgCv.getContext("2d");
+      bctx.fillStyle = "#FFFFFF"; bctx.fillRect(0, 0, pg.w, pg.h);
+      if (pg.bg) bctx.drawImage(pg.bg, 0, 0, pg.w, pg.h);
+      sh.appendChild(bgCv);
+      const annCv = document.createElement("canvas");
+      annCv.className = "ann-layer";
+      annCv.id = "ann-" + i;
+      annCv.width = pg.w; annCv.height = pg.h;
+      annCv.style.cursor = tool === "hand" ? "grab" : (tool === "text" ? "text" : "crosshair");
+      attachCanvasEvents(annCv, i);
+      sh.appendChild(annCv);
+      const badge = document.createElement("span");
+      badge.className = "page-badge";
+      badge.textContent = "Page " + (i + 1);
+      sh.appendChild(badge);
+      stage.appendChild(sh);
+      renderPageOps(i);
+    }});
+    document.getElementById("zoom-lbl").textContent = Math.round(zoom * 100) + "%";
+    renderThumbs();
+    renderInspectorList();
+  }}
+
+  // Ribbon actions
+  document.getElementById("btn-toggle-left").addEventListener("click", function() {{ document.getElementById("rail-l").classList.toggle("collapsed"); }});
+  document.getElementById("btn-toggle-right").addEventListener("click", function() {{ document.getElementById("rail-r").classList.toggle("collapsed"); }});
+  document.getElementById("btn-add-page").addEventListener("click", function() {{ pages.push(mkBlankPage(794, 1028)); activePage = pages.length - 1; renderAll(); }});
+  document.getElementById("btn-zin").addEventListener("click", function() {{ zoom = Math.min(2.4, zoom + 0.15); renderAll(); }});
+  document.getElementById("btn-zout").addEventListener("click", function() {{ zoom = Math.max(0.45, zoom - 0.15); renderAll(); }});
+  document.getElementById("btn-rot").addEventListener("click", function() {{ pages[activePage].rot = (pages[activePage].rot + 90) % 360; renderAll(); }});
+  document.getElementById("btn-dark").addEventListener("click", function() {{ darkPaper = !darkPaper; stage.classList.toggle("dark-paper", darkPaper); }});
+  document.getElementById("btn-print").addEventListener("click", function() {{ window.print(); }});
+  document.getElementById("btn-undo").addEventListener("click", function() {{
+    const pg = pages[activePage];
+    if (pg && pg.ops.length) {{ pg.redo.push(pg.ops.pop()); renderPageOps(activePage); renderInspectorList(); }}
   }});
-  canvas.addEventListener("pointermove", function(ev) {{
-    if (!drawing) return;
-    const p = pt(ev);
-    const cur = ops[ops.length - 1];
-    if (cur.tool === "pen" || cur.tool === "highlight") cur.pts.push(p);
-    else if (cur.tool === "arrow") {{ cur.x2 = p.x; cur.y2 = p.y; }}
-    else {{ cur.w = p.x - startX; cur.h = p.y - startY; }}
-    redraw();
+  document.getElementById("btn-redo").addEventListener("click", function() {{
+    const pg = pages[activePage];
+    if (pg && pg.redo.length) {{ pg.ops.push(pg.redo.pop()); renderPageOps(activePage); renderInspectorList(); }}
   }});
-  window.addEventListener("pointerup", function() {{ drawing = false; }});
-  document.getElementById("pdf-undo-btn").addEventListener("click", function() {{ ops.pop(); redraw(); }});
-  document.getElementById("pdf-clear-btn").addEventListener("click", function() {{ ops = []; redraw(); }});
-  document.getElementById("pdf-rotate-btn").addEventListener("click", function() {{ rot = (rot + 90) % 360; sheet.style.transform = "rotate(" + rot + "deg)"; }});
-  document.getElementById("pdf-dark-btn").addEventListener("click", function() {{ darkRead = !darkRead; sheet.style.filter = darkRead ? "invert(0.9) hue-rotate(180deg)" : ""; }});
-  document.getElementById("pdf-sign-btn").addEventListener("click", function() {{
-    tool = "pen";
-    document.getElementById("pdf-color").value = "#111827";
-    document.getElementById("pdf-size").value = "3";
-    canvas.style.pointerEvents = "auto";
-    statusEl.textContent = "Signature mode: draw your signature directly on the page.";
+
+  // Find bar
+  const findBar = document.getElementById("find-bar");
+  const findInp = document.getElementById("find-inp");
+  document.getElementById("btn-find").addEventListener("click", function() {{ findBar.classList.toggle("open"); if (findBar.classList.contains("open")) findInp.focus(); }});
+  document.getElementById("find-close").addEventListener("click", function() {{ findBar.classList.remove("open"); }});
+  findInp.addEventListener("input", function() {{
+    const q = findInp.value.trim().toLowerCase();
+    if (!q) {{ document.getElementById("find-res").textContent = "0"; return; }}
+    const hits = [];
+    pages.forEach(function(pg, i) {{ if ((pg.text || "").toLowerCase().includes(q)) hits.push(i); }});
+    document.getElementById("find-res").textContent = hits.length + " pg";
+    if (hits.length) {{ activePage = hits[0]; document.getElementById("pg-" + hits[0]).scrollIntoView({{ behavior: "smooth" }}); }}
   }});
-  document.getElementById("pdf-export-btn").addEventListener("click", function() {{
-    // Render annotations over clean white page into a valid single-page PDF 1.4 JPEG stream
-    const tmp = document.createElement("canvas");
-    tmp.width = canvas.width; tmp.height = canvas.height;
-    const tctx = tmp.getContext("2d");
-    tctx.fillStyle = "#FFFFFF"; tctx.fillRect(0, 0, tmp.width, tmp.height);
-    tctx.drawImage(canvas, 0, 0);
-    const jpegUrl = tmp.toDataURL("image/jpeg", 0.92);
-    const bin = atob(jpegUrl.split(",")[1]);
-    const w = 612, h = 792;
-    const objs = [
-      "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n",
-      "2 0 obj << /Type /Pages /Kids [3 0 R] /Count 1 >> endobj\n",
-      "3 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 " + w + " " + h + "] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >> endobj\n",
-      "4 0 obj << /Type /XObject /Subtype /Image /Width " + tmp.width + " /Height " + tmp.height + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " + bin.length + " >> stream\n" + bin + "\nendstream endobj\n",
-      "5 0 obj << /Length 44 >> stream\nq " + w + " 0 0 " + h + " 0 0 cm /Im0 Do Q\nendstream endobj\n"
-    ];
+  document.addEventListener("keydown", function(ev) {{
+    if (ev.ctrlKey && (ev.key === "f" || ev.key === "F")) {{ ev.preventDefault(); findBar.classList.add("open"); findInp.focus(); }}
+    else if (ev.ctrlKey && (ev.key === "z" || ev.key === "Z")) {{ ev.preventDefault(); document.getElementById("btn-undo").click(); }}
+    else if (ev.ctrlKey && (ev.key === "y" || ev.key === "Y")) {{ ev.preventDefault(); document.getElementById("btn-redo").click(); }}
+  }});
+
+  // Signature Studio Modal
+  const sigModal = document.getElementById("sig-modal");
+  const sigPad = document.getElementById("sig-pad");
+  const sigCtx = sigPad.getContext("2d");
+  const sigType = document.getElementById("sig-type-inp");
+  let sigDraw = false, sigMode = "draw";
+  function openSig() {{ sigModal.classList.add("open"); sigCtx.clearRect(0,0,sigPad.width,sigPad.height); }}
+  document.getElementById("btn-sign-modal").addEventListener("click", openSig);
+  document.getElementById("btn-new-sig").addEventListener("click", openSig);
+  document.getElementById("sig-cancel").addEventListener("click", function() {{ sigModal.classList.remove("open"); }});
+  document.getElementById("sig-clear").addEventListener("click", function() {{ sigCtx.clearRect(0,0,sigPad.width,sigPad.height); sigType.value = ""; }});
+  document.getElementById("sig-tab-draw").addEventListener("click", function() {{ sigMode = "draw"; sigType.style.display = "none"; sigPad.style.display = "block"; }});
+  document.getElementById("sig-tab-type").addEventListener("click", function() {{ sigMode = "type"; sigType.style.display = "block"; sigPad.style.display = "block"; }});
+  sigType.addEventListener("input", function() {{
+    sigCtx.clearRect(0,0,sigPad.width,sigPad.height);
+    sigCtx.fillStyle = "#111827"; sigCtx.font = "italic 44px Georgia, cursive";
+    sigCtx.fillText(sigType.value, 24, 92);
+  }});
+  sigPad.addEventListener("pointerdown", function(e) {{
+    if (sigMode !== "draw") return;
+    sigDraw = true; const r = sigPad.getBoundingClientRect();
+    sigCtx.beginPath(); sigCtx.strokeStyle = "#111827"; sigCtx.lineWidth = 2.8; sigCtx.lineCap = "round";
+    sigCtx.moveTo((e.clientX-r.left)*(sigPad.width/r.width), (e.clientY-r.top)*(sigPad.height/r.height));
+  }});
+  sigPad.addEventListener("pointermove", function(e) {{
+    if (!sigDraw) return; const r = sigPad.getBoundingClientRect();
+    sigCtx.lineTo((e.clientX-r.left)*(sigPad.width/r.width), (e.clientY-r.top)*(sigPad.height/r.height));
+    sigCtx.stroke();
+  }});
+  window.addEventListener("pointerup", function() {{ sigDraw = false; }});
+  document.getElementById("sig-save").addEventListener("click", function() {{
+    const url = sigPad.toDataURL("image/png");
+    savedSigs.push(url);
+    activeSigData = url;
+    tool = "sig";
+    sigModal.classList.remove("open");
+    const list = document.getElementById("sig-list");
+    list.innerHTML = "";
+    savedSigs.forEach(function(u, i) {{
+      const btn = document.createElement("button");
+      btn.type = "button"; btn.className = "tb"; btn.style.height = "38px"; btn.style.borderColor = "var(--border)";
+      btn.innerHTML = "<img src='" + u + "' style='height:28px;max-width:160px;object-fit:contain;'>";
+      btn.addEventListener("click", function() {{ activeSigData = u; tool = "sig"; setStatus("Signature #" + (i+1) + " ready — click on any page to place."); }});
+      list.appendChild(btn);
+    }});
+    setStatus("Signature saved — click anywhere on a page to place it.");
+  }});
+
+  // Real Multi-Page PDF 1.4 Binary Exporter
+  document.getElementById("btn-export").addEventListener("click", function() {{
+    const objs = [];
+    const pageRefs = [];
+    objs.push(""); // 1: Catalog
+    objs.push(""); // 2: Pages
+    pages.forEach(function(pg, idx) {{
+      const tmp = document.createElement("canvas");
+      tmp.width = pg.w; tmp.height = pg.h;
+      const tctx = tmp.getContext("2d");
+      tctx.fillStyle = "#FFFFFF"; tctx.fillRect(0, 0, tmp.width, tmp.height);
+      if (pg.bg) tctx.drawImage(pg.bg, 0, 0, tmp.width, tmp.height);
+      pg.ops.forEach(function(op) {{ drawOp(tctx, op); }});
+      const jpg = atob(tmp.toDataURL("image/jpeg", 0.90).split(",")[1]);
+      const imgNum = objs.length + 1;
+      objs.push(imgNum + " 0 obj << /Type /XObject /Subtype /Image /Width " + tmp.width + " /Height " + tmp.height + " /ColorSpace /DeviceRGB /BitsPerComponent 8 /Filter /DCTDecode /Length " + jpg.length + " >> stream\n" + jpg + "\nendstream endobj\n");
+      const ctNum = objs.length + 1;
+      const ptW = 612, ptH = Math.round(612 * (pg.h / pg.w));
+      const cmd = "q " + ptW + " 0 0 " + ptH + " 0 0 cm /Im0 Do Q\n";
+      objs.push(ctNum + " 0 obj << /Length " + cmd.length + " >> stream\n" + cmd + "endstream endobj\n");
+      const pgNum = objs.length + 1;
+      pageRefs.push(pgNum + " 0 R");
+      objs.push(pgNum + " 0 obj << /Type /Page /Parent 2 0 R /MediaBox [0 0 " + ptW + " " + ptH + "] /Resources << /XObject << /Im0 " + imgNum + " 0 R >> >> /Contents " + ctNum + " 0 R >> endobj\n");
+    }});
+    objs[0] = "1 0 obj << /Type /Catalog /Pages 2 0 R >> endobj\n";
+    objs[1] = "2 0 obj << /Type /Pages /Kids [" + pageRefs.join(" ") + "] /Count " + pageRefs.length + " >> endobj\n";
     let pdf = "%PDF-1.4\n";
     const offs = [0];
     objs.forEach(function(o) {{ offs.push(pdf.length); pdf += o; }});
@@ -3615,24 +4184,57 @@ fn build_pdf_studio(data: &InternalPageData) -> (String, String) {
     pdf += "xref\n0 " + (objs.length + 1) + "\n0000000000 65535 f \n";
     for (let i = 1; i <= objs.length; i++) pdf += String(offs[i]).padStart(10, "0") + " 00000 n \n";
     pdf += "trailer << /Size " + (objs.length + 1) + " /Root 1 0 R >>\nstartxref\n" + xref + "\n%%EOF";
-    const outB64 = btoa(pdf);
+    const fname = (document.getElementById("doc-name").value || "document.pdf").trim();
     if (window.ipc && window.ipc.postMessage) {{
-      window.ipc.postMessage("vane_save_pdf:" + currentFile + "|" + outB64);
-      statusEl.textContent = "Exported " + currentFile;
+      window.ipc.postMessage("vane_save_pdf:" + fname + "|" + btoa(pdf));
+      setStatus("Exported " + pages.length + "-page PDF: " + fname);
     }}
   }});
-  window.__vaneLoadPdf = function(name, b64) {{
-    currentFile = name || "document.pdf";
-    embed.src = "data:application/pdf;base64," + b64 + "#toolbar=1";
-    embed.style.display = "block";
-    canvas.style.pointerEvents = (tool === "select") ? "none" : "auto";
-    statusEl.textContent = "Loaded: " + currentFile + " — choose Pen / Highlight / Redact to annotate.";
+
+  // Native PDF Loader via pdf.js (multi-page crisp HiDPI canvas)
+  window.__vaneLoadPdf = async function(name, b64) {{
+    document.getElementById("doc-name").value = name || "document.pdf";
+    setStatus("Rendering " + name + "...");
+    try {{
+      const bin = atob(b64);
+      const bytes = new Uint8Array(bin.length);
+      for (let i = 0; i < bin.length; i++) bytes[i] = bin.charCodeAt(i);
+      if (window.pdfjsLib) {{
+        window.pdfjsLib.GlobalWorkerOptions.workerSrc = "https://cdnjs.cloudflare.com/ajax/libs/pdf.js/3.11.174/pdf.worker.min.js";
+        const pdfDoc = await window.pdfjsLib.getDocument({{ data: bytes }}).promise;
+        pages = [];
+        for (let n = 1; n <= pdfDoc.numPages; n++) {{
+          const page = await pdfDoc.getPage(n);
+          const vp = page.getViewport({{ scale: 1.5 }});
+          const bg = document.createElement("canvas");
+          bg.width = Math.round(vp.width);
+          bg.height = Math.round(vp.height);
+          await page.render({{ canvasContext: bg.getContext("2d"), viewport: vp }}).promise;
+          let txt = "";
+          try {{
+            const tc = await page.getTextContent();
+            txt = tc.items.map(function(it) {{ return it.str; }}).join(" ");
+          }} catch(_){{}}
+          pages.push({{ w: bg.width, h: bg.height, rot: 0, bg, ops: [], redo: [], text: txt }});
+        }}
+        activePage = 0;
+        renderAll();
+        setStatus("Loaded " + name + " (" + pdfDoc.numPages + " page" + (pdfDoc.numPages > 1 ? "s" : "") + ") — ready to edit.");
+      }} else {{
+        setStatus("PDF.js offline — loaded blank studio canvas for " + name);
+      }}
+    }} catch(err) {{
+      setStatus("Could not render PDF: " + err);
+    }}
   }};
+
+  renderAll();
 }})();
-</script>"##,
-        vane_logo_svg(32)
+</script>
+</body>
+</html>"##
     );
-    ("Vane PDF Studio".to_string(), page_shell("Vane PDF Studio", data, &body))
+    ("Vane PDF Studio".to_string(), html)
 }
 
 fn build_vault_page(data: &InternalPageData) -> (String, String) {
