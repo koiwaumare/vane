@@ -39,7 +39,22 @@ pub use cws::{
 };
 pub use favicon::{FaviconImage, FaviconLoader};
 pub use fx::FxRatesFetcher;
-pub use internal_pages::{build_internal_page_html, InternalPageData};
+pub use internal_pages::{build_internal_page_html, ExtensionCardData, InternalPageData};
+
+/// Decodes a PNG extension icon (up to 2 MB) and resizes it down to at most 64x64 RGBA.
+pub fn decode_icon_png_rgba(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
+    let bytes = fs::read(path).ok()?;
+    if bytes.is_empty() || bytes.len() > 2 * 1024 * 1024 {
+        return None;
+    }
+    let img = image::load_from_memory(&bytes).ok()?.into_rgba8();
+    let resized = if img.width() > 64 || img.height() > 64 {
+        image::imageops::resize(&img, 64, 64, image::imageops::FilterType::Triangle)
+    } else {
+        img
+    };
+    Some((resized.width(), resized.height(), resized.into_raw()))
+}
 pub use news::{
     NewsFetcher, NewsItem, WallpaperPhoto, NEWS_CATEGORIES, NEWS_REGIONS,
 };
@@ -3155,6 +3170,9 @@ mod tests {
                 version: "1.0".to_string(),
                 description: String::new(),
                 default_locale: None,
+                icons: std::collections::BTreeMap::new(),
+                options_page: None,
+                options_ui: None,
                 permissions: vec![],
                 host_permissions: vec![],
                 content_scripts: vec![],
@@ -3189,6 +3207,9 @@ mod tests {
                 version: "1.0".to_string(),
                 description: String::new(),
                 default_locale: None,
+                icons: std::collections::BTreeMap::new(),
+                options_page: None,
+                options_ui: None,
                 permissions: vec![],
                 host_permissions: vec![],
                 content_scripts: vec![],

@@ -37,6 +37,7 @@ use vane_engine::{
     capture_window_rect, collect_runtime_process_stats, configure_child_popup_frame,
     configure_fullscreen_window_frame, configure_native_window_frame,
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
+    decode_icon_png_rgba,
     default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
     focus_native_window, init_windows_app_identity, is_vane_process_foreground, load_vault,
     notify_windows_icon_cache_refresh,
@@ -46,7 +47,7 @@ use vane_engine::{
     start_native_window_resize, uninstall_extension_folder, webview2_runtime_version,
     AdblockUpdateChecker,
     AdblockUpdateStatus, CapturedFrame, ContentRect, ContextMenuInfo, CwsInstaller, EngineEvent,
-    FaviconLoader, FxRatesFetcher, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
+    FaviconLoader, FxRatesFetcher, ExtensionCardData, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
     SearchSuggester, VaneEngine, WallpaperPhoto,
 };
 
@@ -291,6 +292,9 @@ struct VaneApp {
     ext_progress_state: String,
     ext_progress_pct: u32,
     ext_progress_msg: String,
+    plugins_search: String,
+    ext_icon_textures: HashMap<String, egui::TextureHandle>,
+    ext_icon_data_uris: HashMap<String, String>,
     tab_thumbnails: HashMap<u64, egui::TextureHandle>,
     last_thumb_capture_at: Instant,
     ext_check_total: usize,
@@ -531,6 +535,7 @@ impl VaneApp {
             state.adblock_last_checked_secs = now_secs();
             adblock_checker.check_with_auto(ubol_ver_boot, true, extensions_dir.clone());
         }
+        let ext_icon_data_uris = build_ext_icon_data_uris(&extensions);
         let vault_path = workspace_root.join("profiles").join("vane_vault.dat");
         let vault = load_vault(&vault_path);
         let custom_color_rgb = theme::parse_hex_rgb(&state.custom_accent_hex).unwrap_or([0x25, 0x63, 0xEB]);
@@ -706,6 +711,9 @@ impl VaneApp {
             ext_progress_state: String::new(),
             ext_progress_pct: 0,
             ext_progress_msg: String::new(),
+            plugins_search: String::new(),
+            ext_icon_textures: HashMap::new(),
+            ext_icon_data_uris,
             tab_thumbnails: HashMap::new(),
             last_thumb_capture_at: Instant::now(),
             ext_check_total: 0,
@@ -1447,13 +1455,32 @@ impl VaneApp {
             .extensions
             .iter()
             .map(|e| {
-                (
-                    e.id.clone(),
-                    e.manifest.name.clone(),
-                    format!("MV{} v{}", e.manifest.manifest_version, e.manifest.version),
-                    e.enabled,
-                    e.manifest.all_url_patterns().join(", "),
-                )
+                let is_ubol = e.id.to_ascii_lowercase().contains("ublock")
+                    || e.manifest.name.to_ascii_lowercase().contains("ublock");
+                ExtensionCardData {
+                    id: e.id.clone(),
+                    cws_id: e.cws_id().unwrap_or_default(),
+                    name: e.manifest.name.clone(),
+                    version: e.manifest.version.clone(),
+                    mv_label: format!("MV{}", e.manifest.manifest_version),
+                    description: e.manifest.description.clone(),
+                    enabled: e.enabled,
+                    pinned: self
+                        .state
+                        .pinned_extension_ids
+                        .iter()
+                        .any(|pid| pid.eq_ignore_ascii_case(&e.id)),
+                    patterns: e.manifest.all_url_patterns().join(", "),
+                    permissions: e.manifest.permissions.join(", "),
+                    icon_data_uri: self
+                        .ext_icon_data_uris
+                        .get(&e.id)
+                        .cloned()
+                        .unwrap_or_default(),
+                    folder_path: e.path.to_string_lossy().to_string(),
+                    has_service_worker: e.has_service_worker(),
+                    has_dashboard: is_ubol || e.options_rel_path().is_some(),
+                }
             })
             .collect();
         let bookmarks = self
@@ -1497,7 +1524,7 @@ impl VaneApp {
         let news_items = self
             .news_items
             .iter()
-            .take(12)
+            .take(48)
             .map(|n| {
                 (
                     n.title.clone(),
@@ -1594,6 +1621,8 @@ impl VaneApp {
             ext_progress_state: self.ext_progress_state.clone(),
             ext_progress_pct: self.ext_progress_pct,
             ext_progress_msg: self.ext_progress_msg.clone(),
+            ext_developer_mode: self.state.ext_developer_mode,
+            ext_pin_new_to_toolbar: self.state.ext_pin_new_to_toolbar,
             top_blocked_domains: {
                 let mut counts: std::collections::HashMap<String, u64> = std::collections::HashMap::new();
                 for ev in &self.state.blocked_log {
@@ -1651,6 +1680,8 @@ impl VaneApp {
         sort_extensions_ublock_first(&mut exts);
         self.extensions = exts;
         self.extension_errors = errs;
+        self.ext_icon_data_uris = build_ext_icon_data_uris(&self.extensions);
+        self.ext_icon_textures.clear();
         self.engine.sync_extensions(&self.extensions);
         self.extensions_dirty = true;
         self.refresh_open_internal_tabs();
@@ -2839,6 +2870,30 @@ impl VaneApp {
             self.set_notice(msg, false);
         } else if cmd == "ext_rescan" {
             self.rescan_extensions();
+        } else if cmd == "ext_dev_mode_toggle" {
+            self.state.ext_developer_mode = !self.state.ext_developer_mode;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "ext_pin_new_toggle" {
+            self.state.ext_pin_new_to_toolbar = !self.state.ext_pin_new_to_toolbar;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if let Some(pid) = cmd.strip_prefix("ext_pin:") {
+            let pid = pid.trim();
+            if !pid.is_empty() {
+                if let Some(pos) = self
+                    .state
+                    .pinned_extension_ids
+                    .iter()
+                    .position(|x| x.eq_ignore_ascii_case(pid))
+                {
+                    self.state.pinned_extension_ids.remove(pos);
+                } else {
+                    self.state.pinned_extension_ids.push(pid.to_string());
+                }
+                self.refresh_open_internal_tabs();
+                self.persist();
+            }
         } else if cmd == "zoom:in" {
             self.adjust_zoom(tab_id, Some(0.1));
         } else if cmd == "zoom:out" {
@@ -3879,6 +3934,24 @@ impl eframe::App for VaneApp {
             }
             if ev.success {
                 self.rescan_extensions();
+                if self.state.ext_pin_new_to_toolbar {
+                    if let Some(new_ext) = self.extensions.iter().find(|e| {
+                        e.cws_id()
+                            .is_some_and(|cid| cid.eq_ignore_ascii_case(&ev.extension_id))
+                            || e.id.eq_ignore_ascii_case(&ev.extension_id)
+                    }) {
+                        let new_id = new_ext.id.clone();
+                        if !self
+                            .state
+                            .pinned_extension_ids
+                            .iter()
+                            .any(|x| x.eq_ignore_ascii_case(&new_id))
+                        {
+                            self.state.pinned_extension_ids.push(new_id);
+                            self.persist();
+                        }
+                    }
+                }
                 self.engine.invalidate_extension_contexts();
                 self.engine.sync_extensions(&self.extensions);
                 self.extensions_dirty = true;
@@ -9320,8 +9393,8 @@ impl VaneApp {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
             .unwrap_or(820.0);
-        let pop_w = 340.0_f32;
-        let pop_h = 360.0_f32;
+        let pop_w = 372.0_f32;
+        let pop_h = 444.0_f32;
         let pop_x = (root_origin.x + if sidebar_visible { sidebar_w + 14.0 } else { 48.0 }).round();
         let pop_y = (root_origin.y + root_h - pop_h - 46.0)
             .max(root_origin.y + 32.0)
@@ -9331,7 +9404,12 @@ impl VaneApp {
         let mut manage_in_tab = false;
         let mut do_rescan = false;
         let mut do_reload = false;
+        let mut do_update_all = false;
+        let mut open_webstore = false;
+        let mut open_ubol_dash = false;
+        let mut dismiss_prog = false;
         let mut toggle_ext_id: Option<String> = None;
+        let mut pin_ext_id: Option<String> = None;
         let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
@@ -9342,9 +9420,33 @@ impl VaneApp {
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
 
+        // Sort pinned extensions first and apply live search filter
+        let q = self.plugins_search.trim().to_ascii_lowercase();
+        let mut ordered: Vec<(usize, bool)> = self
+            .extensions
+            .iter()
+            .enumerate()
+            .filter(|(_, ext)| {
+                q.is_empty()
+                    || ext.manifest.name.to_ascii_lowercase().contains(&q)
+                    || ext.manifest.description.to_ascii_lowercase().contains(&q)
+                    || ext.id.to_ascii_lowercase().contains(&q)
+            })
+            .map(|(i, ext)| {
+                let pinned = self
+                    .state
+                    .pinned_extension_ids
+                    .iter()
+                    .any(|pid| pid.eq_ignore_ascii_case(&ext.id));
+                (i, pinned)
+            })
+            .collect();
+        ordered.sort_by(|a, b| b.1.cmp(&a.1));
+        let active_count = self.extensions.iter().filter(|e| e.enabled).count();
+
         let vp_id = egui::ViewportId::from_hash_of("vane_plugins_popover");
         let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Plugins")
+            .with_title("Vane Extensions")
             .with_decorations(false)
             .with_transparent(false)
             .with_resizable(false)
@@ -9355,7 +9457,7 @@ impl VaneApp {
             .with_inner_size(egui::vec2(pop_w, pop_h));
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
-            configure_child_popup_frame(frame, "Vane Plugins", dark, border_rgb);
+            configure_child_popup_frame(frame, "Vane Extensions", dark, border_rgb);
             let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
             if focused {
                 self.popover_was_focused = true;
@@ -9364,129 +9466,278 @@ impl VaneApp {
                 close_pop = true;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(14)))
                 .show(pop_ctx, |ui| {
-                    let builder = egui::UiBuilder::new().max_rect(pop_ctx.screen_rect().shrink(14.0));
-                    ui.scope_builder(builder, |ui| {
-                        ui.horizontal(|ui| {
-                            ui.label(egui::RichText::new("Plugins").size(15.0).strong().color(p.ink));
-                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let (cr, cresp) = ui.allocate_exact_size(
-                                    egui::vec2(22.0, 22.0),
-                                    egui::Sense::click(),
-                                );
-                                if cresp.hovered() {
-                                    ui.painter().rect_filled(cr, 6.0, p.surface_hover);
-                                }
-                                draw_close_x(
-                                    ui.painter(),
-                                    cr.center(),
-                                    3.6,
-                                    if cresp.hovered() {
-                                        p.ink
-                                    } else {
-                                        p.ink_muted
-                                    },
-                                );
-                                if cresp.clicked() {
-                                    close_pop = true;
-                                }
-                                if ui.small_button("Rescan").clicked() {
-                                    do_rescan = true;
-                                }
-                            });
-                        });
-                        ui.add_space(4.0);
-                        ui.label(
-                            egui::RichText::new("Unpacked Chromium MV2 / MV3 extensions")
-                                .size(11.5)
-                                .color(p.ink_muted),
-                        );
-                        if self.extensions_dirty {
-                            ui.add_space(6.0);
-                            if ui.button("Reload Active Tab to Apply").clicked() {
-                                do_reload = true;
-                            }
+                    // Header row: Puzzle icon + title + active pill + Rescan + Close
+                    ui.horizontal(|ui| {
+                        let (ir, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
+                        ui.painter().rect_filled(ir, 6.0, p.accent_soft);
+                        for (ox, oy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (-1.0, 1.0), (1.0, 1.0)] {
+                            let sq = egui::Rect::from_center_size(
+                                ir.center() + egui::vec2(ox * 3.1, oy * 3.1),
+                                egui::vec2(4.4, 4.4),
+                            );
+                            ui.painter().rect_stroke(sq, 1.2, egui::Stroke::new(1.3_f32, p.accent), egui::StrokeKind::Inside);
                         }
-                        ui.add_space(10.0);
+                        ui.label(egui::RichText::new("Extensions").size(14.5).strong().color(p.ink));
+                        let badge_txt = format!("{active_count} active");
+                        let bp_r = egui::Rect::from_min_size(
+                            ui.cursor().min + egui::vec2(2.0, 2.0),
+                            egui::vec2(58.0, 18.0),
+                        );
+                        ui.allocate_exact_size(egui::vec2(62.0, 20.0), egui::Sense::hover());
+                        ui.painter().rect_filled(bp_r, 9.0, p.accent_soft);
+                        ui.painter().text(
+                            bp_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            badge_txt,
+                            egui::FontId::proportional(10.0),
+                            p.accent,
+                        );
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (cr, cresp) = ui.allocate_exact_size(
+                                egui::vec2(24.0, 24.0),
+                                egui::Sense::click(),
+                            );
+                            if cresp.hovered() {
+                                ui.painter().rect_filled(cr, 7.0, p.surface_hover);
+                            }
+                            draw_close_x(
+                                ui.painter(),
+                                cr.center(),
+                                3.6,
+                                if cresp.hovered() { p.ink } else { p.ink_muted },
+                            );
+                            if cresp.clicked() {
+                                close_pop = true;
+                            }
+                            if widgets::vane_chip_button(ui, pop_ctx, "Rescan", false, p).clicked() {
+                                do_rescan = true;
+                            }
+                        });
+                    });
+                    ui.add_space(8.0);
 
-                        let list_h = (ui.available_height() - 40.0).max(80.0);
-                        egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
-                            if self.extensions.is_empty() && self.extension_errors.is_empty() {
+                    // Rounded search pill
+                    let sw = ui.available_width();
+                    let (sr, _) = ui.allocate_exact_size(egui::vec2(sw, 32.0), egui::Sense::hover());
+                    ui.painter().rect_filled(sr, 16.0, p.surface);
+                    ui.painter().rect_stroke(sr, 16.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+                    let sc = egui::pos2(sr.min.x + 16.0, sr.center().y);
+                    ui.painter().circle_stroke(sc - egui::vec2(1.0, 1.0), 4.2, egui::Stroke::new(1.4_f32, p.ink_muted));
+                    ui.painter().line_segment([sc + egui::vec2(2.0, 2.0), sc + egui::vec2(5.2, 5.2)], egui::Stroke::new(1.4_f32, p.ink_muted));
+                    let edit_r = egui::Rect::from_min_max(
+                        egui::pos2(sr.min.x + 28.0, sr.min.y + 4.0),
+                        egui::pos2(sr.max.x - 10.0, sr.max.y - 4.0),
+                    );
+                    ui.put(
+                        edit_r,
+                        egui::TextEdit::singleline(&mut self.plugins_search)
+                            .hint_text("Search extensions...")
+                            .frame(false)
+                            .text_color(p.ink),
+                    );
+
+                    // Inline live progress bar (updates / installs)
+                    if !self.ext_progress_state.is_empty() {
+                        ui.add_space(6.0);
+                        let is_err = self.ext_progress_state == "error";
+                        let is_done = self.ext_progress_state == "done";
+                        egui::Frame::new()
+                            .fill(p.surface)
+                            .stroke(egui::Stroke::new(1.0_f32, if is_err { p.error } else { p.border }))
+                            .corner_radius(egui::CornerRadius::same(10))
+                            .inner_margin(egui::Margin::symmetric(10, 7))
+                            .show(ui, |ui| {
+                                ui.horizontal(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(truncate_chars(&self.ext_progress_msg, 36))
+                                            .size(10.8)
+                                            .color(if is_err { p.error } else { p.ink }),
+                                    );
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        if ui.small_button("×").clicked() {
+                                            dismiss_prog = true;
+                                        }
+                                        let pct_lbl = if is_done {
+                                            "Done".to_string()
+                                        } else if is_err {
+                                            "Err".to_string()
+                                        } else {
+                                            format!("{}%", self.ext_progress_pct)
+                                        };
+                                        ui.label(egui::RichText::new(pct_lbl).size(10.0).color(p.ink_muted));
+                                    });
+                                });
+                                let bw = ui.available_width();
+                                let (tr, _) = ui.allocate_exact_size(egui::vec2(bw, 4.5), egui::Sense::hover());
+                                ui.painter().rect_filled(tr, 2.5, p.border);
+                                let frac = (self.ext_progress_pct as f32 / 100.0).clamp(0.08, 1.0);
+                                let fill_col = if is_err {
+                                    p.error
+                                } else if is_done {
+                                    egui::Color32::from_rgb(0x16, 0xA3, 0x4A)
+                                } else {
+                                    p.accent
+                                };
+                                ui.painter().rect_filled(
+                                    egui::Rect::from_min_size(tr.min, egui::vec2(bw * frac, tr.height())),
+                                    2.5,
+                                    fill_col,
+                                );
+                            });
+                    }
+
+                    if self.extensions_dirty {
+                        ui.add_space(6.0);
+                        if widgets::vane_accent_pill_button(ui, pop_ctx, "Reload Active Tab to Apply", true, p).clicked() {
+                            do_reload = true;
+                        }
+                    }
+                    ui.add_space(8.0);
+
+                    let list_h = (ui.available_height() - 48.0).max(110.0);
+                    egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
+                        if ordered.is_empty() && self.extension_errors.is_empty() {
+                            ui.add_space(18.0);
+                            ui.vertical_centered(|ui| {
                                 ui.label(
-                                    egui::RichText::new(
-                                        "No unpacked extensions found inside extensions/.",
-                                    )
+                                    egui::RichText::new(if q.is_empty() {
+                                        "No extensions installed yet."
+                                    } else {
+                                        "No extensions match your search."
+                                    })
+                                    .size(12.2)
                                     .color(p.ink_muted),
                                 );
+                            });
+                        }
+                        for &(idx, is_pinned) in &ordered {
+                            let ext = &self.extensions[idx];
+                            let is_ubol = ext.id.to_ascii_lowercase().contains("ublock")
+                                || ext.manifest.name.to_ascii_lowercase().contains("ublock");
+                            // Lazy-decode raster icon texture once per rescan
+                            if !self.ext_icon_textures.contains_key(&ext.id) {
+                                if let Some(ip) = ext.icon_path() {
+                                    if let Some(tex) = decode_ext_icon_texture(pop_ctx, &ext.id, &ip) {
+                                        self.ext_icon_textures.insert(ext.id.clone(), tex);
+                                    }
+                                }
                             }
-                            for ext in &self.extensions {
-                                egui::Frame::new()
-                                    .fill(p.surface)
-                                    .stroke(egui::Stroke::new(1.0_f32, p.border))
-                                    .corner_radius(egui::CornerRadius::same(10))
-                                    .inner_margin(egui::Margin::same(10))
-                                    .show(ui, |ui| {
-                                        ui.horizontal(|ui| {
-                                            let mut enabled = ext.enabled;
-                                            if ui.checkbox(&mut enabled, "").changed() {
+                            let icon_tex = self.ext_icon_textures.get(&ext.id);
+                            egui::Frame::new()
+                                .fill(p.surface)
+                                .stroke(egui::Stroke::new(
+                                    1.0_f32,
+                                    if is_pinned {
+                                        lerp_color(p.border, p.accent, 0.42)
+                                    } else {
+                                        p.border
+                                    },
+                                ))
+                                .corner_radius(egui::CornerRadius::same(12))
+                                .inner_margin(egui::Margin::symmetric(10, 9))
+                                .show(ui, |ui| {
+                                    ui.horizontal(|ui| {
+                                        let (ic_r, _) = ui.allocate_exact_size(
+                                            egui::vec2(30.0, 30.0),
+                                            egui::Sense::hover(),
+                                        );
+                                        if let Some(tex) = icon_tex {
+                                            ui.painter().image(
+                                                tex.id(),
+                                                ic_r,
+                                                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                                egui::Color32::WHITE,
+                                            );
+                                        } else {
+                                            ui.painter().rect_filled(ic_r, 8.0, p.accent_soft);
+                                            let initial = ext
+                                                .manifest
+                                                .name
+                                                .chars()
+                                                .next()
+                                                .unwrap_or('E')
+                                                .to_ascii_uppercase()
+                                                .to_string();
+                                            ui.painter().text(
+                                                ic_r.center(),
+                                                egui::Align2::CENTER_CENTER,
+                                                initial,
+                                                egui::FontId::proportional(13.5),
+                                                p.accent,
+                                            );
+                                        }
+                                        ui.add_space(2.0);
+                                        let text_w = (ui.available_width() - 96.0).max(80.0);
+                                        ui.vertical(|ui| {
+                                            ui.set_max_width(text_w);
+                                            ui.label(
+                                                egui::RichText::new(truncate_chars(&ext.manifest.name, 26))
+                                                    .size(12.6)
+                                                    .strong()
+                                                    .color(if ext.enabled { p.ink } else { p.ink_muted }),
+                                            );
+                                            let meta_tail = if is_ubol {
+                                                "Official".to_string()
+                                            } else {
+                                                format!("MV{}", ext.manifest.manifest_version)
+                                            };
+                                            ui.label(
+                                                egui::RichText::new(format!("v{} · {}", ext.manifest.version, meta_tail))
+                                                    .size(10.4)
+                                                    .color(p.ink_muted),
+                                            );
+                                        });
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            ui.spacing_mut().item_spacing.x = 5.0;
+                                            let mut en = ext.enabled;
+                                            if safari_toggle(ui, pop_ctx, egui::Id::new(("pop_ext_sw", &ext.id)), &mut en, p) {
                                                 toggle_ext_id = Some(ext.id.clone());
                                             }
-                                            ui.vertical(|ui| {
-                                                ui.label(
-                                                    egui::RichText::new(&ext.manifest.name).strong(),
-                                                );
-                                                ui.label(
-                                                    egui::RichText::new(format!(
-                                                        "MV{} | v{}",
-                                                        ext.manifest.manifest_version,
-                                                        ext.manifest.version
-                                                    ))
-                                                    .size(11.0)
-                                                    .color(p.ink_muted),
-                                                );
-                                            });
+                                            let pin_lbl = if is_pinned { "Unpin" } else { "Pin" };
+                                            if widgets::vane_chip_button(ui, pop_ctx, pin_lbl, is_pinned, p).clicked() {
+                                                pin_ext_id = Some(ext.id.clone());
+                                            }
+                                            if is_ubol && widgets::vane_chip_button(ui, pop_ctx, "Dash", false, p).clicked() {
+                                                open_ubol_dash = true;
+                                            }
                                         });
                                     });
-                                ui.add_space(6.0);
-                            }
-                            for err in &self.extension_errors {
-                                ui.label(
-                                    egui::RichText::new(format!("{}: {}", err.folder, err.message))
-                                        .size(11.5)
-                                        .color(p.error),
-                                );
-                            }
-                        });
+                                });
+                            ui.add_space(6.0);
+                        }
+                        for err in &self.extension_errors {
+                            ui.label(
+                                egui::RichText::new(format!("{}: {}", err.folder, err.message))
+                                    .size(11.0)
+                                    .color(p.error),
+                            );
+                        }
+                    });
 
-                        ui.add_space(6.0);
-                        ui.horizontal(|ui| {
-                            if ui.button("Manage in Tab").clicked() {
-                                manage_in_tab = true;
-                            }
-                            if ui.button("Check Updates").clicked() {
-                                let ver = self
-                                    .ublock_extension_index()
-                                    .map(|i| self.extensions[i].manifest.version.clone())
-                                    .unwrap_or_default();
-                                self.adblock_status.message = "Checking...".to_string();
-                                self.adblock_checker.check(ver);
-                            }
-                        });
-                        ui.add_space(2.0);
-                        ui.label(
-                            egui::RichText::new(&self.adblock_status.message)
-                                .size(10.8)
-                                .color(if self.adblock_status.update_available {
-                                    p.warning
-                                } else {
-                                    p.ink_muted
-                                }),
-                        );
+                    ui.add_space(8.0);
+                    // Footer dock: Manage Extensions | Update | Web Store
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = 6.0;
+                        if widgets::vane_accent_pill_button(ui, pop_ctx, "Manage Extensions", true, p).clicked() {
+                            manage_in_tab = true;
+                        }
+                        if widgets::vane_chip_button(ui, pop_ctx, "Update", false, p).clicked() {
+                            do_update_all = true;
+                        }
+                        if widgets::vane_chip_button(ui, pop_ctx, "Web Store", false, p).clicked() {
+                            open_webstore = true;
+                        }
                     });
                 });
         });
 
+        if dismiss_prog {
+            self.ext_progress_state.clear();
+            self.ext_progress_pct = 0;
+            self.ext_progress_msg.clear();
+        }
         if close_pop {
             self.plugins_popover_open = false;
         }
@@ -9499,6 +9750,65 @@ impl VaneApp {
         }
         if let Some(id) = toggle_ext_id {
             self.toggle_extension_by_id(&id);
+        }
+        if let Some(pid) = pin_ext_id {
+            if let Some(pos) = self
+                .state
+                .pinned_extension_ids
+                .iter()
+                .position(|x| x.eq_ignore_ascii_case(&pid))
+            {
+                self.state.pinned_extension_ids.remove(pos);
+            } else {
+                self.state.pinned_extension_ids.push(pid);
+            }
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if open_ubol_dash {
+            self.plugins_popover_open = false;
+            if let Some(dash_url) = self.engine.discover_ubol_dashboard_url() {
+                let id = self.open_new_tab(&dash_url, true);
+                self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+            } else {
+                self.set_notice(
+                    "Visit any web page first to wake uBlock Origin Lite, then open its dashboard.",
+                    false,
+                );
+            }
+        }
+        if do_update_all {
+            let ver = self
+                .ublock_extension_index()
+                .map(|i| self.extensions[i].manifest.version.clone())
+                .unwrap_or_else(|| "0.0.0".to_string());
+            self.adblock_checker
+                .check_with_auto(ver, true, self.extensions_dir.clone());
+            let mut ids = vec![vane_engine::UBLOCK_LITE_CWS_ID.to_string()];
+            for ext in &self.extensions {
+                if let Some(cid) = ext.cws_id() {
+                    if !ids.iter().any(|x| x.eq_ignore_ascii_case(&cid)) {
+                        ids.push(cid);
+                    }
+                }
+            }
+            self.ext_check_total = ids.len();
+            self.ext_check_done = 0;
+            self.ext_check_ok = 0;
+            self.ext_check_fail = 0;
+            for id in &ids {
+                let _ = self.cws_installer.install(id, None);
+            }
+            self.push_ext_progress(
+                "working",
+                14,
+                &format!("Checking {} extension(s) for updates...", ids.len()),
+            );
+        }
+        if open_webstore {
+            self.plugins_popover_open = false;
+            let id = self.open_new_tab("https://chromewebstore.google.com/", true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
         }
         if manage_in_tab {
             self.plugins_popover_open = false;
@@ -15016,6 +15326,58 @@ fn draw_acoustics_visualizer(
         egui::FontId::proportional(9.8),
         egui::Color32::from_rgba_unmultiplied(226, 232, 240, 220),
     );
+}
+
+fn encode_bytes_base64(input: &[u8]) -> String {
+    const TBL: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TBL[((n >> 18) & 63) as usize] as char);
+        out.push(TBL[((n >> 12) & 63) as usize] as char);
+        out.push(if chunk.len() > 1 { TBL[((n >> 6) & 63) as usize] as char } else { '=' });
+        out.push(if chunk.len() > 2 { TBL[(n & 63) as usize] as char } else { '=' });
+    }
+    out
+}
+
+fn build_ext_icon_data_uris(extensions: &[vane_core::LoadedExtension]) -> HashMap<String, String> {
+    let mut map = HashMap::new();
+    for ext in extensions {
+        let Some(path) = ext.icon_path() else {
+            continue;
+        };
+        let ext_lower = path
+            .extension()
+            .and_then(|e| e.to_str())
+            .unwrap_or("")
+            .to_ascii_lowercase();
+        let uri = if ext_lower == "svg" {
+            std::fs::read(&path)
+                .ok()
+                .filter(|b| !b.is_empty() && b.len() <= 512 * 1024)
+                .map(|b| format!("data:image/svg+xml;base64,{}", encode_bytes_base64(&b)))
+        } else {
+            encode_image_as_data_uri(&path)
+        };
+        if let Some(u) = uri {
+            map.insert(ext.id.clone(), u);
+        }
+    }
+    map
+}
+
+fn decode_ext_icon_texture(
+    ctx: &egui::Context,
+    ext_id: &str,
+    path: &std::path::Path,
+) -> Option<egui::TextureHandle> {
+    let (w, h, rgba) = decode_icon_png_rgba(path)?;
+    let color = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+    Some(ctx.load_texture(format!("ext_icon_{ext_id}"), color, egui::TextureOptions::LINEAR))
 }
 
 fn main() -> eframe::Result<()> {

@@ -1,4 +1,22 @@
 #[derive(Debug, Clone)]
+pub struct ExtensionCardData {
+    pub id: String,
+    pub cws_id: String,
+    pub name: String,
+    pub version: String,
+    pub mv_label: String,
+    pub description: String,
+    pub enabled: bool,
+    pub pinned: bool,
+    pub patterns: String,
+    pub permissions: String,
+    pub icon_data_uri: String,
+    pub folder_path: String,
+    pub has_service_worker: bool,
+    pub has_dashboard: bool,
+}
+
+#[derive(Debug, Clone)]
 pub struct InternalPageData {
     pub dark_mode: bool,
     pub accent_name: String,
@@ -34,8 +52,9 @@ pub struct InternalPageData {
     pub tab_count: usize,
     pub suspended_count: usize,
     pub bookmarks: Vec<(String, String)>,
-    /// `(id, name, version_label, enabled, patterns)`
-    pub extensions: Vec<(String, String, String, bool, String)>,
+    pub extensions: Vec<ExtensionCardData>,
+    pub ext_developer_mode: bool,
+    pub ext_pin_new_to_toolbar: bool,
     /// `(title, url, timestamp_secs)`
     pub history: Vec<(String, String, u64)>,
     /// `(id, filename, url, path, status_label, timestamp_secs, size_bytes)`
@@ -1509,6 +1528,428 @@ button.row:hover {{
 .ext-prog-card.open {{
   display: flex;
 }}
+/* Material-style Vane Extensions Manager */
+.ext-shell {{
+  width: 100%;
+  min-height: 100vh;
+  background: var(--canvas);
+  color: var(--ink);
+}}
+.ext-topbar {{
+  position: sticky;
+  top: 0;
+  z-index: 25;
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr) auto;
+  align-items: center;
+  gap: 16px;
+  padding: 12px 24px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--border);
+}}
+.ext-brand {{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 19px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+}}
+.ext-search-wrap {{
+  position: relative;
+  max-width: 580px;
+  width: 100%;
+}}
+.ext-search-wrap svg {{
+  position: absolute;
+  left: 14px;
+  top: 50%;
+  transform: translateY(-50%);
+  color: var(--muted);
+  pointer-events: none;
+}}
+.ext-search {{
+  width: 100%;
+  height: 38px;
+  border-radius: 999px;
+  border: 1.5px solid transparent;
+  background: rgba(118, 118, 128, 0.12);
+  color: var(--ink);
+  font-size: 13.5px;
+  padding: 0 16px 0 40px;
+  outline: none;
+  transition: background 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}}
+.ext-search:focus {{
+  background: var(--surface);
+  border-color: var(--accent);
+  box-shadow: 0 0 0 3px var(--accent-soft);
+}}
+.ext-sw-label {{
+  display: inline-flex;
+  align-items: center;
+  gap: 10px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--ink);
+  cursor: pointer;
+  white-space: nowrap;
+  user-select: none;
+}}
+.vane-sw {{
+  position: relative;
+  width: 38px;
+  height: 22px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: rgba(118, 118, 128, 0.28);
+  padding: 0;
+  cursor: pointer;
+  flex-shrink: 0;
+  transition: background 150ms ease, border-color 150ms ease;
+}}
+.vane-sw::after {{
+  content: "";
+  position: absolute;
+  top: 2px;
+  left: 2px;
+  width: 16px;
+  height: 16px;
+  border-radius: 999px;
+  background: rgb(255, 255, 255);
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.24);
+  transition: transform 150ms cubic-bezier(0.2, 0.8, 0.2, 1);
+}}
+.vane-sw.on {{
+  background: var(--accent);
+  border-color: var(--accent);
+}}
+.vane-sw.on::after {{
+  transform: translateX(16px);
+}}
+.ext-devbar {{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+  padding: 10px 24px;
+  background: var(--canvas);
+  border-bottom: 1px solid var(--border);
+}}
+.ext-pill-btn {{
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  height: 32px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.6px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: background 120ms ease, border-color 120ms ease;
+}}
+.ext-pill-btn:hover {{
+  background: var(--accent-soft);
+  border-color: var(--accent);
+}}
+.ext-pill-btn.solid {{
+  background: var(--accent);
+  color: var(--accent-on);
+  border-color: var(--accent);
+}}
+.ext-pill-btn.danger {{
+  color: var(--err);
+}}
+.ext-pill-btn.danger:hover {{
+  background: rgba(220, 38, 38, 0.10);
+  border-color: var(--err);
+}}
+.ext-body {{
+  display: grid;
+  grid-template-columns: 228px minmax(0, 1fr);
+  gap: 24px;
+  max-width: 1260px;
+  margin: 0 auto;
+  padding: 20px 24px 48px;
+}}
+@media (max-width: 820px) {{
+  .ext-topbar {{ grid-template-columns: 1fr auto; }}
+  .ext-search-wrap {{ grid-column: 1 / -1; order: 3; max-width: none; }}
+  .ext-body {{ grid-template-columns: 1fr; }}
+}}
+.ext-rail {{
+  display: flex;
+  flex-direction: column;
+  gap: 4px;
+}}
+.ext-nav-btn {{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  width: 100%;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--ink);
+  font-size: 13.2px;
+  font-weight: 500;
+  padding: 9px 14px;
+  text-align: left;
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}}
+.ext-nav-btn:hover {{
+  background: rgba(118, 118, 128, 0.10);
+}}
+.ext-nav-btn.active {{
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}}
+.ext-rail-sep {{
+  height: 1px;
+  background: var(--border);
+  margin: 12px 6px;
+}}
+.ext-store-callout {{
+  border-radius: 14px;
+  border: 1px solid var(--border);
+  background: var(--surface);
+  padding: 13px 14px;
+  font-size: 12px;
+  color: var(--muted);
+  line-height: 1.45;
+}}
+.ext-store-callout button {{
+  margin-top: 8px;
+  padding: 0;
+  border: none;
+  background: transparent;
+  color: var(--accent);
+  font-size: 12.2px;
+  font-weight: 600;
+  cursor: pointer;
+}}
+.ext-section-head {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+  margin-bottom: 14px;
+}}
+.ext-section-title {{
+  font-size: 16.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+  margin: 0;
+}}
+.ext-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 14px;
+}}
+@media (max-width: 900px) {{
+  .ext-grid {{ grid-template-columns: 1fr; }}
+}}
+.ext-card {{
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  gap: 12px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 16px;
+  padding: 16px 18px 14px;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.05);
+  transition: border-color 140ms ease, box-shadow 140ms ease;
+}}
+.ext-card:hover {{
+  border-color: rgba(118, 118, 128, 0.45);
+  box-shadow: 0 4px 12px rgba(0, 0, 0, 0.07);
+}}
+.ext-card.disabled {{
+  opacity: 0.78;
+}}
+.ext-card-top {{
+  display: flex;
+  align-items: flex-start;
+  gap: 14px;
+  min-width: 0;
+}}
+.ext-icon {{
+  width: 40px;
+  height: 40px;
+  border-radius: 10px;
+  background: var(--accent-soft);
+  color: var(--accent);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  font-size: 16px;
+  font-weight: 700;
+  flex-shrink: 0;
+  overflow: hidden;
+}}
+.ext-icon img {{
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}}
+.ext-card-info {{
+  flex: 1;
+  min-width: 0;
+}}
+.ext-card-head {{
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  min-width: 0;
+}}
+.ext-card-name {{
+  font-size: 14px;
+  font-weight: 600;
+  color: var(--ink);
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
+  margin: 0;
+}}
+.ext-card-ver {{
+  font-size: 11.8px;
+  color: var(--muted);
+  white-space: nowrap;
+  flex-shrink: 0;
+}}
+.ext-card-desc {{
+  margin: 4px 0 0;
+  font-size: 12.2px;
+  line-height: 1.42;
+  color: var(--muted);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}}
+.ext-dev-meta {{
+  margin-top: 8px;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+  font-size: 11.3px;
+  color: var(--muted);
+  word-break: break-all;
+}}
+.ext-meta-links {{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  flex-wrap: wrap;
+  margin-top: 2px;
+}}
+.ext-link-btn {{
+  border: none;
+  background: transparent;
+  padding: 0;
+  color: var(--accent);
+  font-size: 11.5px;
+  font-weight: 500;
+  cursor: pointer;
+  text-decoration: underline;
+}}
+.ext-card-foot {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  padding-top: 10px;
+  border-top: 1px solid rgba(118, 118, 128, 0.14);
+}}
+.ext-pin-btn {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  border: 1px solid transparent;
+  background: transparent;
+  color: var(--muted);
+  cursor: pointer;
+  transition: background 120ms ease, color 120ms ease;
+}}
+.ext-pin-btn:hover {{
+  background: rgba(118, 118, 128, 0.14);
+  color: var(--ink);
+}}
+.ext-pin-btn.active {{
+  background: var(--accent-soft);
+  color: var(--accent);
+}}
+.ext-drawer {{
+  display: none;
+  margin-bottom: 16px;
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 16px;
+}}
+.ext-drawer.open {{
+  display: block;
+}}
+.ext-view-pane {{
+  display: none;
+}}
+.ext-view-pane.active {{
+  display: block;
+}}
+.ext-modal-back {{
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(10, 14, 22, 0.46);
+  align-items: center;
+  justify-content: center;
+  padding: 20px;
+}}
+.ext-modal-back.open {{
+  display: flex;
+}}
+.ext-modal {{
+  width: min(560px, 94vw);
+  max-height: 86vh;
+  overflow-y: auto;
+  background: var(--surface);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 18px;
+  padding: 20px 22px;
+  box-shadow: 0 20px 54px rgba(0, 0, 0, 0.28);
+}}
+.ext-detail-row {{
+  display: flex;
+  flex-direction: column;
+  gap: 2px;
+  padding: 9px 0;
+  border-top: 1px solid rgba(118, 118, 128, 0.14);
+}}
+.ext-detail-lbl {{
+  font-size: 11px;
+  font-weight: 600;
+  color: var(--muted);
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+}}
+.ext-detail-val {{
+  font-size: 12.6px;
+  color: var(--ink);
+  word-break: break-word;
+}}
 .ext-prog-head {{
   display: flex; align-items: center; justify-content: space-between; gap: 10px;
   font-size: 12.5px; font-weight: 500;
@@ -2529,6 +2970,113 @@ button.row:hover {{
     }}
     renderNewsPage();
   }}
+  // Revamped Extensions Manager: search, rail tabs, CWS drawer & Details modal
+  const extSearch = document.getElementById("vane-ext-search");
+  if (extSearch) {{
+    extSearch.addEventListener("input", function() {{
+      const q = extSearch.value.trim().toLowerCase();
+      document.querySelectorAll(".ext-card, .cws-card").forEach(function(card) {{
+        const hay = (card.getAttribute("data-search") || card.textContent || "").toLowerCase();
+        card.style.display = !q || hay.includes(q) ? "" : "none";
+      }});
+    }});
+  }}
+  document.querySelectorAll("[data-ext-view]").forEach(function(btn) {{
+    btn.addEventListener("click", function() {{
+      const target = btn.getAttribute("data-ext-view");
+      document.querySelectorAll("[data-ext-view]").forEach(function(b) {{
+        b.classList.toggle("active", b === btn);
+      }});
+      document.querySelectorAll(".ext-view-pane").forEach(function(p) {{
+        p.classList.toggle("active", p.id === "ext-view-" + target);
+      }});
+    }});
+  }});
+  const drawerBtn = document.getElementById("btn-ext-install-drawer");
+  const cwsDrawer = document.getElementById("vane-cws-drawer");
+  if (drawerBtn && cwsDrawer) {{
+    drawerBtn.addEventListener("click", function() {{
+      cwsDrawer.classList.toggle("open");
+      if (cwsDrawer.classList.contains("open")) {{
+        const inp = document.getElementById("vane-cws-input");
+        if (inp) inp.focus();
+      }}
+    }});
+  }}
+  const extModal = document.getElementById("vane-ext-details-modal");
+  if (extModal) {{
+    const mName = document.getElementById("ext-m-name");
+    const mVer = document.getElementById("ext-m-ver");
+    const mDesc = document.getElementById("ext-m-desc");
+    const mId = document.getElementById("ext-m-id");
+    const mMv = document.getElementById("ext-m-mv");
+    const mPath = document.getElementById("ext-m-path");
+    const mPerms = document.getElementById("ext-m-perms");
+    const mHosts = document.getElementById("ext-m-hosts");
+    const mIcon = document.getElementById("ext-m-icon");
+    const mToggle = document.getElementById("ext-m-toggle");
+    const mPin = document.getElementById("ext-m-pin");
+    const mUpdate = document.getElementById("ext-m-update");
+    const mDash = document.getElementById("ext-m-dash");
+    const mRemove = document.getElementById("ext-m-remove");
+    function closeModal() {{ extModal.classList.remove("open"); }}
+    document.querySelectorAll("[data-ext-details]").forEach(function(btn) {{
+      btn.addEventListener("click", function() {{
+        const id = btn.getAttribute("data-id") || "";
+        const enabled = btn.getAttribute("data-enabled") === "1";
+        const pinned = btn.getAttribute("data-pinned") === "1";
+        const hasDash = btn.getAttribute("data-dash") === "1";
+        const iconUri = btn.getAttribute("data-icon") || "";
+        const nm = btn.getAttribute("data-name") || id;
+        if (mName) mName.textContent = nm;
+        if (mVer) mVer.textContent = "Version " + (btn.getAttribute("data-ver") || "0.0.0");
+        if (mDesc) mDesc.textContent = btn.getAttribute("data-desc") || "No description provided.";
+        if (mId) mId.textContent = btn.getAttribute("data-cws-id") || id;
+        if (mMv) mMv.textContent = btn.getAttribute("data-mv") || "MV3";
+        if (mPath) mPath.textContent = btn.getAttribute("data-path") || "";
+        if (mPerms) mPerms.textContent = btn.getAttribute("data-perms") || "Standard extension permissions";
+        if (mHosts) mHosts.textContent = btn.getAttribute("data-hosts") || "All matching pages";
+        if (mIcon) {{
+          mIcon.innerHTML = "";
+          if (iconUri) {{
+            const im = document.createElement("img");
+            im.src = iconUri;
+            im.alt = "";
+            mIcon.appendChild(im);
+          }} else {{
+            mIcon.textContent = nm.trim().charAt(0).toUpperCase() || "E";
+          }}
+        }}
+        if (mToggle) {{
+          mToggle.textContent = enabled ? "Disable" : "Enable";
+          mToggle.onclick = function() {{ post("vane_cmd:ext_toggle:" + id); closeModal(); }};
+        }}
+        if (mPin) {{
+          mPin.textContent = pinned ? "Unpin" : "Pin to Toolbar";
+          mPin.onclick = function() {{ post("vane_cmd:ext_pin:" + id); closeModal(); }};
+        }}
+        if (mUpdate) {{
+          mUpdate.onclick = function() {{
+            if (window.__vaneExtProgress) window.__vaneExtProgress("working", 22, "Updating " + nm + "...");
+            post("vane_cmd:ext_update:" + id);
+            closeModal();
+          }};
+        }}
+        if (mDash) {{
+          mDash.style.display = hasDash ? "inline-flex" : "none";
+          mDash.onclick = function() {{ post("vane_cmd:open_ubol_dashboard"); closeModal(); }};
+        }}
+        if (mRemove) {{
+          mRemove.onclick = function() {{ post("vane_cmd:ext_remove:" + id); closeModal(); }};
+        }}
+        extModal.classList.add("open");
+      }});
+    }});
+    const mClose = document.getElementById("ext-m-close");
+    if (mClose) mClose.addEventListener("click", closeModal);
+    extModal.addEventListener("click", function(ev) {{ if (ev.target === extModal) closeModal(); }});
+    document.addEventListener("keydown", function(ev) {{ if (ev.key === "Escape") closeModal(); }});
+  }}
   applyHistoryGrouping();
   applyDownloadFilter();
 }})();
@@ -3309,54 +3857,124 @@ fn build_downloads(data: &InternalPageData) -> (String, String) {
 }
 
 fn build_extensions(data: &InternalPageData) -> (String, String) {
-    let mut rows_html = String::new();
+    let dev_mode = data.ext_developer_mode;
+    let pin_new = data.ext_pin_new_to_toolbar;
+    let mut cards_html = String::new();
     if data.extensions.is_empty() {
-        rows_html.push_str(
-            r#"<div class="empty">No extensions installed yet. Install directly from the Chrome Web Store below or drop an unpacked folder into extensions/.</div>"#,
+        cards_html.push_str(
+            r#"<div class="empty" style="grid-column:1 / -1;">No extensions installed yet. Open Web Store Catalog or click Install URL / ID above to add Chrome extensions directly into Vane.</div>"#,
         );
     } else {
-        for (id, name, ver, enabled, patterns) in &data.extensions {
-            let toggle_label = if *enabled { "Disable" } else { "Enable" };
-            let badge = if *enabled {
-                r#"<span class="badge on">Enabled</span>"#
+        for ext in &data.extensions {
+            let icon_inner = if !ext.icon_data_uri.is_empty() {
+                format!(r#"<img src="{}" alt="">"#, html_escape(&ext.icon_data_uri))
             } else {
-                r#"<span class="badge off">Disabled</span>"#
+                let ch = ext.name.chars().next().unwrap_or('E').to_ascii_uppercase();
+                html_escape(&ch.to_string())
             };
-            let upd_btn = format!(
-                r#"<button type="button" class="btn-ghost" data-cmd="ext_update:{}">Update</button>"#,
-                html_escape(id)
-            );
-            let rm_btn = format!(
-                r#"<button type="button" class="btn-ghost" style="color:var(--err);" data-cmd="ext_remove:{}">Remove</button>"#,
-                html_escape(id)
-            );
-            let pat_text = if patterns.is_empty() {
-                "Chrome MV3/MV2 extension".to_string()
+            let desc = if ext.description.trim().is_empty() {
+                "Chrome-compatible browser extension running in Vane."
             } else {
-                format!("Matches: {}", html_escape(patterns))
+                ext.description.trim()
             };
-            let is_ubol = id.to_ascii_lowercase().contains("ublock") || name.to_ascii_lowercase().contains("ublock");
-            let ubol_btns = if is_ubol {
-                r#"<button type="button" class="btn-primary" data-cmd="open_ubol_dashboard">Dashboard</button><button type="button" class="btn-ghost" data-cmd="adblock_install_update">Update uBOL</button>"#
+            let display_id = if !ext.cws_id.is_empty() {
+                ext.cws_id.as_str()
             } else {
-                ""
+                ext.id.as_str()
             };
-            rows_html.push_str(&format!(
-                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} · {}</p></div><div class="controls-row">{badge}{ubol_btns}{upd_btn}<button type="button" class="btn-ghost" data-cmd="ext_toggle:{}">{toggle_label}</button>{rm_btn}</div></div>"#,
-                html_escape(name),
-                html_escape(ver),
-                pat_text,
-                html_escape(id)
+            let is_ubol = ext.id.to_ascii_lowercase().contains("ublock")
+                || ext.name.to_ascii_lowercase().contains("ublock");
+            let dev_meta = if dev_mode {
+                let sw_line = if ext.has_service_worker {
+                    format!(
+                        r#"<span>Inspect views: <button type="button" class="ext-link-btn" data-cmd="devtools">service worker ({})</button></span>"#,
+                        if ext.enabled { "Active" } else { "Inactive" }
+                    )
+                } else {
+                    String::new()
+                };
+                let dash_link = if is_ubol {
+                    r#"<button type="button" class="ext-link-btn" data-cmd="open_ubol_dashboard">Dashboard &#8599;</button><button type="button" class="ext-link-btn" data-cmd="adblock_install_update">Update uBOL</button>"#
+                } else {
+                    ""
+                };
+                let upd_link = format!(
+                    r#"<button type="button" class="ext-link-btn" data-cmd="ext_update:{}">Update</button>"#,
+                    html_escape(&ext.id)
+                );
+                format!(
+                    r#"<div class="ext-dev-meta"><span>ID: {}</span>{sw_line}<div class="ext-meta-links">{dash_link}{upd_link}</div></div>"#,
+                    html_escape(display_id)
+                )
+            } else if is_ubol {
+                r#"<div class="ext-dev-meta"><div class="ext-meta-links"><button type="button" class="ext-link-btn" data-cmd="open_ubol_dashboard">Dashboard &#8599;</button><button type="button" class="ext-link-btn" data-cmd="adblock_install_update">Update uBOL</button></div></div>"#.to_string()
+            } else {
+                String::new()
+            };
+            let card_cls = if ext.enabled { "ext-card" } else { "ext-card disabled" };
+            let sw_cls = if ext.enabled { "vane-sw on" } else { "vane-sw" };
+            let pin_cls = if ext.pinned { "ext-pin-btn active" } else { "ext-pin-btn" };
+            let pin_title = if ext.pinned { "Unpin from Plugins menu" } else { "Pin to Plugins menu" };
+            let search_hay = html_escape(&format!("{} {} {} {}", ext.name, desc, display_id, ext.id));
+            cards_html.push_str(&format!(
+                r#"<article class="{card_cls}" data-search="{search_hay}">
+  <div class="ext-card-top">
+    <span class="ext-icon">{icon_inner}</span>
+    <div class="ext-card-info">
+      <div class="ext-card-head">
+        <h3 class="ext-card-name">{}</h3>
+        <span class="ext-card-ver">{}</span>
+      </div>
+      <p class="ext-card-desc">{}</p>
+      {dev_meta}
+    </div>
+  </div>
+  <div class="ext-card-foot">
+    <div class="controls-row" style="gap:7px;">
+      <button type="button" class="ext-pill-btn" data-ext-details="1" data-id="{}" data-cws-id="{}" data-name="{}" data-ver="{}" data-mv="{}" data-desc="{}" data-path="{}" data-perms="{}" data-hosts="{}" data-icon="{}" data-enabled="{}" data-pinned="{}" data-dash="{}">Details</button>
+      <button type="button" class="ext-pill-btn danger" data-cmd="ext_remove:{}">Remove</button>
+    </div>
+    <div class="controls-row" style="gap:8px;">
+      <button type="button" class="{pin_cls}" data-cmd="ext_pin:{}" title="{pin_title}" aria-label="{pin_title}">
+        <svg width="14" height="14" viewBox="0 0 24 24" fill="{}" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M12 17v5M9 4h6l-1 6 3 3H7l3-3-1-6z"/></svg>
+      </button>
+      <button type="button" class="{sw_cls}" data-cmd="ext_toggle:{}" aria-label="Toggle {}" title="{}"></button>
+    </div>
+  </div>
+</article>"#,
+                html_escape(&ext.name),
+                html_escape(&ext.version),
+                html_escape(desc),
+                html_escape(&ext.id),
+                html_escape(display_id),
+                html_escape(&ext.name),
+                html_escape(&ext.version),
+                html_escape(&ext.mv_label),
+                html_escape(desc),
+                html_escape(&ext.folder_path),
+                html_escape(&ext.permissions),
+                html_escape(&ext.patterns),
+                html_escape(&ext.icon_data_uri),
+                if ext.enabled { "1" } else { "0" },
+                if ext.pinned { "1" } else { "0" },
+                if is_ubol || ext.has_dashboard { "1" } else { "0" },
+                html_escape(&ext.id),
+                html_escape(&ext.id),
+                if ext.pinned { "currentColor" } else { "none" },
+                html_escape(&ext.id),
+                html_escape(&ext.name),
+                if ext.enabled { "Disable extension" } else { "Enable extension" },
             ));
         }
     }
 
     let mut catalog_html = String::from(r#"<div class="cws-grid">"#);
     for feat in crate::cws::CWS_FEATURED_EXTENSIONS {
-        let installed = data.extensions.iter().any(|(id, name, _, _, _)| {
-            id.eq_ignore_ascii_case(feat.folder_name)
-                || id.eq_ignore_ascii_case(feat.id)
-                || name.eq_ignore_ascii_case(feat.name)
+        let installed = data.extensions.iter().any(|ext| {
+            ext.id.eq_ignore_ascii_case(feat.folder_name)
+                || ext.id.eq_ignore_ascii_case(feat.id)
+                || ext.cws_id.eq_ignore_ascii_case(feat.id)
+                || ext.name.eq_ignore_ascii_case(feat.name)
         });
         let official_badge = if feat.is_official {
             r#"<span class="badge on">Official</span>"#
@@ -3364,8 +3982,9 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
             r#"<span class="badge">Store</span>"#
         };
         let btn_lbl = if installed { "Update" } else { "Install" };
+        let cat_hay = html_escape(&format!("{} {} {}", feat.name, feat.summary, feat.category));
         catalog_html.push_str(&format!(
-            r#"<div class="cws-card"><div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;"><strong style="font-size:13.5px;">{}</strong>{official_badge}</div><p class="row-sub" style="margin:0;">{}</p></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="font-size:11px;color:var(--muted);">{}</span><button type="button" class="btn-primary" data-cmd="cws_install:{}">{btn_lbl}</button></div></div>"#,
+            r#"<div class="cws-card" data-search="{cat_hay}"><div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;margin-bottom:6px;"><strong style="font-size:13.5px;">{}</strong>{official_badge}</div><p class="row-sub" style="margin:0;">{}</p></div><div style="display:flex;justify-content:space-between;align-items:center;gap:8px;"><span style="font-size:11px;color:var(--muted);">{}</span><button type="button" class="btn-primary" data-cmd="cws_install:{}">{btn_lbl}</button></div></div>"#,
             html_escape(feat.name),
             html_escape(feat.summary),
             html_escape(feat.category),
@@ -3396,57 +4015,141 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
     } else {
         html_escape(&data.ext_progress_msg)
     };
+    let dev_sw_cls = if dev_mode { "vane-sw on" } else { "vane-sw" };
+    let pin_new_sw_cls = if pin_new { "vane-sw on" } else { "vane-sw" };
+    let devbar_html = if dev_mode {
+        r#"<div class="ext-devbar">
+  <button type="button" class="ext-pill-btn" data-cmd="ext_load_unpacked">Load unpacked</button>
+  <button type="button" class="ext-pill-btn" id="btn-ext-install-drawer">Install URL / ID</button>
+  <button type="button" class="ext-pill-btn" id="btn-check-ext-upd" data-cmd="ext_check_updates">Update</button>
+  <button type="button" class="ext-pill-btn" data-cmd="ext_reload_tabs">Reload tabs</button>
+  <button type="button" class="ext-pill-btn" data-cmd="ext_rescan">Rescan</button>
+</div>"#
+    } else {
+        ""
+    };
 
     let body = format!(
-        r#"<main class="page-wrap">
-  <div class="page-head">
-    <div class="page-brand">
+        r#"<div class="ext-shell">
+  <header class="ext-topbar">
+    <div class="ext-brand">
       {}
-      <div>
-        <h1 class="page-title">Extensions</h1>
-        <p class="page-sub">Chrome Web Store catalog &amp; unpacked MV3 extensions</p>
+      <span>Extensions</span>
+    </div>
+    <div class="ext-search-wrap">
+      <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="11" cy="11" r="7"/><path d="M20 20l-3.5-3.5"/></svg>
+      <input id="vane-ext-search" class="ext-search" type="search" placeholder="Search extensions" aria-label="Search extensions">
+    </div>
+    <label class="ext-sw-label">
+      <span>Developer mode</span>
+      <button type="button" class="{dev_sw_cls}" data-cmd="ext_dev_mode_toggle" aria-label="Toggle Developer mode"></button>
+    </label>
+  </header>
+  {devbar_html}
+  <div class="ext-body">
+    <aside class="ext-rail" aria-label="Extensions navigation">
+      <button type="button" class="ext-nav-btn active" data-ext-view="installed">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linejoin="round"><path d="M14 3a2 2 0 0 1 2 2v2h3a2 2 0 0 1 2 2v3h-2a2 2 0 0 0 0 4h2v3a2 2 0 0 1-2 2h-3v-2a2 2 0 0 0-4 0v2H5a2 2 0 0 1-2-2v-3h2a2 2 0 0 0 0-4H3V9a2 2 0 0 1 2-2h3V5a2 2 0 0 1 2-2h4z"/></svg>
+        <span>My extensions</span>
+      </button>
+      <button type="button" class="ext-nav-btn" data-ext-view="catalog">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="4" width="18" height="16" rx="3"/><path d="M3 9h18M9 14h6"/></svg>
+        <span>Web Store Catalog</span>
+      </button>
+      <button type="button" class="ext-nav-btn" data-ext-view="shortcuts">
+        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="2" y="5" width="20" height="14" rx="2.5"/><path d="M6 9h2M10 9h2M14 9h2M18 9h0M6 13h2M10 13h4M16 13h2"/></svg>
+        <span>Keyboard shortcuts</span>
+      </button>
+      <div class="ext-rail-sep"></div>
+      <div class="ext-store-callout">
+        Discover more extensions and themes directly from the Chrome Web Store.
+        <br>
+        <button type="button" data-cmd="open_url:https://chromewebstore.google.com/">Chrome Web Store &#8599;</button>
+      </div>
+      <div class="ext-rail-sep"></div>
+      <div style="display:flex;flex-wrap:wrap;gap:6px;padding:0 4px;">
+        <button type="button" class="ext-pill-btn" style="height:28px;font-size:11.6px;" data-nav="vane://newtab">New Tab</button>
+        <button type="button" class="ext-pill-btn" style="height:28px;font-size:11.6px;" data-nav="vane://settings">Settings</button>
+      </div>
+    </aside>
+    <main class="ext-main">
+      <div id="vane-ext-progress" class="ext-prog-card{prog_open}" data-state="{prog_state}" role="status" aria-live="polite">
+        <div class="ext-prog-head">
+          <span id="vane-ext-prog-msg">{prog_msg}</span>
+          <div style="display:flex;align-items:center;gap:8px;">
+            <span id="vane-ext-prog-pct" style="font-size:11.5px;color:var(--muted);">{prog_pct_label}</span>
+            <button type="button" id="vane-ext-prog-close" class="btn-ghost" style="padding:2px 8px;font-size:11px;">×</button>
+          </div>
+        </div>
+        <div class="ext-prog-track"><div id="vane-ext-prog-fill" class="ext-prog-fill" style="width:{prog_pct}%;background:{prog_fill_bg};"></div></div>
+      </div>
+      <div id="vane-cws-drawer" class="ext-drawer">
+        <p class="row-sub" style="margin:0 0 8px;">Paste any Chrome Web Store URL or 32-character extension ID to download, unpack, and enable it inside Vane.</p>
+        <form id="vane-cws-form" class="inline-form">
+          <input id="vane-cws-input" class="text-input" type="text" placeholder="https://chromewebstore.google.com/detail/... or extension ID" aria-label="Chrome Web Store URL or ID">
+          <button type="submit" class="ext-pill-btn solid">Install</button>
+        </form>
+      </div>
+      <section id="ext-view-installed" class="ext-view-pane active">
+        <div class="ext-section-head">
+          <h2 class="ext-section-title">All Extensions ({})</h2>
+          <label class="ext-sw-label" style="font-size:12.4px;color:var(--muted);">
+            <span>Pin new extensions to Toolbar</span>
+            <button type="button" class="{pin_new_sw_cls}" data-cmd="ext_pin_new_toggle" aria-label="Pin new extensions to Toolbar"></button>
+          </label>
+        </div>
+        <div class="ext-grid">{cards_html}</div>
+      </section>
+      <section id="ext-view-catalog" class="ext-view-pane">
+        <div class="ext-section-head">
+          <h2 class="ext-section-title">Popular Chrome Web Store Catalog</h2>
+          <button type="button" class="ext-pill-btn" data-cmd="open_url:https://chromewebstore.google.com/">Open Web Store &#8599;</button>
+        </div>
+        {catalog_html}
+      </section>
+      <section id="ext-view-shortcuts" class="ext-view-pane">
+        <div class="ext-section-head">
+          <h2 class="ext-section-title">Keyboard Shortcuts</h2>
+        </div>
+        <div class="sf-card">
+          <div class="sf-row"><div><p class="row-title">Open Plugins menu</p><p class="row-sub">Quick toggle, search, pin &amp; check updates</p></div><span class="badge">Ctrl+Shift+E</span></div>
+          <div class="sf-row"><div><p class="row-title">Vane Command search</p><p class="row-sub">Universal search, math &amp; currency conversions</p></div><span class="badge">Ctrl+Space</span></div>
+          <div class="sf-row"><div><p class="row-title">Inspect / DevTools</p><p class="row-sub">Docked CDP Elements, Console &amp; Network</p></div><span class="badge">F12</span></div>
+          <div class="sf-row"><div><p class="row-title">Picture-in-Picture</p><p class="row-sub">Pop active video into floating window</p></div><span class="badge">Alt+P</span></div>
+        </div>
+      </section>
+    </main>
+  </div>
+  <div id="vane-ext-details-modal" class="ext-modal-back" role="dialog" aria-modal="true" aria-label="Extension details">
+    <div class="ext-modal">
+      <div style="display:flex;align-items:center;gap:14px;margin-bottom:14px;">
+        <span id="ext-m-icon" class="ext-icon" style="width:46px;height:46px;">E</span>
+        <div style="flex:1;min-width:0;">
+          <h3 id="ext-m-name" style="margin:0;font-size:17px;font-weight:700;">Extension</h3>
+          <p id="ext-m-ver" style="margin:2px 0 0;font-size:12px;color:var(--muted);">Version 1.0</p>
+        </div>
+        <button type="button" id="ext-m-close" class="ext-pill-btn" style="padding:0 11px;">×</button>
+      </div>
+      <p id="ext-m-desc" style="margin:0 0 12px;font-size:13px;line-height:1.45;color:var(--ink);"></p>
+      <div class="ext-detail-row"><span class="ext-detail-lbl">Extension ID</span><span id="ext-m-id" class="ext-detail-val"></span></div>
+      <div class="ext-detail-row"><span class="ext-detail-lbl">Manifest</span><span id="ext-m-mv" class="ext-detail-val"></span></div>
+      <div class="ext-detail-row"><span class="ext-detail-lbl">Permissions</span><span id="ext-m-perms" class="ext-detail-val"></span></div>
+      <div class="ext-detail-row"><span class="ext-detail-lbl">Host matches</span><span id="ext-m-hosts" class="ext-detail-val"></span></div>
+      <div class="ext-detail-row"><span class="ext-detail-lbl">Folder</span><span id="ext-m-path" class="ext-detail-val" style="font-size:11.5px;color:var(--muted);"></span></div>
+      <div style="display:flex;align-items:center;justify-content:space-between;gap:8px;flex-wrap:wrap;margin-top:16px;">
+        <div class="controls-row" style="gap:7px;">
+          <button type="button" id="ext-m-toggle" class="ext-pill-btn solid">Disable</button>
+          <button type="button" id="ext-m-pin" class="ext-pill-btn">Pin to Toolbar</button>
+          <button type="button" id="ext-m-update" class="ext-pill-btn">Update</button>
+          <button type="button" id="ext-m-dash" class="ext-pill-btn" style="display:none;">Dashboard</button>
+        </div>
+        <button type="button" id="ext-m-remove" class="ext-pill-btn danger">Remove</button>
       </div>
     </div>
-    <div class="controls-row">
-      <button type="button" class="btn-primary" id="btn-check-ext-upd" data-cmd="ext_check_updates">Check Updates</button>
-      <button type="button" class="btn-ghost" data-cmd="ext_load_unpacked">Load Unpacked...</button>
-      <button type="button" class="btn-ghost" data-cmd="ext_reload_tabs">Reload Tabs</button>
-      <button type="button" class="btn-ghost" data-cmd="open_url:https://chromewebstore.google.com/">Browse Web Store</button>
-      <button type="button" class="btn-ghost" data-cmd="ext_rescan">Rescan</button>
-    </div>
   </div>
-  {}
-  <div id="vane-ext-progress" class="ext-prog-card{prog_open}" data-state="{prog_state}" role="status" aria-live="polite">
-    <div class="ext-prog-head">
-      <span id="vane-ext-prog-msg">{prog_msg}</span>
-      <div style="display:flex;align-items:center;gap:8px;">
-        <span id="vane-ext-prog-pct" style="font-size:11.5px;color:var(--muted);">{prog_pct_label}</span>
-        <button type="button" id="vane-ext-prog-close" class="btn-ghost" style="padding:2px 8px;font-size:11px;">×</button>
-      </div>
-    </div>
-    <div class="ext-prog-track"><div id="vane-ext-prog-fill" class="ext-prog-fill" style="width:{prog_pct}%;background:{prog_fill_bg};"></div></div>
-  </div>
-  <section class="group">
-    <h2 class="group-title">Install Any Chrome Web Store Extension</h2>
-    <div class="sf-card" style="padding:14px 16px;">
-      <p class="row-sub" style="margin:0 0 10px;">Paste a Chrome Web Store URL or 32-character extension ID to download, unpack, and enable it directly inside Vane.</p>
-      <form id="vane-cws-form" class="inline-form">
-        <input id="vane-cws-input" class="text-input" type="text" placeholder="https://chromewebstore.google.com/detail/... or extension ID" aria-label="Chrome Web Store URL or ID">
-        <button type="submit" class="btn-primary">Install</button>
-      </form>
-    </div>
-  </section>
-  <section class="group">
-    <h2 class="group-title">Installed Extensions</h2>
-    {rows_html}
-  </section>
-  <section class="group">
-    <h2 class="group-title">Popular Chrome Web Store Catalog</h2>
-    {catalog_html}
-  </section>
-</main>"#,
-        vane_logo_svg(34),
-        page_nav("vane://extensions")
+</div>"#,
+        vane_logo_svg(30),
+        data.extensions.len()
     );
     ("Extensions".to_string(), page_shell("Extensions", data, &body))
 }
@@ -3890,16 +4593,17 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
             r#"<div class="row"><div><p class="row-title">No unpacked extensions loaded</p><p class="row-sub">Place MV2/MV3 folders inside extensions/</p></div><span class="badge off">None</span></div>"#,
         );
     } else {
-        for (_id, name, ver, enabled, _pats) in &data.extensions {
-            let b = if *enabled {
+        for ext in &data.extensions {
+            let b = if ext.enabled {
                 r#"<span class="badge on">Active</span>"#
             } else {
                 r#"<span class="badge off">Disabled</span>"#
             };
             ext_rows.push_str(&format!(
-                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">Chromium extension · {}</p></div>{b}</div>"#,
-                html_escape(name),
-                html_escape(ver)
+                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">Chromium extension · {} v{}</p></div>{b}</div>"#,
+                html_escape(&ext.name),
+                html_escape(&ext.mv_label),
+                html_escape(&ext.version)
             ));
         }
     }
@@ -4974,13 +5678,24 @@ mod tests {
             tab_count: 3,
             suspended_count: 1,
             bookmarks: vec![("<Script>".to_string(), "https://example.com/?a=1&b=2".to_string())],
-            extensions: vec![(
-                "vane-badge".to_string(),
-                "Vane Badge".to_string(),
-                "MV3 v1.0.0".to_string(),
-                true,
-                "https://example.com/*".to_string(),
-            )],
+            extensions: vec![ExtensionCardData {
+                id: "vane-badge".to_string(),
+                cws_id: String::new(),
+                name: "Vane Badge".to_string(),
+                version: "1.0.0".to_string(),
+                mv_label: "MV3".to_string(),
+                description: "Sample test extension".to_string(),
+                enabled: true,
+                pinned: false,
+                patterns: "https://example.com/*".to_string(),
+                permissions: String::new(),
+                icon_data_uri: String::new(),
+                folder_path: "C:\\extensions\\vane-badge".to_string(),
+                has_service_worker: false,
+                has_dashboard: false,
+            }],
+            ext_developer_mode: true,
+            ext_pin_new_to_toolbar: true,
             history: vec![(
                 "Rust Lang".to_string(),
                 "https://www.rust-lang.org/".to_string(),

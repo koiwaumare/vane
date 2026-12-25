@@ -29,6 +29,12 @@ pub struct ActionSpec {
 }
 
 #[derive(Debug, Clone, Deserialize, Serialize)]
+pub struct OptionsUiSpec {
+    #[serde(default)]
+    pub page: Option<String>,
+}
+
+#[derive(Debug, Clone, Deserialize, Serialize)]
 pub struct ExtensionManifest {
     pub manifest_version: u8,
     pub name: String,
@@ -37,6 +43,12 @@ pub struct ExtensionManifest {
     pub description: String,
     #[serde(default)]
     pub default_locale: Option<String>,
+    #[serde(default)]
+    pub icons: std::collections::BTreeMap<String, String>,
+    #[serde(default)]
+    pub options_page: Option<String>,
+    #[serde(default)]
+    pub options_ui: Option<OptionsUiSpec>,
     #[serde(default)]
     pub permissions: Vec<String>,
     #[serde(default)]
@@ -81,6 +93,60 @@ impl LoadedExtension {
             .all_url_patterns()
             .iter()
             .any(|pattern| match_chrome_pattern(pattern, raw_url))
+    }
+
+    pub fn icon_path(&self) -> Option<PathBuf> {
+        let preferred = ["128", "64", "48", "96", "256", "32", "16"];
+        for key in preferred {
+            if let Some(rel) = self.manifest.icons.get(key) {
+                let clean = rel.trim_start_matches("./").trim_start_matches('/');
+                let candidate = self.path.join(clean);
+                if candidate.is_file() {
+                    return Some(candidate);
+                }
+            }
+        }
+        for rel in self.manifest.icons.values() {
+            let clean = rel.trim_start_matches("./").trim_start_matches('/');
+            let candidate = self.path.join(clean);
+            if candidate.is_file() {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+
+    pub fn cws_id(&self) -> Option<String> {
+        let is_valid = |s: &str| {
+            s.len() == 32 && s.bytes().all(|b| matches!(b, b'a'..=b'p'))
+        };
+        if let Ok(raw) = fs::read_to_string(self.path.join(".vane_cws_id")) {
+            let trimmed = raw.trim().to_ascii_lowercase();
+            if is_valid(&trimmed) {
+                return Some(trimmed);
+            }
+        }
+        let lower_id = self.id.to_ascii_lowercase();
+        if is_valid(&lower_id) {
+            Some(lower_id)
+        } else {
+            None
+        }
+    }
+
+    pub fn has_service_worker(&self) -> bool {
+        self.manifest
+            .background
+            .as_ref()
+            .and_then(|b| b.service_worker.as_ref())
+            .is_some()
+    }
+
+    pub fn options_rel_path(&self) -> Option<&str> {
+        self.manifest
+            .options_page
+            .as_deref()
+            .or_else(|| self.manifest.options_ui.as_ref().and_then(|o| o.page.as_deref()))
     }
 }
 

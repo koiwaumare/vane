@@ -860,6 +860,12 @@ pub struct AppStateSnapshot {
     pub blocked_log: Vec<BlockedEvent>,
     pub total_blocked: u64,
     pub disabled_extensions: BTreeSet<String>,
+    #[serde(default = "default_true")]
+    pub ext_developer_mode: bool,
+    #[serde(default = "default_true")]
+    pub ext_pin_new_to_toolbar: bool,
+    #[serde(default)]
+    pub pinned_extension_ids: Vec<String>,
 }
 
 impl Default for AppStateSnapshot {
@@ -956,6 +962,9 @@ impl Default for AppStateSnapshot {
             blocked_log: Vec::new(),
             total_blocked: 0,
             disabled_extensions: BTreeSet::new(),
+            ext_developer_mode: true,
+            ext_pin_new_to_toolbar: true,
+            pinned_extension_ids: Vec::new(),
         }
     }
 }
