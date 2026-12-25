@@ -15,6 +15,7 @@ pub enum NavIcon {
 #[derive(Debug, Clone, Copy)]
 pub enum DockIcon {
     Split,
+    Ai,
     Downloads,
     Plugins,
     MoreDots,
@@ -62,32 +63,31 @@ pub fn paint_vane_logo(painter: &egui::Painter, c: Pos2, size: f32, _p: Palette)
         egui::StrokeKind::Inside,
     );
 
-    let cobalt = Color32::from_rgb(0x25, 0x63, 0xEB);
     let slate = Color32::from_rgb(0x15, 0x1D, 0x33);
-    let coral = Color32::from_rgb(0xF2, 0x5C, 0x43);
+    let cobalt = Color32::from_rgb(0x25, 0x63, 0xEB);
 
-    let left_ribbon = vec![
-        pt(52.0 / 256.0, 62.0 / 256.0),
-        pt(90.0 / 256.0, 62.0 / 256.0),
-        pt(147.0 / 256.0, 160.73 / 256.0),
-        pt(128.0 / 256.0, 193.64 / 256.0),
+    let left_arm = vec![
+        pt(52.00 / 256.0, 62.00 / 256.0),
+        pt(91.65 / 256.0, 62.00 / 256.0),
+        pt(147.83 / 256.0, 159.29 / 256.0),
+        pt(128.00 / 256.0, 193.64 / 256.0),
     ];
-    let back_ribbon = vec![
-        pt(128.0 / 256.0, 127.82 / 256.0),
-        pt(147.0 / 256.0, 94.91 / 256.0),
-        pt(185.0 / 256.0, 94.91 / 256.0),
-        pt(147.0 / 256.0, 160.73 / 256.0),
+    let right_stub = vec![
+        pt(128.00 / 256.0, 124.96 / 256.0),
+        pt(137.91 / 256.0, 107.79 / 256.0),
+        pt(167.65 / 256.0, 124.96 / 256.0),
+        pt(147.83 / 256.0, 159.29 / 256.0),
     ];
-    let coral_flag = vec![
-        pt(166.0 / 256.0, 62.0 / 256.0),
-        pt(204.0 / 256.0, 62.0 / 256.0),
-        pt(185.0 / 256.0, 94.91 / 256.0),
-        pt(147.0 / 256.0, 94.91 / 256.0),
+    let compass_fin = vec![
+        pt(164.35 / 256.0, 62.00 / 256.0),
+        pt(204.00 / 256.0, 62.00 / 256.0),
+        pt(175.91 / 256.0, 110.65 / 256.0),
+        pt(146.17 / 256.0, 93.48 / 256.0),
     ];
 
-    painter.add(Shape::convex_polygon(coral_flag, coral, Stroke::NONE));
-    painter.add(Shape::convex_polygon(back_ribbon, slate, Stroke::NONE));
-    painter.add(Shape::convex_polygon(left_ribbon, cobalt, Stroke::NONE));
+    painter.add(Shape::convex_polygon(left_arm, slate, Stroke::NONE));
+    painter.add(Shape::convex_polygon(right_stub, slate, Stroke::NONE));
+    painter.add(Shape::convex_polygon(compass_fin, cobalt, Stroke::NONE));
 }
 
 /// Arc-style logo-only site emblem for pinned favorites tiles and the new tab page.
@@ -433,6 +433,9 @@ pub fn draw_dock_icon_btn(
                 stroke,
             );
         }
+        DockIcon::Ai => {
+            draw_sparkle_icon(ui.painter(), c, 5.8, color);
+        }
         DockIcon::Downloads => {
             draw_download_icon(ui.painter(), c, color);
         }
@@ -714,6 +717,35 @@ pub fn draw_play_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
         Pos2::new(c.x - 2.8, c.y + 4.0),
     ];
     painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+}
+
+/// 4-point Gemini-inspired sparkle icon for the right-side AI assistant panel.
+pub fn draw_sparkle_icon(painter: &egui::Painter, c: Pos2, radius: f32, color: Color32) {
+    let inner = radius * 0.28;
+    let pts = vec![
+        Pos2::new(c.x, c.y - radius),
+        Pos2::new(c.x + inner, c.y - inner),
+        Pos2::new(c.x + radius, c.y),
+        Pos2::new(c.x + inner, c.y + inner),
+        Pos2::new(c.x, c.y + radius),
+        Pos2::new(c.x - inner, c.y + inner),
+        Pos2::new(c.x - radius, c.y),
+        Pos2::new(c.x - inner, c.y - inner),
+    ];
+    painter.add(Shape::convex_polygon(pts, color, Stroke::NONE));
+}
+
+/// Minimalist camera/lens frame icon for Google Lens visual search.
+pub fn draw_lens_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let st = Stroke::new(1.3_f32, color);
+    let r = 4.9_f32;
+    let seg = 2.6_f32;
+    for (sx, sy) in [(-1.0_f32, -1.0_f32), (1.0, -1.0), (1.0, 1.0), (-1.0, 1.0)] {
+        let corner = Pos2::new(c.x + sx * r, c.y + sy * r);
+        painter.line_segment([corner, Pos2::new(corner.x - sx * seg, corner.y)], st);
+        painter.line_segment([corner, Pos2::new(corner.x, corner.y - sy * seg)], st);
+    }
+    painter.circle_filled(c, 1.85, color);
 }
 
 pub fn draw_pause_icon(painter: &egui::Painter, c: Pos2, color: Color32) {

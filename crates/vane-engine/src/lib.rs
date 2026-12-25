@@ -1134,6 +1134,97 @@ fn prompt_save_file_dialog(_default_dir: &Path, _suggested_filename: &str) -> Op
     None
 }
 
+/// Opens a native Windows file picker for custom Start Page wallpapers (PNG/JPEG/WebP).
+#[cfg(windows)]
+pub fn prompt_open_image_file_dialog() -> Option<PathBuf> {
+    use core::mem::zeroed;
+    use windows_sys::Win32::UI::Controls::Dialogs::{
+        GetOpenFileNameW, OFN_FILEMUSTEXIST, OFN_NOCHANGEDIR, OFN_PATHMUSTEXIST, OPENFILENAMEW,
+    };
+
+    let mut file_buf = vec![0u16; 1024];
+    let title_w: Vec<u16> = "Choose Start Page Wallpaper\0".encode_utf16().collect();
+    let filter_w: Vec<u16> =
+        "Image Files (*.png;*.jpg;*.jpeg;*.webp)\0*.png;*.jpg;*.jpeg;*.webp\0All Files (*.*)\0*.*\0\0"
+            .encode_utf16()
+            .collect();
+
+    unsafe {
+        let mut ofn: OPENFILENAMEW = zeroed();
+        ofn.lStructSize = core::mem::size_of::<OPENFILENAMEW>() as u32;
+        ofn.lpstrFilter = filter_w.as_ptr();
+        ofn.lpstrFile = file_buf.as_mut_ptr();
+        ofn.nMaxFile = file_buf.len() as u32;
+        ofn.lpstrTitle = title_w.as_ptr();
+        ofn.Flags = OFN_FILEMUSTEXIST | OFN_PATHMUSTEXIST | OFN_NOCHANGEDIR;
+
+        if GetOpenFileNameW(&mut ofn) != 0 {
+            let end = file_buf
+                .iter()
+                .position(|&c| c == 0)
+                .unwrap_or(file_buf.len());
+            let selected = String::from_utf16_lossy(&file_buf[..end]);
+            if !selected.trim().is_empty() {
+                return Some(PathBuf::from(selected));
+            }
+        }
+    }
+    None
+}
+
+#[cfg(not(windows))]
+pub fn prompt_open_image_file_dialog() -> Option<PathBuf> {
+    None
+}
+
+/// Encodes a local image file (up to 6 MB) as a self-contained CSS `data:image/...;base64,...` URI.
+pub fn encode_image_as_data_uri(path: &Path) -> Option<String> {
+    const MAX_BYTES: u64 = 6 * 1024 * 1024;
+    let meta = fs::metadata(path).ok()?;
+    if meta.len() == 0 || meta.len() > MAX_BYTES {
+        return None;
+    }
+    let ext = path
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let mime = match ext.as_str() {
+        "png" => "image/png",
+        "jpg" | "jpeg" => "image/jpeg",
+        "webp" => "image/webp",
+        "gif" => "image/gif",
+        _ => return None,
+    };
+    let bytes = fs::read(path).ok()?;
+    let b64 = encode_base64(&bytes);
+    Some(format!("data:{mime};base64,{b64}"))
+}
+
+fn encode_base64(input: &[u8]) -> String {
+    const TABLE: &[u8; 64] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZabcdefghijklmnopqrstuvwxyz0123456789+/";
+    let mut out = String::with_capacity((input.len() + 2) / 3 * 4);
+    for chunk in input.chunks(3) {
+        let b0 = chunk[0] as u32;
+        let b1 = if chunk.len() > 1 { chunk[1] as u32 } else { 0 };
+        let b2 = if chunk.len() > 2 { chunk[2] as u32 } else { 0 };
+        let n = (b0 << 16) | (b1 << 8) | b2;
+        out.push(TABLE[((n >> 18) & 63) as usize] as char);
+        out.push(TABLE[((n >> 12) & 63) as usize] as char);
+        if chunk.len() > 1 {
+            out.push(TABLE[((n >> 6) & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+        if chunk.len() > 2 {
+            out.push(TABLE[(n & 63) as usize] as char);
+        } else {
+            out.push('=');
+        }
+    }
+    out
+}
+
 impl VaneEngine {
     pub fn new(
         workspace_root: &Path,

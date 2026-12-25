@@ -10,6 +10,7 @@ pub struct NewsItem {
     pub source: String,
     pub category: String,
     pub published: String,
+    pub image_url: String,
 }
 
 struct FeedSpec {
@@ -178,6 +179,81 @@ fn short_date(raw: &str) -> String {
     }
 }
 
+fn extract_attr(attrs: &str, name: &str) -> Option<String> {
+    let needle_dq = format!("{name}=\"");
+    if let Some(pos) = attrs.find(&needle_dq) {
+        let rest = &attrs[pos + needle_dq.len()..];
+        let end = rest.find('"')?;
+        return Some(rest[..end].to_string());
+    }
+    let needle_sq = format!("{name}='");
+    if let Some(pos) = attrs.find(&needle_sq) {
+        let rest = &attrs[pos + needle_sq.len()..];
+        let end = rest.find('\'')?;
+        return Some(rest[..end].to_string());
+    }
+    None
+}
+
+fn clean_http_url(raw: String) -> Option<String> {
+    let cleaned = raw
+        .replace("<![CDATA[", "")
+        .replace("]]>", "")
+        .replace("&amp;", "&")
+        .trim()
+        .to_string();
+    if cleaned.starts_with("https://") || cleaned.starts_with("http://") {
+        Some(cleaned)
+    } else {
+        None
+    }
+}
+
+fn extract_image_url(block: &str) -> String {
+    for tag in ["<media:thumbnail", "<media:content"] {
+        let mut rest = block;
+        while let Some(pos) = rest.find(tag) {
+            rest = &rest[pos + tag.len()..];
+            let Some(end) = rest.find('>') else { break };
+            let attrs = &rest[..end];
+            if let Some(u) = extract_attr(attrs, "url").and_then(clean_http_url) {
+                return u;
+            }
+            rest = &rest[end + 1..];
+        }
+    }
+    let mut rest = block;
+    while let Some(pos) = rest.find("<enclosure") {
+        rest = &rest[pos + 10..];
+        let Some(end) = rest.find('>') else { break };
+        let attrs = &rest[..end];
+        let is_img = extract_attr(attrs, "type")
+            .map(|t| t.to_ascii_lowercase().starts_with("image/"))
+            .unwrap_or(false);
+        if is_img {
+            if let Some(u) = extract_attr(attrs, "url").and_then(clean_http_url) {
+                return u;
+            }
+        }
+        rest = &rest[end + 1..];
+    }
+    // Check <img src="..."> inside description or content:encoded
+    for tag in ["description", "content:encoded"] {
+        if let Some(raw_html) = extract_tag(block, tag) {
+            let unesc = raw_html.replace("&lt;", "<").replace("&gt;", ">").replace("&quot;", "\"");
+            if let Some(pos) = unesc.find("<img") {
+                let tail = &unesc[pos + 4..];
+                if let Some(end) = tail.find('>') {
+                    if let Some(u) = extract_attr(&tail[..end], "src").and_then(clean_http_url) {
+                        return u;
+                    }
+                }
+            }
+        }
+    }
+    String::new()
+}
+
 pub fn parse_feed_xml(xml: &str, source: &str, category: &str, limit: usize) -> Vec<NewsItem> {
     let mut out = Vec::new();
     let mut pos = 0usize;
@@ -216,12 +292,15 @@ pub fn parse_feed_xml(xml: &str, source: &str, category: &str, limit: usize) -> 
             .map(|d| short_date(&d))
             .unwrap_or_default();
 
+        let image_url = extract_image_url(block);
+
         out.push(NewsItem {
             title,
             url,
             source: source.to_string(),
             category: category.to_string(),
             published,
+            image_url,
         });
     }
     out
@@ -335,6 +414,7 @@ mod tests {
           <item>
             <title><![CDATA[Rust &amp; Chromium: Fast &quot;Safe&quot; Browsers]]></title>
             <link>https://example.com/story-1</link>
+            <media:thumbnail url="https://cdn.example.com/img1.jpg?w=600&amp;q=80"/>
             <pubDate>Fri, 25 Dec 2026 10:00:00 GMT</pubDate>
           </item>
           <item>
@@ -347,6 +427,7 @@ mod tests {
         assert_eq!(items[0].title, "Rust & Chromium: Fast \"Safe\" Browsers");
         assert_eq!(items[0].published, "25 Dec");
         assert_eq!(items[0].category, "Tech");
+        assert_eq!(items[0].image_url, "https://cdn.example.com/img1.jpg?w=600&q=80");
     }
 
     #[test]
@@ -355,6 +436,7 @@ mod tests {
           <entry>
             <title>Atom Headline</title>
             <link rel="alternate" href="https://example.com/atom-1"/>
+            <enclosure type="image/jpeg" url="https://cdn.example.com/encl.jpg"/>
             <updated>2026-12-25T10:00:00Z</updated>
           </entry>
         </feed>"#;
@@ -362,5 +444,6 @@ mod tests {
         assert_eq!(items.len(), 1);
         assert_eq!(items[0].url, "https://example.com/atom-1");
         assert_eq!(items[0].published, "2026-12-25");
+        assert_eq!(items[0].image_url, "https://cdn.example.com/encl.jpg");
     }
 }

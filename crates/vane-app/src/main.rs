@@ -7,12 +7,12 @@ mod theme;
 use eframe::egui;
 use icons::{
     draw_animated_chevron, draw_clock_icon, draw_close_x, draw_code_icon, draw_dock_icon_btn,
-    draw_download_icon, draw_globe_icon, draw_group_icon, draw_more_dots_icon, draw_nav_icon_btn,
-    draw_newtab_icon, draw_next_track_icon, draw_open_tab_icon, draw_pause_icon, draw_pip_icon,
-    draw_play_icon, draw_plus_icon, draw_prev_track_icon, draw_private_icon, draw_search_icon,
-    draw_settings_icon, draw_shield_icon, draw_sleep_icon, draw_split_side_icon, draw_star_icon,
-    draw_swap_icon, draw_theme_icon, draw_vane_logo, draw_volume_icon, draw_win_caption_btn,
-    DockIcon, NavIcon, SettingsIcon, WinBtn,
+    draw_download_icon, draw_globe_icon, draw_group_icon, draw_lens_icon, draw_more_dots_icon,
+    draw_nav_icon_btn, draw_newtab_icon, draw_next_track_icon, draw_open_tab_icon, draw_pause_icon,
+    draw_pip_icon, draw_play_icon, draw_plus_icon, draw_prev_track_icon, draw_private_icon,
+    draw_search_icon, draw_settings_icon, draw_shield_icon, draw_sleep_icon, draw_sparkle_icon,
+    draw_split_side_icon, draw_star_icon, draw_swap_icon, draw_theme_icon, draw_vane_logo,
+    draw_volume_icon, draw_win_caption_btn, DockIcon, NavIcon, SettingsIcon, WinBtn,
 };
 use std::collections::{BTreeSet, HashMap};
 use std::path::PathBuf;
@@ -31,11 +31,35 @@ use vane_core::{
 use vane_engine::{
     collect_runtime_process_stats, configure_child_popup_frame, configure_fullscreen_window_frame,
     configure_native_window_frame, default_cef_runtime_dir, detect_vengine_status,
-    focus_native_window, init_windows_app_identity, start_native_window_drag,
-    start_native_window_resize, webview2_runtime_version, AdblockUpdateChecker,
-    AdblockUpdateStatus, ContentRect, ContextMenuInfo, EngineEvent, FaviconLoader,
-    InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge, SearchSuggester, VaneEngine,
+    encode_image_as_data_uri, focus_native_window, init_windows_app_identity,
+    prompt_open_image_file_dialog, start_native_window_drag, start_native_window_resize,
+    webview2_runtime_version, AdblockUpdateChecker, AdblockUpdateStatus, ContentRect,
+    ContextMenuInfo, EngineEvent, FaviconLoader, InternalPageData, MediaInfo, NewsFetcher,
+    NewsItem, ResizeEdge, SearchSuggester, VaneEngine,
 };
+
+const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
+const GEMINI_URL: &str = "https://gemini.google.com/app";
+const GOOGLE_LENS_URL: &str = "https://lens.google.com/";
+
+#[derive(Debug, Clone)]
+enum PendingContextAction {
+    OpenDevTools(u64),
+    OpenUrl { url: String, is_private: bool },
+    SplitUrl { tab_id: u64, url: String, is_private: bool },
+    OpenInAiPanel(String),
+}
+
+fn wallpaper_preset_css(id: &str) -> Option<&'static str> {
+    match id {
+        "preset:nordic_mist" => Some("linear-gradient(155deg, #DDE8F8 0%, #EEF3FA 48%, #E4ECF7 100%)"),
+        "preset:cobalt_wave" => Some("radial-gradient(circle at 18% 12%, #60A5FA 0%, #2563EB 44%, #1E3A8A 100%)"),
+        "preset:alpine_dusk" => Some("linear-gradient(145deg, #334155 0%, #4338CA 55%, #1E1B4B 100%)"),
+        "preset:warm_sand" => Some("linear-gradient(150deg, #FEF3C7 0%, #FDE68A 46%, #FCA5A5 100%)"),
+        "preset:midnight_aurora" => Some("radial-gradient(circle at 80% 18%, #0D9488 0%, #0F172A 58%, #020617 100%)"),
+        _ => None,
+    }
+}
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum SuggestionKind {
@@ -136,6 +160,11 @@ struct VaneApp {
     download_dir_input: String,
     resizing_sidebar: bool,
     resizing_split: bool,
+    resizing_ai_panel: bool,
+    ai_panel_url: String,
+    pending_ctx_action: Option<PendingContextAction>,
+    cached_wallpaper_data_uri: Option<(String, String)>,
+    custom_color_rgb: [u8; 3],
     creating_folder: bool,
     focus_folder_input: bool,
     new_folder_name: String,
@@ -383,6 +412,19 @@ impl VaneApp {
             news_fetcher.request_refresh();
         }
         let adblock_checker = AdblockUpdateChecker::new(repaint_arc);
+        let ubol_ver_boot = extensions
+            .iter()
+            .find(|e| {
+                e.id.to_ascii_lowercase().contains("ublock")
+                    || e.manifest.name.to_ascii_lowercase().contains("ublock")
+            })
+            .map(|e| e.manifest.version.clone())
+            .unwrap_or_default();
+        if state.adblock_auto_update && now_secs().saturating_sub(state.adblock_last_checked_secs) > 86_400 {
+            state.adblock_last_checked_secs = now_secs();
+            adblock_checker.check_with_auto(ubol_ver_boot, true, extensions_dir.clone());
+        }
+        let custom_color_rgb = theme::parse_hex_rgb(&state.custom_accent_hex).unwrap_or([0x25, 0x63, 0xEB]);
         let ctx_engine = cc.egui_ctx.clone();
         let proxy_input = state.proxy_url.clone();
         let mut engine = VaneEngine::new(
@@ -400,7 +442,7 @@ impl VaneApp {
         let webview2_version =
             webview2_runtime_version().unwrap_or_else(|e| format!("Unavailable ({e})"));
 
-        theme::apply(&cc.egui_ctx, state.theme, state.accent);
+        theme::apply_with_custom(&cc.egui_ctx, state.theme, state.accent, &state.custom_accent_hex);
         let applied_theme = Some((state.theme, state.accent));
         let download_dir_input = state.download_dir.clone();
 
@@ -450,6 +492,11 @@ impl VaneApp {
             download_dir_input,
             resizing_sidebar: false,
             resizing_split: false,
+            resizing_ai_panel: false,
+            ai_panel_url: GEMINI_URL.to_string(),
+            pending_ctx_action: None,
+            cached_wallpaper_data_uri: None,
+            custom_color_rgb,
             creating_folder: false,
             focus_folder_input: false,
             new_folder_name: String::new(),
@@ -525,7 +572,7 @@ impl VaneApp {
 
     fn set_theme(&mut self, ctx: &egui::Context, mode: ThemeMode) {
         self.state.theme = mode;
-        theme::apply(ctx, mode, self.state.accent);
+        theme::apply_with_custom(ctx, mode, self.state.accent, &self.state.custom_accent_hex);
         self.applied_theme = Some((mode, self.state.accent));
         self.window_frame_theme = None;
         self.engine.set_dark_mode(mode == ThemeMode::Ink);
@@ -799,10 +846,54 @@ impl VaneApp {
 
     fn set_accent(&mut self, ctx: &egui::Context, accent: AccentTheme) {
         self.state.accent = accent;
-        theme::apply(ctx, self.state.theme, accent);
+        self.state.custom_accent_hex.clear();
+        theme::apply_with_custom(ctx, self.state.theme, accent, "");
         self.applied_theme = Some((self.state.theme, accent));
         self.window_frame_theme = None;
         self.refresh_open_internal_tabs();
+        self.persist();
+    }
+
+    fn set_custom_color_hex(&mut self, ctx: &egui::Context, hex: &str) {
+        let trimmed = hex.trim().to_string();
+        if let Some(rgb) = theme::parse_hex_rgb(&trimmed) {
+            self.custom_color_rgb = rgb;
+            self.state.custom_accent_hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+            theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
+            self.applied_theme = Some((self.state.theme, self.state.accent));
+            self.window_frame_theme = None;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+    }
+
+    fn resolve_wallpaper_css_and_id(&self) -> (String, String) {
+        let wp = self.state.newtab_wallpaper.trim();
+        if wp.is_empty() {
+            return (String::new(), String::new());
+        }
+        if let Some(css) = wallpaper_preset_css(wp) {
+            return (css.to_string(), wp.to_string());
+        }
+        if wp.starts_with("https://") || wp.starts_with("http://") {
+            return (format!("url('{wp}')"), "custom".to_string());
+        }
+        if let Some((cached_path, uri)) = &self.cached_wallpaper_data_uri {
+            if cached_path == wp {
+                return (format!("url('{uri}')"), "custom".to_string());
+            }
+        }
+        if let Some(uri) = encode_image_as_data_uri(std::path::Path::new(wp)) {
+            return (format!("url('{uri}')"), "custom".to_string());
+        }
+        (String::new(), String::new())
+    }
+
+    fn toggle_ai_panel(&mut self) {
+        self.state.ai_panel_open = !self.state.ai_panel_open;
+        if !self.state.ai_panel_open {
+            // Keep view unloaded only if desired, or let sync_panes hide it instantly.
+        }
         self.persist();
     }
 
@@ -973,7 +1064,11 @@ impl VaneApp {
     }
 
     fn build_internal_data_for(&self, is_private: bool) -> InternalPageData {
-        let p = theme::palette(self.state.theme, self.state.accent);
+        let p = theme::palette_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let accent_soft_hex = format!(
             "rgba({},{},{},{:.2})",
             p.accent.r(),
@@ -1047,9 +1142,11 @@ impl VaneApp {
                     n.source.clone(),
                     n.category.clone(),
                     n.published.clone(),
+                    n.image_url.clone(),
                 )
             })
             .collect();
+        let (newtab_wallpaper_css, newtab_wallpaper_id) = self.resolve_wallpaper_css_and_id();
         InternalPageData {
             dark_mode: self.dark_mode(),
             accent_name: self.state.accent.label().to_string(),
@@ -1098,6 +1195,11 @@ impl VaneApp {
             cef_runtime_dir: ve_status.cef_runtime_dir.to_string_lossy().to_string(),
             news_feed_mode_id: self.state.news_feed_mode.id().to_string(),
             news_items,
+            newtab_wallpaper_css,
+            newtab_wallpaper_id,
+            adblock_auto_update: self.state.adblock_auto_update,
+            adblock_can_install: self.adblock_status.download_url.is_some(),
+            custom_accent_hex: self.state.custom_accent_hex.clone(),
             ask_download_location: self.state.ask_download_location,
             auto_pip_on_switch: self.state.auto_pip_on_switch,
             audio_boost_pct: self.state.audio_boost_pct,
@@ -1909,8 +2011,52 @@ impl VaneApp {
                 .map(|i| self.extensions[i].manifest.version.clone())
                 .unwrap_or_default();
             self.adblock_status.message = "Checking GitHub for updates...".to_string();
-            self.adblock_checker.check(ver);
+            self.adblock_checker.check_with_auto(ver, false, self.extensions_dir.clone());
             self.refresh_open_internal_tabs();
+        } else if cmd == "adblock_auto_toggle" {
+            self.state.adblock_auto_update = !self.state.adblock_auto_update;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "adblock_install_update" {
+            if let (Some(dl), Some(latest)) = (
+                self.adblock_status.download_url.clone(),
+                self.adblock_status.latest_version.clone(),
+            ) {
+                self.adblock_status.message = format!("Downloading uBlock Origin Lite v{latest}...");
+                self.adblock_checker.install_now(dl, latest, self.extensions_dir.clone());
+                self.refresh_open_internal_tabs();
+            }
+        } else if let Some(wp) = cmd.strip_prefix("wallpaper:") {
+            let clean = if wp == "none" { "" } else { wp };
+            self.state.newtab_wallpaper = clean.to_string();
+            self.cached_wallpaper_data_uri = None;
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if cmd == "wallpaper_pick" {
+            if let Some(path) = prompt_open_image_file_dialog() {
+                let p_str = path.to_string_lossy().to_string();
+                if let Some(uri) = encode_image_as_data_uri(&path) {
+                    self.cached_wallpaper_data_uri = Some((p_str.clone(), uri));
+                    self.state.newtab_wallpaper = p_str;
+                    self.refresh_open_internal_tabs();
+                    self.persist();
+                } else {
+                    self.notice = Some(("Wallpaper image must be PNG/JPG/WebP under 6 MB.".to_string(), true));
+                }
+            }
+        } else if let Some(col) = cmd.strip_prefix("custom_color:") {
+            if col == "reset" {
+                self.state.custom_accent_hex.clear();
+                theme::apply_with_custom(ctx, self.state.theme, self.state.accent, "");
+                self.applied_theme = Some((self.state.theme, self.state.accent));
+                self.window_frame_theme = None;
+                self.refresh_open_internal_tabs();
+                self.persist();
+            } else {
+                self.set_custom_color_hex(ctx, col);
+            }
+        } else if cmd == "toggle_ai_panel" {
+            self.toggle_ai_panel();
         } else if let Some(u) = cmd.strip_prefix("open_url:") {
             if u.starts_with("https://") || u.starts_with("http://") {
                 let id = self.open_new_tab(u, true);
@@ -2719,9 +2865,13 @@ impl VaneApp {
 
 impl eframe::App for VaneApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
-        theme::palette(self.state.theme, self.state.accent)
-            .frame_bg
-            .to_normalized_gamma_f32()
+        theme::palette_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        )
+        .frame_bg
+        .to_normalized_gamma_f32()
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
@@ -2731,19 +2881,68 @@ impl eframe::App for VaneApp {
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
         let cur_pair = (self.state.theme, self.state.accent);
         if self.applied_theme != Some(cur_pair) {
-            theme::apply(ctx, self.state.theme, self.state.accent);
+            theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
             self.applied_theme = Some(cur_pair);
         }
         if self.window_frame_theme != Some(cur_pair) {
             configure_native_window_frame(
                 frame,
                 self.dark_mode(),
-                theme::border_rgb(self.state.theme, self.state.accent),
+                theme::border_rgb_with_custom(
+                    self.state.theme,
+                    self.state.accent,
+                    &self.state.custom_accent_hex,
+                ),
             );
             self.window_frame_theme = Some(cur_pair);
         }
 
+        // Execute deferred context-menu actions cleanly AFTER child popup viewport closes
+        // so Inspect Element / View Source never corrupt the root window bounds.
+        if let Some(pending) = self.pending_ctx_action.take() {
+            match pending {
+                PendingContextAction::OpenDevTools(tid) => self.engine.open_devtools(tid),
+                PendingContextAction::OpenUrl { url, is_private } => {
+                    let id = self.open_new_tab_with_privacy(&url, true, is_private);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                PendingContextAction::SplitUrl {
+                    tab_id,
+                    url,
+                    is_private,
+                } => {
+                    let id = self.open_new_tab_with_privacy(&url, false, is_private);
+                    self.activate_split_with(tab_id, id);
+                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                }
+                PendingContextAction::OpenInAiPanel(url) => {
+                    self.ai_panel_url = url.clone();
+                    self.state.ai_panel_open = true;
+                    if self.engine.has_tab(AI_SIDEBAR_TAB_ID) {
+                        let data = self.build_internal_data_for(false);
+                        let _ = self.engine.navigate(
+                            AI_SIDEBAR_TAB_ID,
+                            &url,
+                            frame,
+                            self.last_pane_rect,
+                            &self.extensions,
+                            &self.state.shield,
+                            &data,
+                            1.0,
+                            false,
+                        );
+                    }
+                    self.persist();
+                }
+            }
+        }
+
         let screen = ctx.screen_rect();
+        // Sanity guard: if a native DevTools / WebView2 popup ever shrinks root window below 520px wide, recover cleanly.
+        let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
+        if !is_minimized && screen.width() > 0.0 && screen.width() < 520.0 {
+            ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1120.0, 700.0)));
+        }
         let cur_inner_rect = ctx.input(|i| i.viewport().inner_rect);
         if cur_inner_rect != self.last_root_inner_rect {
             let size_same = self.last_root_inner_rect.map(|r| r.size())
@@ -2834,9 +3033,28 @@ impl eframe::App for VaneApp {
         }
         if let Some(st) = self.adblock_checker.poll() {
             let msg = st.message.clone();
+            let installed_now = st.installed_now;
             self.adblock_status = st;
+            self.state.adblock_last_checked_secs = now_secs();
+            if installed_now {
+                self.rescan_extensions();
+                self.extensions_dirty = true;
+            }
             self.notice = Some((msg, false));
             self.refresh_open_internal_tabs();
+        }
+
+        if self.resizing_ai_panel {
+            ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+            if let Some(pos) = hover_pos {
+                let right_w = (screen.max.x - pos.x).round().clamp(320.0, 560.0);
+                self.state.ai_panel_width = right_w;
+            }
+            ctx.request_repaint();
+            if !any_down {
+                self.resizing_ai_panel = false;
+                self.persist();
+            }
         }
 
         if self.resizing_sidebar {
@@ -2921,7 +3139,11 @@ impl eframe::App for VaneApp {
             self.run_idle_suspension(false);
         }
 
-        let p = theme::palette(self.state.theme, self.state.accent);
+        let p = theme::palette_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let focused_id = self.focused_tab_id();
         let (can_back, can_fwd, current_url) = self
             .tab_index(focused_id)
@@ -3571,9 +3793,189 @@ impl eframe::App for VaneApp {
                     ui.add_space(6.0);
                 }
 
-                let avail = ui.available_rect_before_wrap();
-                self.last_viewport_logical_rect = avail;
+                let avail_full = ui.available_rect_before_wrap();
                 let ppp = ctx.pixels_per_point();
+
+                // Right-side Gemini AI & Google Lens Side Panel
+                let ai_gutter = 8.0_f32;
+                let avail = if self.state.ai_panel_open && avail_full.width() > 620.0 {
+                    let ai_w = self
+                        .state
+                        .ai_panel_width
+                        .clamp(320.0, (avail_full.width() * 0.48).max(320.0));
+                    let left_w = (avail_full.width() - ai_w - ai_gutter).max(260.0);
+                    let web_rect = egui::Rect::from_min_size(
+                        avail_full.min,
+                        egui::vec2(left_w, avail_full.height()),
+                    );
+                    let g_rect = egui::Rect::from_min_size(
+                        egui::pos2(web_rect.max.x, avail_full.min.y),
+                        egui::vec2(ai_gutter, avail_full.height()),
+                    );
+                    let ai_outer = egui::Rect::from_min_size(
+                        egui::pos2(g_rect.max.x, avail_full.min.y),
+                        egui::vec2(ai_w, avail_full.height()),
+                    );
+
+                    // Resize handle between main webpage and AI panel
+                    let g_resp = ui
+                        .interact(g_rect, egui::Id::new("ai_panel_divider"), egui::Sense::click_and_drag())
+                        .on_hover_text("Drag to resize AI panel");
+                    if g_resp.hovered() || self.resizing_ai_panel {
+                        ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                    }
+                    if g_resp.is_pointer_button_down_on() && primary_pressed {
+                        self.resizing_ai_panel = true;
+                    }
+                    let g_bar = egui::Rect::from_center_size(g_rect.center(), egui::vec2(3.5, 42.0));
+                    ui.painter().rect_filled(
+                        g_bar,
+                        2.0,
+                        if g_resp.hovered() || self.resizing_ai_panel { p.accent } else { p.border },
+                    );
+
+                    // Right-side AI card chrome + header
+                    ui.painter().rect_filled(ai_outer, 10.0, p.canvas);
+                    let ai_hdr_h = 34.0_f32;
+                    let ai_hdr = egui::Rect::from_min_size(
+                        egui::pos2(ai_outer.min.x + 1.0, ai_outer.min.y + 1.0),
+                        egui::vec2((ai_w - 2.0).max(80.0), ai_hdr_h),
+                    );
+                    ui.painter().rect_filled(ai_hdr, 0.0, p.surface);
+                    ui.painter().line_segment(
+                        [egui::pos2(ai_hdr.min.x, ai_hdr.max.y), egui::pos2(ai_hdr.max.x, ai_hdr.max.y)],
+                        egui::Stroke::new(1.0_f32, p.hairline),
+                    );
+                    draw_sparkle_icon(
+                        ui.painter(),
+                        egui::pos2(ai_hdr.min.x + 16.0, ai_hdr.center().y),
+                        5.6,
+                        p.accent,
+                    );
+                    let is_lens = self.ai_panel_url.contains("lens.google.com");
+                    ui.painter().text(
+                        egui::pos2(ai_hdr.min.x + 28.0, ai_hdr.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        if is_lens { "Google Lens" } else { "Gemini AI" },
+                        egui::FontId::proportional(12.2),
+                        p.ink,
+                    );
+
+                    // Header actions: Gemini Home, Google Lens, Close
+                    let btn_close = egui::Rect::from_center_size(
+                        egui::pos2(ai_hdr.max.x - 16.0, ai_hdr.center().y),
+                        egui::vec2(22.0, 22.0),
+                    );
+                    let cr = ui.interact(btn_close, egui::Id::new("ai_hdr_close"), egui::Sense::click());
+                    if cr.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        ui.painter().rect_filled(btn_close, 6.0, p.surface_hover);
+                    }
+                    draw_close_x(ui.painter(), btn_close.center(), 3.4, if cr.hovered() { p.ink } else { p.ink_muted });
+                    if cr.on_hover_text("Close AI panel").clicked() {
+                        self.state.ai_panel_open = false;
+                        self.persist();
+                    }
+
+                    let btn_lens = egui::Rect::from_center_size(
+                        egui::pos2(ai_hdr.max.x - 42.0, ai_hdr.center().y),
+                        egui::vec2(24.0, 22.0),
+                    );
+                    let lr = ui.interact(btn_lens, egui::Id::new("ai_hdr_lens"), egui::Sense::click());
+                    if lr.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if lr.hovered() || is_lens {
+                        ui.painter().rect_filled(btn_lens, 6.0, if is_lens { p.accent_soft } else { p.surface_hover });
+                    }
+                    draw_lens_icon(ui.painter(), btn_lens.center(), if is_lens { p.accent } else { p.ink_muted });
+                    if lr.on_hover_text("Open Google Lens (Visual Search)").clicked() {
+                        self.ai_panel_url = GOOGLE_LENS_URL.to_string();
+                        if self.engine.has_tab(AI_SIDEBAR_TAB_ID) {
+                            let data = self.build_internal_data_for(false);
+                            let _ = self.engine.navigate(
+                                AI_SIDEBAR_TAB_ID,
+                                GOOGLE_LENS_URL,
+                                frame,
+                                self.last_pane_rect,
+                                &self.extensions,
+                                &self.state.shield,
+                                &data,
+                                1.0,
+                                false,
+                            );
+                        }
+                    }
+
+                    let btn_gem = egui::Rect::from_center_size(
+                        egui::pos2(ai_hdr.max.x - 68.0, ai_hdr.center().y),
+                        egui::vec2(24.0, 22.0),
+                    );
+                    let gr = ui.interact(btn_gem, egui::Id::new("ai_hdr_gem"), egui::Sense::click());
+                    if gr.hovered() {
+                        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    }
+                    if gr.hovered() || !is_lens {
+                        ui.painter().rect_filled(btn_gem, 6.0, if !is_lens { p.accent_soft } else { p.surface_hover });
+                    }
+                    draw_sparkle_icon(ui.painter(), btn_gem.center(), 4.6, if !is_lens { p.accent } else { p.ink_muted });
+                    if gr.on_hover_text("Open Gemini AI").clicked() {
+                        self.ai_panel_url = GEMINI_URL.to_string();
+                        if self.engine.has_tab(AI_SIDEBAR_TAB_ID) {
+                            let data = self.build_internal_data_for(false);
+                            let _ = self.engine.navigate(
+                                AI_SIDEBAR_TAB_ID,
+                                GEMINI_URL,
+                                frame,
+                                self.last_pane_rect,
+                                &self.extensions,
+                                &self.state.shield,
+                                &data,
+                                1.0,
+                                false,
+                            );
+                        }
+                    }
+
+                    let ai_body = egui::Rect::from_min_size(
+                        egui::pos2(ai_outer.min.x + 1.0, ai_hdr.max.y),
+                        egui::vec2((ai_w - 2.0).max(80.0), (ai_outer.height() - ai_hdr_h - 2.0).max(60.0)),
+                    );
+                    let ai_content_rect = ContentRect::from_logical(
+                        ai_body.min.x,
+                        ai_body.min.y,
+                        ai_body.width(),
+                        ai_body.height(),
+                        ppp,
+                    );
+                    if !self.engine.has_tab(AI_SIDEBAR_TAB_ID) {
+                        let data = self.build_internal_data_for(false);
+                        let _ = self.engine.open_tab(
+                            AI_SIDEBAR_TAB_ID,
+                            &self.ai_panel_url,
+                            frame,
+                            ai_content_rect,
+                            &self.extensions,
+                            &self.state.shield,
+                            &data,
+                            1.0,
+                            false,
+                        );
+                    }
+                    visible_panes.push((AI_SIDEBAR_TAB_ID, ai_content_rect));
+
+                    ui.painter().rect_stroke(
+                        ai_outer,
+                        10.0,
+                        egui::Stroke::new(1.0_f32, p.border),
+                        egui::StrokeKind::Inside,
+                    );
+
+                    web_rect
+                } else {
+                    avail_full
+                };
+                self.last_viewport_logical_rect = avail;
 
                 if self.state.split_view.enabled {
                     let primary_id = self.state.active_tab_id;
@@ -3956,8 +4358,10 @@ impl eframe::App for VaneApp {
             self.navigate_tab(tid, "vane://newtab", frame);
         }
 
-        self.engine
-            .sync_panes_with_mode(&visible_panes, self.resizing_split || self.resizing_sidebar);
+        self.engine.sync_panes_with_mode(
+            &visible_panes,
+            self.resizing_split || self.resizing_sidebar || self.resizing_ai_panel,
+        );
     }
 }
 
@@ -4502,9 +4906,17 @@ impl VaneApp {
         } else {
             None
         };
-        let media_h = if active_media.is_some() { 76.0_f32 } else { 0.0 };
-        let dock_h = 38.0_f32;
-        let middle_h = (ui.available_height() - dock_h - media_h - 8.0).max(80.0);
+        let media_h = if active_media.is_some() {
+            if self.audio_panel_open {
+                222.0_f32
+            } else {
+                108.0_f32
+            }
+        } else {
+            0.0
+        };
+        let dock_h = 42.0_f32;
+        let middle_h = (ui.available_height() - dock_h - media_h - 10.0).max(68.0);
 
         let mut nav_to: Option<String> = None;
         let mut switch_to: Option<u64> = None;
@@ -6004,6 +6416,17 @@ impl VaneApp {
                     }
                     if draw_dock_icon_btn(
                         ui,
+                        DockIcon::Ai,
+                        self.state.ai_panel_open,
+                        p,
+                        Some("Gemini AI & Google Lens"),
+                    )
+                    .clicked()
+                    {
+                        self.toggle_ai_panel();
+                    }
+                    if draw_dock_icon_btn(
+                        ui,
                         DockIcon::Split,
                         self.state.split_view.enabled,
                         p,
@@ -6046,7 +6469,11 @@ impl VaneApp {
             .and_then(|d| d.split_drop_side);
         let mut overlay_released = false;
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
 
         let ov_id = egui::ViewportId::from_hash_of("vane_split_drop_overlay");
         let ov_builder = egui::ViewportBuilder::default()
@@ -6222,7 +6649,11 @@ impl VaneApp {
         let mut toggle_theme = false;
         let mut pick_accent: Option<AccentTheme> = None;
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let in_grace = self
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -6632,7 +7063,11 @@ impl VaneApp {
         let border_rgb = if self.top_bar_focused {
             [p.accent.r(), p.accent.g(), p.accent.b()]
         } else {
-            theme::border_rgb(self.state.theme, self.state.accent)
+            theme::border_rgb_with_custom(
+                self.state.theme,
+                self.state.accent,
+                &self.state.custom_accent_hex,
+            )
         };
 
         let popup_id = egui::ViewportId::from_hash_of("vane_floating_search_bar");
@@ -6911,7 +7346,11 @@ impl VaneApp {
         let pop_x = (root_origin.x + self.sidebar_addr_rect.min.x).round();
         let pop_y = (root_origin.y + self.sidebar_addr_rect.max.y + 6.0).round();
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let mut chosen: Option<SuggestionAction> = None;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_sidebar_suggestions");
@@ -6977,7 +7416,11 @@ impl VaneApp {
         let mut new_tab_url: Option<String> = None;
         let mut remove_hist: Option<(String, u64)> = None;
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let in_grace = self
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -7250,7 +7693,11 @@ impl VaneApp {
         let mut open_file_path: Option<String> = None;
         let mut reveal_file_path: Option<String> = None;
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let in_grace = self
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -7520,7 +7967,11 @@ impl VaneApp {
         let mut do_reload = false;
         let mut toggle_ext_id: Option<String> = None;
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let in_grace = self
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -7766,7 +8217,11 @@ impl VaneApp {
             .with_inner_size(egui::vec2(win_w, win_h));
 
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         ctx.show_viewport_immediate(vp_id, builder, |win_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Settings", dark, border_rgb);
             if win_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
@@ -8179,6 +8634,64 @@ impl VaneApp {
                                             }
                                         }
                                     });
+                                    ui.add_space(10.0);
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new("Custom Color:").size(12.2).color(p.ink_muted));
+                                        let mut rgb = self.custom_color_rgb;
+                                        if ui.color_edit_button_srgb(&mut rgb).changed() {
+                                            let hex = format!("#{:02X}{:02X}{:02X}", rgb[0], rgb[1], rgb[2]);
+                                            self.set_custom_color_hex(ctx, &hex);
+                                        }
+                                        if !self.state.custom_accent_hex.is_empty()
+                                            && ui.small_button("Reset").clicked()
+                                        {
+                                            self.state.custom_accent_hex.clear();
+                                            theme::apply_with_custom(ctx, self.state.theme, self.state.accent, "");
+                                            self.applied_theme = Some((self.state.theme, self.state.accent));
+                                            self.window_frame_theme = None;
+                                            self.refresh_open_internal_tabs();
+                                            self.persist();
+                                        }
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Start Page Wallpaper").strong());
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        for (lbl, id) in [
+                                            ("None", ""),
+                                            ("Mist", "preset:nordic_mist"),
+                                            ("Cobalt", "preset:cobalt_wave"),
+                                            ("Dusk", "preset:alpine_dusk"),
+                                            ("Sand", "preset:warm_sand"),
+                                            ("Aurora", "preset:midnight_aurora"),
+                                        ] {
+                                            if ui
+                                                .selectable_label(
+                                                    self.state.newtab_wallpaper == id,
+                                                    lbl,
+                                                )
+                                                .clicked()
+                                            {
+                                                self.state.newtab_wallpaper = id.to_string();
+                                                self.cached_wallpaper_data_uri = None;
+                                                self.refresh_open_internal_tabs();
+                                                self.persist();
+                                            }
+                                        }
+                                        if ui.small_button("Choose Image...").clicked() {
+                                            if let Some(path) = prompt_open_image_file_dialog() {
+                                                let p_str = path.to_string_lossy().to_string();
+                                                if let Some(uri) = encode_image_as_data_uri(&path) {
+                                                    self.cached_wallpaper_data_uri =
+                                                        Some((p_str.clone(), uri));
+                                                    self.state.newtab_wallpaper = p_str;
+                                                    self.refresh_open_internal_tabs();
+                                                    self.persist();
+                                                }
+                                            }
+                                        }
+                                    });
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Sidebar").strong());
@@ -8263,21 +8776,55 @@ impl VaneApp {
                                         {
                                             toggle_ext_id = Some(ext_id.clone());
                                         }
-                                        ui.horizontal(|ui| {
-                                            if ui.small_button("Check for Updates").clicked() {
-                                                self.adblock_status.message = "Checking GitHub...".to_string();
-                                                self.adblock_checker.check(ext_ver.clone());
-                                            }
-                                            ui.label(
-                                                egui::RichText::new(&self.adblock_status.message)
-                                                    .size(11.0)
-                                                    .color(if self.adblock_status.update_available {
-                                                        p.warning
-                                                    } else {
-                                                        p.ink_muted
-                                                    }),
+                                    ui.add_space(6.0);
+                                    if ui
+                                        .button(if self.state.adblock_auto_update {
+                                            "Auto-Update: On"
+                                        } else {
+                                            "Auto-Update: Off"
+                                        })
+                                        .clicked()
+                                    {
+                                        self.state.adblock_auto_update =
+                                            !self.state.adblock_auto_update;
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                    ui.horizontal_wrapped(|ui| {
+                                        if ui.small_button("Check for Updates").clicked() {
+                                            self.adblock_status.message = "Checking GitHub...".to_string();
+                                            self.adblock_checker.check_with_auto(
+                                                ext_ver.clone(),
+                                                false,
+                                                self.extensions_dir.clone(),
                                             );
-                                        });
+                                        }
+                                        if self.adblock_status.update_available {
+                                            if let (Some(dl), Some(latest)) = (
+                                                self.adblock_status.download_url.clone(),
+                                                self.adblock_status.latest_version.clone(),
+                                            ) {
+                                                if ui.small_button("Install Update Now").clicked() {
+                                                    self.adblock_status.message =
+                                                        format!("Downloading v{latest}...");
+                                                    self.adblock_checker.install_now(
+                                                        dl,
+                                                        latest,
+                                                        self.extensions_dir.clone(),
+                                                    );
+                                                }
+                                            }
+                                        }
+                                        ui.label(
+                                            egui::RichText::new(&self.adblock_status.message)
+                                                .size(11.0)
+                                                .color(if self.adblock_status.update_available {
+                                                    p.warning
+                                                } else {
+                                                    p.ink_muted
+                                                }),
+                                        );
+                                    });
                                         ui.label(
                                             egui::RichText::new(if ublock_on {
                                                 "Built-in JS Shield is automatically disabled while uBlock Origin Lite is active."
@@ -8796,7 +9343,7 @@ impl VaneApp {
                                 );
                                 ui.add_space(12.0);
                                 card(ui, &mut |ui| {
-                                    ui.label("Version: 1.0.0");
+                                    ui.label("Version: 1.1.0");
                                     ui.label(format!(
                                         "Engine: vEngine ({} · Chromium {})",
                                         self.state.engine_backend.label(),
@@ -9429,6 +9976,8 @@ impl VaneApp {
         }
         if has_img {
             actions.push(Some(("open_img", "Open Image in New Tab".to_string(), "")));
+            actions.push(Some(("lens_img", "Search Image with Google Lens".to_string(), "")));
+            actions.push(Some(("gemini_img", "Google Lens in AI Side Panel".to_string(), "")));
             actions.push(Some(("copy_img", "Copy Image URL".to_string(), "")));
             actions.push(None);
         }
@@ -9475,7 +10024,11 @@ impl VaneApp {
         let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
 
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let in_grace = self
             .context_menu_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(120));
@@ -9579,30 +10132,53 @@ impl VaneApp {
             self.context_menu = None;
             match key {
                 "open_link" => {
-                    let id = self.open_new_tab_with_privacy(&info.link_url, true, is_priv);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: info.link_url,
+                        is_private: is_priv,
+                    });
                 }
                 "split_link" => {
-                    let id = self.open_new_tab_with_privacy(&info.link_url, false, is_priv);
-                    self.activate_split_with(tab_id, id);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    self.pending_ctx_action = Some(PendingContextAction::SplitUrl {
+                        tab_id,
+                        url: info.link_url,
+                        is_private: is_priv,
+                    });
                 }
                 "priv_link" => {
-                    let id = self.open_new_tab_with_privacy(&info.link_url, true, true);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: info.link_url,
+                        is_private: true,
+                    });
                 }
                 "copy_link" => ctx.copy_text(info.link_url),
                 "open_img" => {
-                    let id = self.open_new_tab_with_privacy(&info.img_url, true, is_priv);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: info.img_url,
+                        is_private: is_priv,
+                    });
+                }
+                "lens_img" => {
+                    let enc = vane_engine::suggest::percent_encode_query(&info.img_url);
+                    let lens_url = format!("https://lens.google.com/uploadbyurl?url={enc}");
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: lens_url,
+                        is_private: is_priv,
+                    });
+                }
+                "gemini_img" => {
+                    let enc = vane_engine::suggest::percent_encode_query(&info.img_url);
+                    let lens_url = format!("https://lens.google.com/uploadbyurl?url={enc}");
+                    self.pending_ctx_action = Some(PendingContextAction::OpenInAiPanel(lens_url));
                 }
                 "copy_img" => ctx.copy_text(info.img_url),
                 "copy_sel" => ctx.copy_text(info.selected_text),
                 "cut" => self.engine.eval_js(tab_id, "document.execCommand('cut');"),
                 "paste" => self.engine.eval_js(tab_id, "document.execCommand('paste');"),
                 "search_sel" => {
-                    let id = self.open_new_tab_with_privacy(&info.selected_text, true, is_priv);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: info.selected_text,
+                        is_private: is_priv,
+                    });
                 }
                 "back" => self.go_back(tab_id, frame),
                 "forward" => self.go_forward(tab_id, frame),
@@ -9611,21 +10187,33 @@ impl VaneApp {
                     self.engine.reload(tab_id, &info.page_url, &data);
                 }
                 "new_tab" => {
-                    let id = self.open_new_tab("vane://newtab", true);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: "vane://newtab".to_string(),
+                        is_private: false,
+                    });
                 }
                 "new_priv" => {
-                    let id = self.open_new_tab_with_privacy("vane://newtab", true, true);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: "vane://newtab".to_string(),
+                        is_private: true,
+                    });
                 }
                 "copy_page" => ctx.copy_text(info.page_url),
                 "print" => self.engine.eval_js(tab_id, "window.print();"),
                 "view_source" => {
-                    let src = format!("view-source:{}", info.page_url);
-                    let id = self.open_new_tab_with_privacy(&src, true, is_priv);
-                    self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+                    let src = if info.page_url.to_ascii_lowercase().starts_with("view-source:") {
+                        info.page_url
+                    } else {
+                        format!("view-source:{}", info.page_url)
+                    };
+                    self.pending_ctx_action = Some(PendingContextAction::OpenUrl {
+                        url: src,
+                        is_private: is_priv,
+                    });
                 }
-                "inspect" => self.engine.open_devtools(tab_id),
+                "inspect" => {
+                    self.pending_ctx_action = Some(PendingContextAction::OpenDevTools(tab_id));
+                }
                 _ => {}
             }
         } else if close_menu {
@@ -9764,7 +10352,11 @@ impl VaneApp {
         let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
 
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let in_grace = self
             .tab_action_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -10074,7 +10666,11 @@ impl VaneApp {
             .round();
 
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let in_grace = self
             .quick_search_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(160));
@@ -10439,7 +11035,11 @@ impl VaneApp {
         let pop_x = (root_origin.x + vp_rect.min.x + 10.0).round();
         let pop_y = (root_origin.y + vp_rect.max.y - pop_h - 10.0).round();
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb(self.state.theme, self.state.accent);
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
         let spin_phase = (ctx.input(|i| i.time) as f32) * 7.0;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_loading_status_pill");

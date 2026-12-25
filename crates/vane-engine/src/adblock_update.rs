@@ -1,3 +1,4 @@
+use std::path::{Path, PathBuf};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::Arc;
 use std::thread;
@@ -7,8 +8,10 @@ pub struct AdblockUpdateStatus {
     pub installed_version: String,
     pub latest_version: Option<String>,
     pub release_url: String,
+    pub download_url: Option<String>,
     pub update_available: bool,
     pub checked_ok: bool,
+    pub installed_now: bool,
     pub message: String,
 }
 
@@ -18,26 +21,73 @@ impl Default for AdblockUpdateStatus {
             installed_version: String::new(),
             latest_version: None,
             release_url: "https://github.com/uBlockOrigin/uBOL-home/releases/latest".to_string(),
+            download_url: None,
             update_available: false,
             checked_ok: false,
+            installed_now: false,
             message: "Not checked yet".to_string(),
         }
     }
 }
 
+enum UpdateCommand {
+    Check {
+        installed_version: String,
+        auto_install: bool,
+        extensions_dir: Option<PathBuf>,
+    },
+    InstallNow {
+        download_url: String,
+        target_version: String,
+        extensions_dir: PathBuf,
+    },
+}
+
 pub struct AdblockUpdateChecker {
-    tx: Sender<String>,
+    tx: Sender<UpdateCommand>,
     rx: Receiver<AdblockUpdateStatus>,
 }
 
 impl AdblockUpdateChecker {
     pub fn new(repaint: Arc<dyn Fn() + Send + Sync>) -> Self {
-        let (req_tx, req_rx) = mpsc::channel::<String>();
+        let (req_tx, req_rx) = mpsc::channel::<UpdateCommand>();
         let (res_tx, res_rx) = mpsc::channel::<AdblockUpdateStatus>();
 
         thread::spawn(move || {
-            while let Ok(installed) = req_rx.recv() {
-                let status = check_latest_ubol_release(&installed);
+            while let Ok(cmd) = req_rx.recv() {
+                let status = match cmd {
+                    UpdateCommand::Check {
+                        installed_version,
+                        auto_install,
+                        extensions_dir,
+                    } => {
+                        let mut st = check_latest_ubol_release(&installed_version);
+                        if auto_install && st.update_available {
+                            if let (Some(dl), Some(latest), Some(ext_dir)) = (
+                                st.download_url.clone(),
+                                st.latest_version.clone(),
+                                extensions_dir,
+                            ) {
+                                st = install_ubol_zip(&dl, &latest, &ext_dir, st);
+                            }
+                        }
+                        st
+                    }
+                    UpdateCommand::InstallNow {
+                        download_url,
+                        target_version,
+                        extensions_dir,
+                    } => {
+                        let base = AdblockUpdateStatus {
+                            installed_version: target_version.clone(),
+                            latest_version: Some(target_version.clone()),
+                            download_url: Some(download_url.clone()),
+                            checked_ok: true,
+                            ..Default::default()
+                        };
+                        install_ubol_zip(&download_url, &target_version, &extensions_dir, base)
+                    }
+                };
                 if res_tx.send(status).is_ok() {
                     (repaint)();
                 }
@@ -51,7 +101,37 @@ impl AdblockUpdateChecker {
     }
 
     pub fn check(&self, installed_version: String) {
-        let _ = self.tx.send(installed_version);
+        let _ = self.tx.send(UpdateCommand::Check {
+            installed_version,
+            auto_install: false,
+            extensions_dir: None,
+        });
+    }
+
+    pub fn check_with_auto(
+        &self,
+        installed_version: String,
+        auto_install: bool,
+        extensions_dir: PathBuf,
+    ) {
+        let _ = self.tx.send(UpdateCommand::Check {
+            installed_version,
+            auto_install,
+            extensions_dir: Some(extensions_dir),
+        });
+    }
+
+    pub fn install_now(
+        &self,
+        download_url: String,
+        target_version: String,
+        extensions_dir: PathBuf,
+    ) {
+        let _ = self.tx.send(UpdateCommand::InstallNow {
+            download_url,
+            target_version,
+            extensions_dir,
+        });
     }
 
     pub fn poll(&self) -> Option<AdblockUpdateStatus> {
@@ -100,22 +180,18 @@ pub fn parse_github_release_json(raw: &str, installed_version: &str) -> AdblockU
     let Ok(val) = serde_json::from_str::<serde_json::Value>(raw) else {
         return AdblockUpdateStatus {
             installed_version: installed_version.to_string(),
-            latest_version: None,
             release_url: default_url,
-            update_available: false,
-            checked_ok: false,
             message: "Unable to parse release feed (offline or rate limited)".to_string(),
+            ..Default::default()
         };
     };
 
     let Some(tag) = val.get("tag_name").and_then(|v| v.as_str()) else {
         return AdblockUpdateStatus {
             installed_version: installed_version.to_string(),
-            latest_version: None,
             release_url: default_url,
-            update_available: false,
-            checked_ok: false,
             message: "Release info unavailable".to_string(),
+            ..Default::default()
         };
     };
     let latest = tag.trim().trim_start_matches(['v', 'V']).to_string();
@@ -125,6 +201,31 @@ pub fn parse_github_release_json(raw: &str, installed_version: &str) -> AdblockU
         .filter(|s| s.starts_with("https://"))
         .unwrap_or(&default_url)
         .to_string();
+
+    let mut download_url: Option<String> = None;
+    if let Some(assets) = val.get("assets").and_then(|v| v.as_array()) {
+        for asset in assets {
+            let name = asset
+                .get("name")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_ascii_lowercase();
+            let dl = asset
+                .get("browser_download_url")
+                .and_then(|v| v.as_str())
+                .unwrap_or("");
+            if !dl.starts_with("https://") || !name.ends_with(".zip") {
+                continue;
+            }
+            if name.contains("chromium") && name.contains("mv3") {
+                download_url = Some(dl.to_string());
+                break;
+            }
+            if name.contains("chromium") || download_url.is_none() {
+                download_url = Some(dl.to_string());
+            }
+        }
+    }
 
     let update_available = is_newer_version(installed_version, &latest);
     let message = if installed_version.trim().is_empty() {
@@ -139,10 +240,118 @@ pub fn parse_github_release_json(raw: &str, installed_version: &str) -> AdblockU
         installed_version: installed_version.to_string(),
         latest_version: Some(latest),
         release_url,
+        download_url,
         update_available,
         checked_ok: true,
+        installed_now: false,
         message,
     }
+}
+
+#[cfg(windows)]
+fn install_ubol_zip(
+    download_url: &str,
+    target_version: &str,
+    extensions_dir: &Path,
+    mut base: AdblockUpdateStatus,
+) -> AdblockUpdateStatus {
+    use std::fs;
+    use std::process::Command;
+
+    if !download_url.starts_with("https://") {
+        base.message = "Refused non-HTTPS update URL".to_string();
+        return base;
+    }
+
+    let tmp_zip = std::env::temp_dir().join("vane_ubol_update.zip");
+    let staging = extensions_dir.join(".ubol-update-staging");
+    let target = extensions_dir.join("ublock-origin-lite");
+    let _ = fs::remove_file(&tmp_zip);
+    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::create_dir_all(&staging);
+
+    let url_esc = download_url.replace('\'', "''");
+    let zip_esc = tmp_zip.to_string_lossy().replace('\'', "''");
+    let stg_esc = staging.to_string_lossy().replace('\'', "''");
+    let ps_cmd = format!(
+        "$ProgressPreference='SilentlyContinue'; Invoke-WebRequest -Uri '{url_esc}' -OutFile '{zip_esc}' -UseBasicParsing; Expand-Archive -Path '{zip_esc}' -DestinationPath '{stg_esc}' -Force"
+    );
+
+    let res = Command::new("powershell")
+        .args(["-NoProfile", "-WindowStyle", "Hidden", "-Command", &ps_cmd])
+        .output();
+
+    let Ok(out) = res else {
+        let _ = fs::remove_file(&tmp_zip);
+        let _ = fs::remove_dir_all(&staging);
+        base.message = "Failed to invoke updater PowerShell".to_string();
+        return base;
+    };
+    if !out.status.success() {
+        let _ = fs::remove_file(&tmp_zip);
+        let _ = fs::remove_dir_all(&staging);
+        base.message = format!("Update download failed (v{target_version})");
+        return base;
+    }
+
+    // Handle either flat manifest.json or single nested folder inside the archive.
+    let extracted_root = if staging.join("manifest.json").exists() {
+        Some(staging.clone())
+    } else {
+        fs::read_dir(&staging)
+            .ok()
+            .and_then(|rd| {
+                rd.filter_map(|e| e.ok().map(|e| e.path()))
+                    .find(|p| p.is_dir() && p.join("manifest.json").exists())
+            })
+    };
+
+    let Some(valid_root) = extracted_root else {
+        let _ = fs::remove_file(&tmp_zip);
+        let _ = fs::remove_dir_all(&staging);
+        base.message = "Downloaded archive missing manifest.json".to_string();
+        return base;
+    };
+
+    let backup = extensions_dir.join(".ubol-update-backup");
+    let _ = fs::remove_dir_all(&backup);
+    if target.exists() && fs::rename(&target, &backup).is_err() {
+        let _ = fs::remove_file(&tmp_zip);
+        let _ = fs::remove_dir_all(&staging);
+        base.message = "Could not replace uBlock folder (try closing open pages first)".to_string();
+        return base;
+    }
+
+    if fs::rename(&valid_root, &target).is_err() {
+        if backup.exists() {
+            let _ = fs::rename(&backup, &target);
+        }
+        let _ = fs::remove_file(&tmp_zip);
+        let _ = fs::remove_dir_all(&staging);
+        base.message = "Failed to move updated uBlock Origin Lite into place".to_string();
+        return base;
+    }
+
+    let _ = fs::remove_dir_all(&backup);
+    let _ = fs::remove_dir_all(&staging);
+    let _ = fs::remove_file(&tmp_zip);
+
+    base.installed_version = target_version.to_string();
+    base.update_available = false;
+    base.installed_now = true;
+    base.message = format!("Updated uBlock Origin Lite to v{target_version}");
+    base
+}
+
+#[cfg(not(windows))]
+fn install_ubol_zip(
+    _download_url: &str,
+    _target_version: &str,
+    _extensions_dir: &Path,
+    mut base: AdblockUpdateStatus,
+) -> AdblockUpdateStatus {
+    base.message = "In-app update supported on Windows".to_string();
+    base
 }
 
 #[cfg(windows)]
@@ -160,7 +369,7 @@ fn check_latest_ubol_release(installed_version: &str) -> AdblockUpdateStatus {
         WINHTTP_FLAG_SECURE,
     };
 
-    let ua = to_wide_null("VaneBrowser/1.0");
+    let ua = to_wide_null("VaneBrowser/1.1");
     let host_w = to_wide_null("api.github.com");
     let verb_w = to_wide_null("GET");
     let path_w = to_wide_null("/repos/uBlockOrigin/uBOL-home/releases/latest");
@@ -275,18 +484,28 @@ mod tests {
     use super::*;
 
     #[test]
-    fn compares_versions_and_parses_release_json() {
+    fn compares_versions_and_parses_release_assets() {
         assert!(is_newer_version("2025.1201.1", "2026.1201.0"));
         assert!(is_newer_version("1.50.0", "1.50.1"));
         assert!(!is_newer_version("2026.1220.0", "2026.1220.0"));
         assert!(!is_newer_version("2026.1225.0", "2026.1201.0"));
 
-        let raw = r#"{"tag_name":"v2026.1225.0","html_url":"https://github.com/uBlockOrigin/uBOL-home/releases/tag/v2026.1225.0"}"#;
+        let raw = r#"{
+          "tag_name": "v2026.1225.0",
+          "html_url": "https://github.com/uBlockOrigin/uBOL-home/releases/tag/v2026.1225.0",
+          "assets": [
+            {"name": "uBOLite_2026.1225.0.firefox.signed.xpi", "browser_download_url": "https://github.com/uBlockOrigin/uBOL-home/releases/download/v2026.1225.0/ff.xpi"},
+            {"name": "uBOLite_2026.1225.0.chromium.mv3.zip", "browser_download_url": "https://github.com/uBlockOrigin/uBOL-home/releases/download/v2026.1225.0/ubol.chromium.mv3.zip"}
+          ]
+        }"#;
         let up = parse_github_release_json(raw, "2026.1201.0");
         assert!(up.checked_ok);
         assert!(up.update_available);
         assert_eq!(up.latest_version.as_deref(), Some("2026.1225.0"));
-        assert!(up.message.contains("Update available"));
+        assert_eq!(
+            up.download_url.as_deref(),
+            Some("https://github.com/uBlockOrigin/uBOL-home/releases/download/v2026.1225.0/ubol.chromium.mv3.zip")
+        );
 
         let cur = parse_github_release_json(raw, "2026.1225.0");
         assert!(cur.checked_ok);

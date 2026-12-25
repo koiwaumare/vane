@@ -255,6 +255,99 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
     }
 }
 
+pub fn parse_hex_rgb(raw: &str) -> Option<[u8; 3]> {
+    let s = raw.trim().trim_start_matches('#');
+    if s.len() != 6 {
+        return None;
+    }
+    let r = u8::from_str_radix(&s[0..2], 16).ok()?;
+    let g = u8::from_str_radix(&s[2..4], 16).ok()?;
+    let b = u8::from_str_radix(&s[4..6], 16).ok()?;
+    Some([r, g, b])
+}
+
+pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) -> Palette {
+    let Some([r, g, b]) = parse_hex_rgb(custom_hex) else {
+        return palette(mode, accent);
+    };
+    let custom = Color32::from_rgb(r, g, b);
+    let lum = 0.2126 * (r as f32 / 255.0) + 0.7152 * (g as f32 / 255.0) + 0.0722 * (b as f32 / 255.0);
+    let accent_on = if lum > 0.60 {
+        Color32::from_rgb(0x14, 0x17, 0x1D)
+    } else {
+        Color32::WHITE
+    };
+    match mode {
+        ThemeMode::Paper => {
+            let accent_ui = if lum > 0.78 {
+                lerp_color(custom, Color32::from_rgb(0x18, 0x20, 0x30), 0.35)
+            } else {
+                custom
+            };
+            Palette {
+                frame_bg: lerp_color(Color32::from_rgb(0xF5, 0xF6, 0xF8), custom, 0.12),
+                canvas: Color32::WHITE,
+                surface: lerp_color(Color32::from_rgb(0xEE, 0xF0, 0xF4), custom, 0.17),
+                surface_hover: lerp_color(Color32::from_rgb(0xE4, 0xE7, 0xED), custom, 0.22),
+                surface_active: Color32::WHITE,
+                surface_elevated: lerp_color(Color32::WHITE, custom, 0.04),
+                border: lerp_color(Color32::from_rgb(0xD2, 0xD7, 0xE0), custom, 0.24),
+                hairline: lerp_color(Color32::from_rgb(0xDC, 0xE1, 0xE9), custom, 0.18),
+                ink: lerp_color(Color32::from_rgb(0x18, 0x1C, 0x24), custom, 0.14),
+                ink_muted: lerp_color(Color32::from_rgb(0x4E, 0x56, 0x66), custom, 0.18),
+                accent: accent_ui,
+                accent_soft: Color32::from_rgba_unmultiplied(accent_ui.r(), accent_ui.g(), accent_ui.b(), 36),
+                accent_on,
+                shield_green: Color32::from_rgb(0x15, 0x80, 0x52),
+                warning: Color32::from_rgb(0xB4, 0x69, 0x05),
+                error: Color32::from_rgb(0xC8, 0x28, 0x36),
+                close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            }
+        }
+        ThemeMode::Ink => {
+            let accent_ui = if lum < 0.28 {
+                lerp_color(custom, Color32::WHITE, 0.45)
+            } else {
+                custom
+            };
+            let on_ink = if (0.2126 * (accent_ui.r() as f32 / 255.0)
+                + 0.7152 * (accent_ui.g() as f32 / 255.0)
+                + 0.0722 * (accent_ui.b() as f32 / 255.0))
+                > 0.56
+            {
+                Color32::from_rgb(0x0E, 0x12, 0x1A)
+            } else {
+                Color32::WHITE
+            };
+            Palette {
+                frame_bg: lerp_color(Color32::from_rgb(0x14, 0x16, 0x1C), custom, 0.14),
+                canvas: Color32::from_rgb(0x0E, 0x10, 0x14),
+                surface: lerp_color(Color32::from_rgb(0x1C, 0x20, 0x28), custom, 0.18),
+                surface_hover: lerp_color(Color32::from_rgb(0x25, 0x2A, 0x35), custom, 0.23),
+                surface_active: lerp_color(Color32::from_rgb(0x2E, 0x34, 0x42), custom, 0.26),
+                surface_elevated: lerp_color(Color32::from_rgb(0x19, 0x1D, 0x25), custom, 0.15),
+                border: lerp_color(Color32::from_rgb(0x32, 0x38, 0x46), custom, 0.26),
+                hairline: lerp_color(Color32::from_rgb(0x26, 0x2B, 0x36), custom, 0.20),
+                ink: Color32::from_rgb(0xF1, 0xF3, 0xF8),
+                ink_muted: lerp_color(Color32::from_rgb(0x9E, 0xA6, 0xB8), custom, 0.18),
+                accent: accent_ui,
+                accent_soft: Color32::from_rgba_unmultiplied(accent_ui.r(), accent_ui.g(), accent_ui.b(), 46),
+                accent_on: on_ink,
+                shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
+                warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
+                error: Color32::from_rgb(0xF4, 0x6A, 0x72),
+                close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            }
+        }
+    }
+}
+
+pub fn border_rgb_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) -> [u8; 3] {
+    let b = palette_with_custom(mode, accent, custom_hex).border;
+    [b.r(), b.g(), b.b()]
+}
+
+#[allow(dead_code)]
 pub fn border_rgb(mode: ThemeMode, accent: AccentTheme) -> [u8; 3] {
     let b = palette(mode, accent).border;
     [b.r(), b.g(), b.b()]
@@ -312,8 +405,8 @@ pub fn paint_elevated_pill(
     painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
 }
 
-fn build_visuals(mode: ThemeMode, accent: AccentTheme) -> Visuals {
-    let p = palette(mode, accent);
+fn build_visuals_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) -> Visuals {
+    let p = palette_with_custom(mode, accent, custom_hex);
     let mut visuals = match mode {
         ThemeMode::Ink => Visuals::dark(),
         ThemeMode::Paper => Visuals::light(),
@@ -362,9 +455,14 @@ fn build_visuals(mode: ThemeMode, accent: AccentTheme) -> Visuals {
     visuals
 }
 
+#[allow(dead_code)]
 pub fn apply(ctx: &egui::Context, mode: ThemeMode, accent: AccentTheme) {
-    ctx.set_visuals_of(egui::Theme::Dark, build_visuals(ThemeMode::Ink, accent));
-    ctx.set_visuals_of(egui::Theme::Light, build_visuals(ThemeMode::Paper, accent));
+    apply_with_custom(ctx, mode, accent, "");
+}
+
+pub fn apply_with_custom(ctx: &egui::Context, mode: ThemeMode, accent: AccentTheme, custom_hex: &str) {
+    ctx.set_visuals_of(egui::Theme::Dark, build_visuals_custom(ThemeMode::Ink, accent, custom_hex));
+    ctx.set_visuals_of(egui::Theme::Light, build_visuals_custom(ThemeMode::Paper, accent, custom_hex));
     ctx.set_theme(match mode {
         ThemeMode::Ink => egui::ThemePreference::Dark,
         ThemeMode::Paper => egui::ThemePreference::Light,
@@ -402,34 +500,33 @@ fn blend_rgba(dst: &mut [f32; 4], rgb: [f32; 3], a: f32) {
     dst[3] = out_a;
 }
 
-/// Approved Concept A — Aerofoil Vane inside a Pure Porcelain rounded squircle (4x4 supersampled).
+/// Approved Concept B — Compass Cut inside a Pure Porcelain rounded squircle (4x4 supersampled).
 pub fn build_vane_icon() -> egui::IconData {
     let size = 64usize;
     let mut rgba = vec![0u8; size * size * 4];
 
     let bg_white = [1.0_f32, 1.0, 1.0];
     let rim_col = [0xCB as f32 / 255.0, 0xD5 as f32 / 255.0, 0xE1 as f32 / 255.0];
-    let cobalt = [0x25 as f32 / 255.0, 0x63 as f32 / 255.0, 0xEB as f32 / 255.0];
     let slate = [0x15 as f32 / 255.0, 0x1D as f32 / 255.0, 0x33 as f32 / 255.0];
-    let coral = [0xF2 as f32 / 255.0, 0x5C as f32 / 255.0, 0x43 as f32 / 255.0];
+    let cobalt = [0x25 as f32 / 255.0, 0x63 as f32 / 255.0, 0xEB as f32 / 255.0];
 
-    let left_quad = [
-        (52.0 / 256.0, 62.0 / 256.0),
-        (90.0 / 256.0, 62.0 / 256.0),
-        (147.0 / 256.0, 160.73 / 256.0),
-        (128.0 / 256.0, 193.64 / 256.0),
+    let quad_left = [
+        (52.00 / 256.0, 62.00 / 256.0),
+        (91.65 / 256.0, 62.00 / 256.0),
+        (147.83 / 256.0, 159.29 / 256.0),
+        (128.00 / 256.0, 193.64 / 256.0),
     ];
-    let back_quad = [
-        (128.0 / 256.0, 127.82 / 256.0),
-        (147.0 / 256.0, 94.91 / 256.0),
-        (185.0 / 256.0, 94.91 / 256.0),
-        (147.0 / 256.0, 160.73 / 256.0),
+    let quad_stub = [
+        (128.00 / 256.0, 124.96 / 256.0),
+        (137.91 / 256.0, 107.79 / 256.0),
+        (167.65 / 256.0, 124.96 / 256.0),
+        (147.83 / 256.0, 159.29 / 256.0),
     ];
-    let coral_quad = [
-        (166.0 / 256.0, 62.0 / 256.0),
-        (204.0 / 256.0, 62.0 / 256.0),
-        (185.0 / 256.0, 94.91 / 256.0),
-        (147.0 / 256.0, 94.91 / 256.0),
+    let quad_fin = [
+        (164.35 / 256.0, 62.00 / 256.0),
+        (204.00 / 256.0, 62.00 / 256.0),
+        (175.91 / 256.0, 110.65 / 256.0),
+        (146.17 / 256.0, 93.48 / 256.0),
     ];
 
     let margin = 0.039_f32;
@@ -453,13 +550,10 @@ pub fn build_vane_icon() -> egui::IconData {
                         if sq > -rim_w {
                             blend_rgba(&mut col, rim_col, 0.92);
                         }
-                        if point_in_quad(nx, ny, coral_quad) {
-                            blend_rgba(&mut col, coral, 1.0);
-                        }
-                        if point_in_quad(nx, ny, back_quad) {
+                        if point_in_quad(nx, ny, quad_left) || point_in_quad(nx, ny, quad_stub) {
                             blend_rgba(&mut col, slate, 1.0);
                         }
-                        if point_in_quad(nx, ny, left_quad) {
+                        if point_in_quad(nx, ny, quad_fin) {
                             blend_rgba(&mut col, cobalt, 1.0);
                         }
                     }

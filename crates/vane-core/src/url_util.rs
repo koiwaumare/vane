@@ -20,6 +20,7 @@ pub fn normalize_input_url_with_engine(raw: &str, engine: SearchEngine) -> Strin
         || lower.starts_with("http://")
         || lower.starts_with("https://")
         || lower.starts_with("file://")
+        || lower.starts_with("view-source:")
         || lower.starts_with("about:")
     {
         return trimmed.to_string();
@@ -96,6 +97,7 @@ pub fn resolve_quick_search_url(
         || lower.starts_with("http://")
         || lower.starts_with("https://")
         || lower.starts_with("file://")
+        || lower.starts_with("view-source:")
     {
         return trimmed.to_string();
     }
@@ -162,6 +164,10 @@ pub fn short_title_for_url(raw_url: &str) -> String {
         "vane://settings" => return "Settings".to_string(),
         _ => {}
     }
+    if lower.starts_with("view-source:") {
+        let inner = raw_url.trim()[12..].trim();
+        return format!("Source: {}", short_title_for_url(inner));
+    }
     if is_vane_url(raw_url) {
         let name = raw_url.trim().trim_start_matches("vane://");
         return if name.is_empty() {
@@ -189,6 +195,14 @@ mod tests {
         assert_eq!(normalize_input_url(""), "vane://newtab");
         assert_eq!(normalize_input_url("vane://settings"), "vane://settings");
         assert_eq!(normalize_input_url("example.com"), "https://example.com");
+        assert_eq!(
+            normalize_input_url("view-source:https://example.com/"),
+            "view-source:https://example.com/"
+        );
+        assert_eq!(
+            short_title_for_url("view-source:https://example.com/"),
+            "Source: example.com"
+        );
         assert_eq!(
             normalize_input_url("localhost:3000"),
             "http://localhost:3000"

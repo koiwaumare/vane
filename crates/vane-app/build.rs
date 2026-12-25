@@ -23,8 +23,8 @@ fn main() {
         r#"1 ICON "{ico_rc_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 1,0,0,0
-PRODUCTVERSION 1,0,0,0
+FILEVERSION 1,1,0,0
+PRODUCTVERSION 1,1,0,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -37,12 +37,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Vane\0"
             VALUE "FileDescription", "Vane Browser\0"
-            VALUE "FileVersion", "1.0.0.0\0"
+            VALUE "FileVersion", "1.1.0.0\0"
             VALUE "InternalName", "Vane\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Vane\0"
             VALUE "OriginalFilename", "Vane.exe\0"
             VALUE "ProductName", "Vane\0"
-            VALUE "ProductVersion", "1.0.0\0"
+            VALUE "ProductVersion", "1.1.0\0"
         END
     END
     BLOCK "VarFileInfo"
@@ -122,36 +122,35 @@ fn blend(dst: &mut [f32; 4], rgb: [f32; 3], a: f32) {
     dst[3] = out_a;
 }
 
-/// Renders the approved Concept A — Aerofoil Vane inside a crisp Pure Porcelain squircle
-/// so Task Manager (light) and Taskbar/Volume Mixer (dark) both show a bold, sharp mark.
+/// Renders the approved Concept B — Compass Cut inside a crisp Pure Porcelain squircle
+/// so Task Manager (light) and Taskbar/Volume Mixer (dark) both show a razor-sharp mark.
 fn render_icon_rgba(size: u32) -> Vec<u8> {
     let s = size as usize;
     let mut rgba = vec![0u8; s * s * 4];
 
     let bg_white = [1.0_f32, 1.0, 1.0];
     let rim_col = [0xCB as f32 / 255.0, 0xD5 as f32 / 255.0, 0xE1 as f32 / 255.0];
-    let cobalt = [0x25 as f32 / 255.0, 0x63 as f32 / 255.0, 0xEB as f32 / 255.0];
     let slate = [0x15 as f32 / 255.0, 0x1D as f32 / 255.0, 0x33 as f32 / 255.0];
-    let coral = [0xF2 as f32 / 255.0, 0x5C as f32 / 255.0, 0x43 as f32 / 255.0];
+    let cobalt = [0x25 as f32 / 255.0, 0x63 as f32 / 255.0, 0xEB as f32 / 255.0];
 
-    // Exact 60-degree Aerofoil Vane coordinates mapped to [0, 1] inside the squircle
-    let left_quad = [
-        (52.0 / 256.0, 62.0 / 256.0),
-        (90.0 / 256.0, 62.0 / 256.0),
-        (147.0 / 256.0, 160.73 / 256.0),
-        (128.0 / 256.0, 193.64 / 256.0),
+    // Exact convex decomposition of Concept B — Compass Cut mapped to [0, 1] inside the squircle
+    let quad_left = [
+        (52.00 / 256.0, 62.00 / 256.0),
+        (91.65 / 256.0, 62.00 / 256.0),
+        (147.83 / 256.0, 159.29 / 256.0),
+        (128.00 / 256.0, 193.64 / 256.0),
     ];
-    let back_quad = [
-        (128.0 / 256.0, 127.82 / 256.0),
-        (147.0 / 256.0, 94.91 / 256.0),
-        (185.0 / 256.0, 94.91 / 256.0),
-        (147.0 / 256.0, 160.73 / 256.0),
+    let quad_stub = [
+        (128.00 / 256.0, 124.96 / 256.0),
+        (137.91 / 256.0, 107.79 / 256.0),
+        (167.65 / 256.0, 124.96 / 256.0),
+        (147.83 / 256.0, 159.29 / 256.0),
     ];
-    let coral_quad = [
-        (166.0 / 256.0, 62.0 / 256.0),
-        (204.0 / 256.0, 62.0 / 256.0),
-        (185.0 / 256.0, 94.91 / 256.0),
-        (147.0 / 256.0, 94.91 / 256.0),
+    let quad_fin = [
+        (164.35 / 256.0, 62.00 / 256.0),
+        (204.00 / 256.0, 62.00 / 256.0),
+        (175.91 / 256.0, 110.65 / 256.0),
+        (146.17 / 256.0, 93.48 / 256.0),
     ];
 
     let samples: &[f32] = if size >= 128 {
@@ -181,13 +180,10 @@ fn render_icon_rgba(size: u32) -> Vec<u8> {
                         if sq > -rim_w {
                             blend(&mut col, rim_col, 0.92);
                         }
-                        if point_in_quad(nx, ny, coral_quad) {
-                            blend(&mut col, coral, 1.0);
-                        }
-                        if point_in_quad(nx, ny, back_quad) {
+                        if point_in_quad(nx, ny, quad_left) || point_in_quad(nx, ny, quad_stub) {
                             blend(&mut col, slate, 1.0);
                         }
-                        if point_in_quad(nx, ny, left_quad) {
+                        if point_in_quad(nx, ny, quad_fin) {
                             blend(&mut col, cobalt, 1.0);
                         }
                     }

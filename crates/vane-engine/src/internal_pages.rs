@@ -49,8 +49,13 @@ pub struct InternalPageData {
     pub cef_available: bool,
     pub cef_runtime_dir: String,
     pub news_feed_mode_id: String,
-    /// `(title, url, source, category, published)`
-    pub news_items: Vec<(String, String, String, String, String)>,
+    /// `(title, url, source, category, published, image_url)`
+    pub news_items: Vec<(String, String, String, String, String, String)>,
+    pub newtab_wallpaper_css: String,
+    pub newtab_wallpaper_id: String,
+    pub adblock_auto_update: bool,
+    pub adblock_can_install: bool,
+    pub custom_accent_hex: String,
     pub ask_download_location: bool,
     pub auto_pip_on_switch: bool,
     pub audio_boost_pct: u16,
@@ -77,14 +82,13 @@ fn html_escape(input: &str) -> String {
     out
 }
 
-/// Approved Concept A — Aerofoil Vane SVG inside a crisp rounded porcelain squircle.
+/// Approved Concept B — Compass Cut SVG inside a crisp rounded porcelain squircle.
 fn vane_logo_svg(size: u32) -> String {
     format!(
         r##"<svg width="{size}" height="{size}" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Vane logo">
   <rect x="10" y="10" width="236" height="236" rx="54" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="5"/>
-  <path fill="#2563EB" d="M 52 62 L 90 62 L 147 160.73 L 128 193.64 Z"/>
-  <path fill="#151D33" d="M 128 127.82 L 147 94.91 L 185 94.91 L 147 160.73 Z"/>
-  <path fill="#F25C43" d="M 166 62 L 204 62 L 185 94.91 L 147 94.91 Z"/>
+  <path fill="#151D33" d="M 52.00 62.00 L 91.65 62.00 L 128.00 124.96 L 137.91 107.79 L 167.65 124.96 L 128.00 193.64 Z"/>
+  <path fill="#2563EB" d="M 164.35 62.00 L 204.00 62.00 L 175.91 110.65 L 146.17 93.48 Z"/>
 </svg>"##
     )
 }
@@ -755,6 +759,63 @@ html[data-theme="dark"] .sf-row {{
 .customize-pop.open {{
   display: block;
 }}
+.news-hero {{
+  width: 100%;
+  height: 138px;
+  object-fit: cover;
+  border-radius: 10px;
+  margin-bottom: 10px;
+  background: var(--nt-bg);
+  display: block;
+}}
+.news-thumb {{
+  width: 68px;
+  height: 46px;
+  object-fit: cover;
+  border-radius: 8px;
+  flex-shrink: 0;
+  background: var(--nt-bg);
+  display: block;
+}}
+.wp-grid {{
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: 6px;
+  width: 100%;
+}}
+.wp-chip {{
+  height: 32px;
+  border-radius: 8px;
+  border: 2px solid transparent;
+  cursor: pointer;
+  font-size: 10.5px;
+  font-weight: 600;
+  color: #FFFFFF;
+  text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  padding: 0 4px;
+}}
+.wp-chip.light-txt {{
+  color: #1D1D1F;
+  text-shadow: none;
+}}
+.wp-chip.active {{
+  border-color: var(--accent);
+}}
+.newtab-wrap.has-wp {{
+  background-size: cover;
+  background-position: center;
+  background-attachment: fixed;
+}}
+.newtab-wrap.has-wp .safari-section-title {{
+  text-shadow: 0 1px 3px rgba(0, 0, 0, 0.25);
+}}
+.newtab-wrap.has-wp .quiet-link {{
+  color: var(--nt-ink);
+  opacity: 0.85;
+}}
 .cust-row {{
   display: flex;
   align-items: center;
@@ -1397,6 +1458,12 @@ button.row:hover {{
       }});
     }}
   }});
+  const colorPick = document.getElementById("vane-custom-color");
+  if (colorPick) {{
+    colorPick.addEventListener("change", function() {{
+      post("vane_cmd:custom_color:" + colorPick.value);
+    }});
+  }}
   applyHistoryGrouping();
   applyDownloadFilter();
 }})();
@@ -1561,16 +1628,23 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             r#"<div class="recent-list"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Loading curated stories (Tech, World &amp; Culture) — zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
         } else if data.news_feed_mode_id == "partial" {
             let mut rows = String::from(r#"<div class="recent-list">"#);
-            for (title, url, source, category, published) in data.news_items.iter().take(3) {
+            for (title, url, source, category, published, image_url) in data.news_items.iter().take(3) {
                 let meta = if published.is_empty() {
                     format!("{source} · {category}")
                 } else {
                     format!("{source} · {published}")
                 };
+                let thumb = if !image_url.trim().is_empty() {
+                    format!(
+                        r#"<img class="news-thumb" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
+                        html_escape(image_url)
+                    )
+                } else {
+                    format!(r#"<span class="news-cat">{}</span>"#, html_escape(category))
+                };
                 rows.push_str(&format!(
-                    r#"<button type="button" class="recent-row" data-nav="{}"><span class="news-cat">{}</span><span class="recent-card-meta"><span class="recent-card-title">{}</span></span><span class="recent-card-host">{}</span></button>"#,
+                    r#"<button type="button" class="recent-row" data-nav="{}">{thumb}<span class="recent-card-meta"><span class="recent-card-title">{}</span><span class="recent-card-host">{}</span></span></button>"#,
                     html_escape(url),
-                    html_escape(category),
                     html_escape(title),
                     html_escape(&meta),
                 ));
@@ -1587,14 +1661,22 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                   <button type="button" class="seg-btn" data-cmd="news_refresh">Refresh</button>
                 </div><div class="news-grid">"#,
             );
-            for (title, url, source, category, published) in data.news_items.iter().take(12) {
+            for (title, url, source, category, published, image_url) in data.news_items.iter().take(12) {
                 let dt = if published.is_empty() {
                     html_escape(source)
                 } else {
                     format!("{} · {}", html_escape(source), html_escape(published))
                 };
+                let hero = if !image_url.trim().is_empty() {
+                    format!(
+                        r#"<img class="news-hero" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
+                        html_escape(image_url)
+                    )
+                } else {
+                    String::new()
+                };
                 grid.push_str(&format!(
-                    r#"<button type="button" class="news-card" data-news-item-cat="{}" data-nav="{}"><p class="news-title">{}</p><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></button>"#,
+                    r#"<button type="button" class="news-card" data-news-item-cat="{}" data-nav="{}"><div>{hero}<p class="news-title">{}</p></div><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></button>"#,
                     html_escape(category),
                     html_escape(url),
                     html_escape(title),
@@ -1641,6 +1723,14 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         recent_html.push_str("</div></section>");
     }
 
+    let has_wp = !data.is_private && !data.newtab_wallpaper_css.trim().is_empty();
+    let wrap_extra_cls = if has_wp { format!("{wrap_cls} has-wp") } else { wrap_cls.to_string() };
+    let wrap_style = if has_wp {
+        format!(r#" style="background:{};""#, data.newtab_wallpaper_css)
+    } else {
+        String::new()
+    };
+
     let customize_html = if data.is_private {
         String::new()
     } else {
@@ -1649,6 +1739,8 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let mo = if data.news_feed_mode_id == "off" { "active" } else { "" };
         let mp = if data.news_feed_mode_id == "partial" { "active" } else { "" };
         let mf = if data.news_feed_mode_id == "full" { "active" } else { "" };
+        let wp_id = data.newtab_wallpaper_id.as_str();
+        let wp_act = |id: &str| if wp_id == id { " active" } else { "" };
         format!(
             r##"<button type="button" id="customize-toggle" class="customize-btn" aria-label="Customize Start Page">
   <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="12" r="2.2" fill="currentColor"/><circle cx="11" cy="17" r="2.2" fill="currentColor"/></svg>
@@ -1665,12 +1757,30 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
       <button type="button" class="{mf}" data-cmd="news_mode:full">Full</button>
     </div>
   </div>
-</div>"##
+  <div class="cust-row" style="flex-direction:column;align-items:flex-start;gap:6px;">
+    <span>Wallpaper</span>
+    <div class="wp-grid">
+      <button type="button" class="wp-chip light-txt{}" style="background:#F5F5F7;border-color:#CBD5E1;" data-cmd="wallpaper:none">None</button>
+      <button type="button" class="wp-chip light-txt{}" style="background:linear-gradient(135deg,#DDE8F8,#EEF3FA);" data-cmd="wallpaper:preset:nordic_mist">Mist</button>
+      <button type="button" class="wp-chip{}" style="background:linear-gradient(135deg,#2563EB,#1E3A8A);" data-cmd="wallpaper:preset:cobalt_wave">Cobalt</button>
+      <button type="button" class="wp-chip{}" style="background:linear-gradient(135deg,#334155,#6366F1);" data-cmd="wallpaper:preset:alpine_dusk">Dusk</button>
+      <button type="button" class="wp-chip light-txt{}" style="background:linear-gradient(135deg,#FDE68A,#FCA5A5);" data-cmd="wallpaper:preset:warm_sand">Sand</button>
+      <button type="button" class="wp-chip{}" style="background:linear-gradient(135deg,#0F172A,#0D9488);" data-cmd="wallpaper:preset:midnight_aurora">Aurora</button>
+    </div>
+    <button type="button" class="btn-ghost" style="width:100%;margin-top:4px;" data-cmd="wallpaper_pick">Choose Image...</button>
+  </div>
+</div>"##,
+            wp_act(""),
+            wp_act("preset:nordic_mist"),
+            wp_act("preset:cobalt_wave"),
+            wp_act("preset:alpine_dusk"),
+            wp_act("preset:warm_sand"),
+            wp_act("preset:midnight_aurora"),
         )
     };
 
     let body = format!(
-        r##"<main class="{wrap_cls}">
+        r##"<main class="{wrap_extra_cls}"{wrap_style}>
   <div class="newtab-inner">
     {heading_html}
     <form id="vane-search-form" class="search-form" autocomplete="off">
@@ -2193,13 +2303,25 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         ));
     }
     spatial_html.push_str("</div>");
-    let update_link_btn = if data.adblock_update_available && !data.adblock_update_url.is_empty() {
+    let update_link_btn = if data.adblock_update_available && data.adblock_can_install {
+        r#"<button type="button" class="btn-primary" data-cmd="adblock_install_update">Install Update</button>"#.to_string()
+    } else if data.adblock_update_available && !data.adblock_update_url.is_empty() {
         format!(
             r#"<button type="button" class="btn-primary" data-cmd="open_url:{}">Get Update</button>"#,
             html_escape(&data.adblock_update_url)
         )
     } else {
         String::new()
+    };
+    let auto_upd_btn = if data.adblock_auto_update {
+        r#"<button type="button" class="btn-ghost active" data-cmd="adblock_auto_toggle">Auto: On</button>"#
+    } else {
+        r#"<button type="button" class="btn-ghost" data-cmd="adblock_auto_toggle">Auto: Off</button>"#
+    };
+    let color_val = if data.custom_accent_hex.starts_with('#') && data.custom_accent_hex.len() == 7 {
+        data.custom_accent_hex.as_str()
+    } else {
+        data.accent_hex.as_str()
     };
 
     let body = format!(
@@ -2209,7 +2331,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.0 on vEngine (Chromium {})</p>
+        <p class="page-sub">Vane 1.1 on vEngine (Chromium {})</p>
       </div>
     </div>
   </div>
@@ -2265,8 +2387,24 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         </div>
       </div>
       <div class="sf-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
-        <div><p class="row-title">Accent color</p><p class="row-sub">Colors the sidebar frame and active controls</p></div>
+        <div><p class="row-title">Accent color</p><p class="row-sub">Pick a preset or choose any custom browser frame color</p></div>
         {swatch_html}
+        <div class="controls-row">
+          <input id="vane-custom-color" type="color" value="{}" style="width:40px;height:30px;border:1px solid var(--border);border-radius:7px;background:transparent;cursor:pointer;" aria-label="Custom browser color">
+          <button type="button" class="btn-ghost" data-cmd="custom_color:reset">Reset Custom Color</button>
+        </div>
+      </div>
+      <div class="sf-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
+        <div><p class="row-title">Start Page Wallpaper</p><p class="row-sub">Scenic preset or upload any PNG/JPEG/WebP image</p></div>
+        <div class="controls-row">
+          <button type="button" class="btn-ghost" data-cmd="wallpaper:none">None</button>
+          <button type="button" class="btn-ghost" data-cmd="wallpaper:preset:nordic_mist">Mist</button>
+          <button type="button" class="btn-ghost" data-cmd="wallpaper:preset:cobalt_wave">Cobalt</button>
+          <button type="button" class="btn-ghost" data-cmd="wallpaper:preset:alpine_dusk">Dusk</button>
+          <button type="button" class="btn-ghost" data-cmd="wallpaper:preset:warm_sand">Sand</button>
+          <button type="button" class="btn-ghost" data-cmd="wallpaper:preset:midnight_aurora">Aurora</button>
+          <button type="button" class="btn-primary" data-cmd="wallpaper_pick">Choose Image...</button>
+        </div>
       </div>
     </div>
   </section>
@@ -2280,7 +2418,8 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       <div class="sf-row">
         <div><p class="row-title">Ad Blocker Updates</p><p class="row-sub">{}</p></div>
         <div class="controls-row">
-          <button type="button" class="btn-ghost" data-cmd="adblock_check_update">Check for Updates</button>
+          {auto_upd_btn}
+          <button type="button" class="btn-ghost" data-cmd="adblock_check_update">Check Now</button>
           {update_link_btn}
         </div>
       </div>
@@ -2383,6 +2522,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         html_escape(&data.webview2_version),
         page_nav("vane://settings"),
         html_escape(&data.engine_status_summary),
+        html_escape(color_val),
         html_escape(&data.adblock_update_status),
         data.private_tab_count,
         html_escape(if data.download_dir.is_empty() { "System Downloads folder" } else { &data.download_dir }),
@@ -2610,7 +2750,13 @@ mod tests {
                 "Ars Technica".to_string(),
                 "Tech".to_string(),
                 "25 Dec".to_string(),
+                "https://cdn.example.com/thumb.jpg".to_string(),
             )],
+            newtab_wallpaper_css: String::new(),
+            newtab_wallpaper_id: String::new(),
+            adblock_auto_update: true,
+            adblock_can_install: false,
+            custom_accent_hex: String::new(),
             ask_download_location: false,
             auto_pip_on_switch: true,
             audio_boost_pct: 150,

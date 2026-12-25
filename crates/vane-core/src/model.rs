@@ -33,6 +33,10 @@ fn default_audio_boost() -> u16 {
     100
 }
 
+fn default_ai_panel_width() -> f32 {
+    380.0
+}
+
 fn default_quick_search_shortcuts() -> Vec<(String, String)> {
     vec![
         (
@@ -695,6 +699,18 @@ pub struct AppStateSnapshot {
     pub quick_search_site_default: bool,
     #[serde(default = "default_quick_search_shortcuts")]
     pub quick_search_shortcuts: Vec<(String, String)>,
+    #[serde(default = "default_true")]
+    pub adblock_auto_update: bool,
+    #[serde(default)]
+    pub adblock_last_checked_secs: u64,
+    #[serde(default)]
+    pub newtab_wallpaper: String,
+    #[serde(default)]
+    pub ai_panel_open: bool,
+    #[serde(default = "default_ai_panel_width")]
+    pub ai_panel_width: f32,
+    #[serde(default)]
+    pub custom_accent_hex: String,
     #[serde(default = "default_split_ratio")]
     pub split_ratio: f32,
     #[serde(default = "default_sidebar_open")]
@@ -753,6 +769,12 @@ impl Default for AppStateSnapshot {
             quick_search_show_history: true,
             quick_search_site_default: true,
             quick_search_shortcuts: default_quick_search_shortcuts(),
+            adblock_auto_update: true,
+            adblock_last_checked_secs: 0,
+            newtab_wallpaper: String::new(),
+            ai_panel_open: false,
+            ai_panel_width: 380.0,
+            custom_accent_hex: String::new(),
             split_ratio: 0.5,
             sidebar_open: true,
             sidebar_width: 248.0,
@@ -955,6 +977,12 @@ mod tests {
             "quick_search_show_history",
             "quick_search_site_default",
             "quick_search_shortcuts",
+            "adblock_auto_update",
+            "adblock_last_checked_secs",
+            "newtab_wallpaper",
+            "ai_panel_open",
+            "ai_panel_width",
+            "custom_accent_hex",
         ] {
             obj.remove(k);
         }
@@ -968,5 +996,11 @@ mod tests {
         assert!(parsed.quick_search_show_history);
         assert!(parsed.quick_search_site_default);
         assert!(!parsed.quick_search_shortcuts.is_empty());
+        assert!(parsed.adblock_auto_update);
+        assert_eq!(parsed.adblock_last_checked_secs, 0);
+        assert!(parsed.newtab_wallpaper.is_empty());
+        assert!(!parsed.ai_panel_open);
+        assert!((parsed.ai_panel_width - 380.0).abs() < f32::EPSILON);
+        assert!(parsed.custom_accent_hex.is_empty());
     }
 }

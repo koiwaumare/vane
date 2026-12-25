@@ -1,14 +1,13 @@
-# Vane Brand Guidelines — Aerofoil Vane
+# Vane Brand Guidelines — Compass Cut
 
-Approved mark: **Concept A — Aerofoil Vane** (three interlocking `0° / 60° / 120°` ribbon facets forming a sculpted wind-vane `V`).
+Approved mark: **Concept B — Compass Cut** (bold geometric `60°` `"V"` monogram sliced by a perpendicular `30°` airflow channel separating a directional Apple Cobalt compass fin).
 
 ## Color Tokens
 
 | Role | Name | Hex |
 |---|---|---|
-| Primary ribbon | Apple Cobalt | `#2563EB` |
-| Back fold ribbon | Deep Slate | `#151D33` |
-| Leading-edge vane | Warm Arc Coral | `#F25C43` |
+| Primary `"V"` body | Deep Slate | `#151D33` |
+| Compass tip fin | Apple Cobalt | `#2563EB` |
 | App icon ground | Pure Porcelain | `#FFFFFF` |
 | App icon hairline | Slate Rim | `#CBD5E1` |
 
@@ -17,12 +16,5 @@ Approved mark: **Concept A — Aerofoil Vane** (three interlocking `0° / 60° /
 - **Minimum size:** `16 × 16 px` (Task Manager, Volume Mixer, favicon).
 - **Clear space:** Leave at least `1/4` of the mark width empty on all sides.
 - **App icon framing:** Always use `vane-appicon-color.svg` (or the compiled uncompressed 32-bit DIB `.ico` frames for `16–64 px`) so the mark stays crisp on both light and dark OS surfaces.
-- **Monochrome:** Use `vane-symbol-mono-dark.svg` or `vane-symbol-mono-light.svg` (built with crease slits so all three facets remain readable in 1-color printing or embossing).
-- **Misuse:** Do not skew, rotate off the `60°` axis, add drop shadows/glows inside the mark, or recolor the coral facet to arbitrary gradients.
-
-## Deliverables
-
-- `vane-symbol-color.svg` — Full-color primary symbol master
-- `vane-symbol-mono-dark.svg` — Single-color dark mark for light surfaces
-- `vane-symbol-mono-light.svg` — Single-color light mark for dark surfaces
-- `vane-appicon-color.svg` — Rounded squircle desktop app icon
+- **Monochrome:** Identical silhouette in 1-color dark or light because the negative-space channel separates the body and compass fin cleanly.
+- **Misuse:** Do not close the `30°` airflow gap, skew off the `60°` axis, add drop shadows/glows inside the mark, or replace the fin with gradients.
