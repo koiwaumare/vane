@@ -482,6 +482,15 @@ fn apply_dwm_popup_attrs(
             &colorref as *const u32 as *const c_void,
             size_of::<u32>() as u32,
         );
+
+        // Disable Windows 11 DWM open/close translucent wireframe animations on popups
+        let no_anim: i32 = 1;
+        let _ = DwmSetWindowAttribute(
+            hwnd,
+            3 /* DWMWA_TRANSITIONS_FORCEDISABLED */,
+            &no_anim as *const i32 as *const c_void,
+            size_of::<i32>() as u32,
+        );
     }
 }
 
@@ -1960,17 +1969,15 @@ impl VaneEngine {
             .unwrap_or(9229);
         let mut chromium_args = format!(
             "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection \
---enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication,CanvasOopRasterization,UseSkiaRenderer,ZeroCopyTabCapture \
+--enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication \
 --enable-gpu-rasterization --enable-zero-copy --enable-quic \
---enable-accelerated-video-decode --enable-gpu-memory-buffer-video-frames \
---v8-cache-options=code --max-active-webgl-contexts=16 \
---disable-ipc-flooding-protection --disable-background-timer-throttling \
+--enable-accelerated-video-decode --disable-background-timer-throttling \
 --autoplay-policy=no-user-gesture-required \
 --remote-debugging-port={cdp_port} --remote-allow-origins=*"
         );
         if let Some(tpl) = dns_provider.doh_template() {
             chromium_args.push_str(&format!(
-                " --dns-over-https-mode=secure --dns-over-https-templates={tpl}"
+                " --dns-over-https-mode=automatic --dns-over-https-templates={tpl}"
             ));
         }
         if block_third_party_cookies {
@@ -2526,11 +2533,8 @@ impl VaneEngine {
                     .map_err(|e| format!("Failed to render internal page: {e}"))
             } else {
                 self.internal_tabs.remove(&tab_id);
-                let res = view
-                    .load_url(url)
-                    .map_err(|e| format!("Navigation failed: {e}"));
-                let _ = view.evaluate_script(MEDIA_BRIDGE_JS);
-                res
+                view.load_url(url)
+                    .map_err(|e| format!("Navigation failed: {e}"))
             }
         } else {
             self.open_tab(

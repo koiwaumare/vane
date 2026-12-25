@@ -266,6 +266,8 @@ struct VaneApp {
     ai_popup_focused: bool,
     acoustics_popover_open: bool,
     hover_preview: Option<HoverPreview>,
+    hover_preview_key: Option<String>,
+    hover_preview_since: Option<Instant>,
     pending_open_pdf: Option<(u64, PathBuf, Instant)>,
     top_bar_popup_focused: bool,
     top_bar_sug_menu: Option<(SuggestionAction, egui::Pos2)>,
@@ -685,6 +687,8 @@ impl VaneApp {
             ai_popup_focused: false,
             acoustics_popover_open: false,
             hover_preview: None,
+            hover_preview_key: None,
+            hover_preview_since: None,
             pending_open_pdf: None,
             top_bar_popup_focused: false,
             top_bar_sug_menu: None,
@@ -6807,7 +6811,7 @@ impl VaneApp {
                         )
                         .on_hover_text("Close tab (Ctrl+W)");
                     let row_or_close_hov = row_resp.hovered() || close_resp.hovered();
-                    if row_resp.hovered() && !close_resp.hovered() && !self.resizing_sidebar {
+                    if row_resp.hovered() && !close_resp.hovered() && !self.resizing_sidebar && !is_focused {
                         self.hover_preview = Some(HoverPreview {
                             title: t_title.clone(),
                             subtitle: host_short(t_url),
@@ -10830,9 +10834,6 @@ impl VaneApp {
                                                 "Built-in JS Shield is automatically disabled while uBlock Origin Lite is active."
                                             } else {
                                                 "uBlock Origin Lite is paused; built-in Vane Shield is used as fallback."
-                                            })
-                                            .size(12.0)
-                                            .color(p.ink_muted),
                                         );
                                     });
                                 }
@@ -14752,12 +14753,36 @@ impl VaneApp {
             || !is_vane_process_foreground()
             || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
         {
+            self.hover_preview_key = None;
+            self.hover_preview_since = None;
             return;
         }
         let Some(prev) = self.hover_preview.clone() else {
+            self.hover_preview_key = None;
+            self.hover_preview_since = None;
             return;
         };
-        let is_tab_card = prev.tab_id.is_some();
+        let key = format!("{:?}|{}", prev.tab_id, prev.title);
+        if self.hover_preview_key.as_deref() != Some(key.as_str()) {
+            self.hover_preview_key = Some(key);
+            if self.hover_preview_since.is_none() {
+                self.hover_preview_since = Some(Instant::now());
+            }
+        }
+        let dwell = Duration::from_millis(380);
+        let elapsed = self
+            .hover_preview_since
+            .map(|t| t.elapsed())
+            .unwrap_or(Duration::ZERO);
+        if elapsed < dwell {
+            ctx.request_repaint_after(dwell - elapsed);
+            return;
+        }
+        let thumb_tex = prev
+            .tab_id
+            .and_then(|id| self.tab_thumbnails.get(&id).cloned());
+        let show_thumb = prev.tab_id.is_some() && thumb_tex.is_some();
+        let is_tab_card = show_thumb;
         let root_origin = ctx
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.min)
@@ -14766,17 +14791,14 @@ impl VaneApp {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
             .unwrap_or(720.0);
-        let pop_w = if is_tab_card { 264.0_f32 } else { 236.0_f32 };
-        let pop_h = if is_tab_card { 196.0_f32 } else { 56.0_f32 };
+        let pop_w = if is_tab_card { 264.0_f32 } else { 228.0_f32 };
+        let pop_h = if is_tab_card { 196.0_f32 } else { 52.0_f32 };
         let pop_x = (root_origin.x + rail_w + 8.0).round();
         let pop_y = (root_origin.y + prev.anchor_y)
             .clamp(root_origin.y + 8.0, root_origin.y + (root_h - pop_h - 8.0).max(8.0))
             .round();
         let dark = self.dark_mode();
         let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
-        let thumb_tex = prev
-            .tab_id
-            .and_then(|id| self.tab_thumbnails.get(&id).cloned());
         let vp_id = egui::ViewportId::from_hash_of("vane_hover_preview");
         let builder = egui::ViewportBuilder::default()
             .with_title("Vane Preview")
