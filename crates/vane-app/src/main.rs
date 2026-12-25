@@ -451,6 +451,9 @@ impl VaneApp {
 
         let outcome = load_state(&state_path);
         let mut state = outcome.state;
+        for t in &mut state.tabs {
+            t.error = None;
+        }
         state.sidebar_width = state.sidebar_width.clamp(220.0, 360.0);
         state.split_ratio = state.split_ratio.clamp(0.25, 0.75);
         let notice = outcome.notice.map(|m| (m, outcome.is_error));
@@ -3320,26 +3323,6 @@ impl VaneApp {
             return false;
         }
         let screen = ctx.screen_rect();
-        self.hover_preview = None;
-        if let Some((pdf_tab_id, pdf_path, created_at)) = self.pending_open_pdf.clone() {
-            if self.engine.has_tab(pdf_tab_id) && created_at.elapsed() >= Duration::from_millis(550) {
-                self.pending_open_pdf = None;
-                match read_pdf_base64(&pdf_path) {
-                    Ok((name, b64)) => {
-                        let name_js = serde_json::to_string(&name).unwrap_or_else(|_| "\"document.pdf\"".to_string());
-                        let b64_js = serde_json::to_string(&b64).unwrap_or_else(|_| "\"\"".to_string());
-                        self.engine.eval_js(
-                            pdf_tab_id,
-                            &format!("if(window.__vaneLoadPdf)window.__vaneLoadPdf({name_js}, {b64_js});"),
-                        );
-                        self.set_notice(format!("Opened {name} in Vane PDF Studio."), false);
-                    }
-                    Err(e) => self.set_notice(e, true),
-                }
-            } else {
-                ctx.request_repaint_after(Duration::from_millis(120));
-            }
-        }
         let (hover_pos, primary_pressed) =
             ctx.input(|i| (i.pointer.hover_pos(), i.pointer.primary_pressed()));
         let Some(pos) = hover_pos else {
@@ -10672,7 +10655,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.5.0 · Made by koiwaumare",
+                                            "Version 1.5.1 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );

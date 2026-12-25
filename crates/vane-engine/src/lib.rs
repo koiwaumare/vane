@@ -1857,7 +1857,14 @@ impl VaneEngine {
     ) -> Result<(), String> {
         ensure_parent_clips_children(parent);
 
-        let enabled_count = sync_active_extensions_dir(&self.staging_dir, extensions).unwrap_or(0);
+        let enabled_count =
+            match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
+                Ok((gen_dir, count)) => {
+                    self.active_staging_dir = gen_dir;
+                    count
+                }
+                Err(_) => 0,
+            };
         let use_ext = enabled_count > 0;
         let ctx_kind: u8 = if is_private {
             2
@@ -2226,7 +2233,7 @@ impl VaneEngine {
                 } else {
                     Theme::Light
                 });
-            if use_ext {
+            if use_ext && self.active_staging_dir.exists() {
                 builder = builder
                     .with_browser_extensions_enabled(true)
                     .with_extensions_path(&self.active_staging_dir);
@@ -2910,6 +2917,43 @@ mod tests {
         assert_eq!(count, 1);
         assert!(staging.join("on").join("manifest.json").exists());
         assert!(!staging.join("off").exists());
+        let _ = fs::remove_dir_all(&root);
+    }
+
+    #[test]
+    fn versioned_sync_preserves_active_staging_dir() {
+        let root = std::env::temp_dir().join(format!("vane_stage_ver_{}", std::process::id()));
+        let _ = fs::remove_dir_all(&root);
+        let src_on = root.join("src").join("on");
+        let staging = root.join("staging");
+        fs::create_dir_all(&src_on).unwrap();
+        fs::write(src_on.join("manifest.json"), "{}").unwrap();
+        let ext = LoadedExtension {
+            id: "on".to_string(),
+            path: src_on,
+            enabled: true,
+            manifest: ExtensionManifest {
+                manifest_version: 3,
+                name: "on".to_string(),
+                version: "1.0".to_string(),
+                description: String::new(),
+                default_locale: None,
+                permissions: vec![],
+                host_permissions: vec![],
+                content_scripts: vec![],
+                background: None,
+                action: None,
+            },
+        };
+        let (gen1, c1) = sync_active_extensions_dir_versioned(&staging, &[ext.clone()]).unwrap();
+        assert_eq!(c1, 1);
+        assert!(gen1.exists());
+        assert!(gen1.join("on").join("manifest.json").exists());
+
+        let (gen2, c2) = sync_active_extensions_dir_versioned(&staging, &[ext]).unwrap();
+        assert_eq!(c2, 1);
+        assert_eq!(gen1, gen2);
+        assert!(gen2.join("on").join("manifest.json").exists());
         let _ = fs::remove_dir_all(&root);
     }
 
