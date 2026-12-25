@@ -648,7 +648,7 @@ pub fn draw_acoustics_icon(painter: &egui::Painter, c: Pos2, size: f32, color: C
 }
 
 pub fn draw_settings_icon(painter: &egui::Painter, c: Pos2, kind: SettingsIcon, color: Color32) {
-    let st = Stroke::new(1.35_f32, color);
+    let st = Stroke::new(1.55_f32, color);
     match kind {
         SettingsIcon::General => {
             // Sliders icon

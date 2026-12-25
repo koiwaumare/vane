@@ -1337,26 +1337,72 @@ button.row:hover {{
   margin-bottom: 16px;
 }}
 .seg-btn {{
-  background: transparent;
-  color: var(--muted);
-  border: 1px solid var(--border);
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  background: rgba(255, 255, 255, 0.78);
+  backdrop-filter: blur(12px);
+  -webkit-backdrop-filter: blur(12px);
+  color: var(--ink);
+  border: 1px solid rgba(15, 23, 42, 0.14);
   border-radius: 999px;
-  padding: 5px 12px;
+  padding: 6px 13px;
   font-size: 12px;
   font-weight: 500;
   cursor: pointer;
-  transition: color 110ms ease, background 110ms ease, border-color 110ms ease;
+  box-shadow: 0 1px 3px rgba(0,0,0,0.06);
+  transition: color 110ms ease, background 110ms ease, border-color 110ms ease, transform 110ms ease;
 }}
 .seg-btn:hover {{
-  color: var(--ink);
+  color: var(--accent);
   border-color: var(--accent);
+  transform: translateY(-1px);
 }}
 .seg-btn.active {{
   background: var(--accent);
   color: var(--accent-on);
   border-color: var(--accent);
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.24), 0 3px 10px var(--accent-soft);
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.26), 0 4px 12px var(--accent-soft);
 }}
+.seg-btn svg {{ width: 13px; height: 13px; flex-shrink: 0; }}
+.nt-sug-ic {{
+  width: 24px; height: 24px; border-radius: 7px;
+  background: rgba(118,118,128,0.12);
+  display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
+}}
+.nt-sug-pill {{
+  font-size: 11px; font-weight: 600; color: var(--accent);
+  background: var(--accent-soft); border: 1px solid var(--accent-soft);
+  border-radius: 999px; padding: 2px 9px; white-space: nowrap; flex-shrink: 0;
+}}
+.nt-sug-badge {{
+  font-size: 11px; color: var(--nt-muted, var(--muted));
+  background: rgba(118,118,128,0.10);
+  border-radius: 6px; padding: 2px 7px; white-space: nowrap; flex-shrink: 0;
+}}
+.ext-prog-card {{
+  display: none; flex-direction: column; gap: 8px;
+  background: var(--surface); border: 1px solid var(--border);
+  border-radius: 14px; padding: 12px 15px; margin-bottom: 16px;
+}}
+.ext-prog-head {{
+  display: flex; align-items: center; justify-content: space-between; gap: 10px;
+  font-size: 12.5px; font-weight: 500;
+}}
+.ext-prog-track {{
+  width: 100%; height: 6px; border-radius: 999px;
+  background: rgba(118,118,128,0.22); overflow: hidden;
+}}
+.ext-prog-fill {{
+  height: 100%; width: 14%; border-radius: 999px;
+  background: var(--accent); transition: width 220ms cubic-bezier(0.2, 0.8, 0.2, 1), background 180ms ease;
+}}
+.ext-prog-card[data-state="working"] .ext-prog-fill {{
+  background: linear-gradient(90deg, var(--accent), #60A5FA, var(--accent));
+  background-size: 200% 100%;
+  animation: vaneProgShimmer 1.3s linear infinite;
+}}
+@keyframes vaneProgShimmer {{ 0% {{ background-position: 0% 0%; }} 100% {{ background-position: 200% 0%; }} }}
 .confirm-bar {{
   display: none;
   align-items: center;
@@ -1742,7 +1788,7 @@ button.row:hover {{
         if (data.answer && data.answer.result) {{
           const cmd = document.createElement("div");
           cmd.className = "nt-sug-cmd";
-          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.innerHTML = '<div style="display:flex;align-items:center;gap:10px;"><span class="nt-sug-ic" style="background:var(--accent-soft);color:var(--accent);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M13 2L3 14h7l-1 8 10-12h-7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div></div><span style="font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:3px 9px;border-radius:999px;">Copy</span>';
           cmd.addEventListener("click", function() {{
             if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
             ntDrop.classList.remove("open");
@@ -1750,11 +1796,31 @@ button.row:hover {{
           ntDrop.appendChild(cmd);
           count++;
         }}
+        function kindSvg(kind) {{
+          if (kind === "tab") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.8"/></svg>';
+          if (kind === "bookmark") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>';
+          if (kind === "history") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.9"/><path d="M12 7.5v5l3.2 2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+        }}
         (data.items || []).forEach(function(item) {{
           const b = document.createElement("button");
           b.type = "button";
           b.className = "nt-sug-row";
-          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          const kind = String(item.kind || (item.url ? "history" : "search"));
+          const host = String(item.host || "").trim();
+          const escLabel = String(item.label || "").replace(/</g,"&lt;");
+          const escSub = String(item.sub || "").replace(/</g,"&lt;");
+          const icHtml = host && host.includes(".")
+            ? '<span class="nt-sug-ic"><img src="https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=64" alt="" style="width:15px;height:15px;border-radius:3px;" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'inline-flex\';"><span style="display:none;align-items:center;justify-content:center;">' + kindSvg(kind) + '</span></span>'
+            : '<span class="nt-sug-ic" style="color:' + (kind === "bookmark" ? "rgb(217,119,6)" : kind === "tab" ? "var(--accent)" : "var(--nt-muted)") + ';">' + kindSvg(kind) + '</span>';
+          const badgeHtml = kind === "tab"
+            ? '<span class="nt-sug-pill">Switch to tab</span>'
+            : kind === "bookmark"
+              ? '<span class="nt-sug-badge">Bookmark</span>'
+              : kind === "history"
+                ? '<span class="nt-sug-badge">' + (escSub || "History") + '</span>'
+                : '<span class="nt-sug-sub">' + escSub + '</span>';
+          b.innerHTML = '<span style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">' + icHtml + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escLabel + '</span></span>' + badgeHtml;
           b.addEventListener("click", function() {{
             ntDrop.classList.remove("open");
             if (item.url) post("vane_nav:" + item.url);
@@ -1766,6 +1832,42 @@ button.row:hover {{
         ntDrop.classList.toggle("open", count > 0);
       }} catch(_){{}}
     }};
+  }}
+  // Extensions live check/install progress banner hook
+  window.__vaneExtProgress = function(state, pct, msg) {{
+    const card = document.getElementById("vane-ext-progress");
+    if (!card) return;
+    card.style.display = "flex";
+    card.setAttribute("data-state", state || "working");
+    const fill = document.getElementById("vane-ext-prog-fill");
+    const txt = document.getElementById("vane-ext-prog-msg");
+    const pctEl = document.getElementById("vane-ext-prog-pct");
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    if (fill) {{
+      fill.style.width = clamped + "%";
+      fill.style.background = state === "error" ? "var(--err)" : state === "done" ? "rgb(22,163,74)" : "var(--accent)";
+    }}
+    if (txt && msg) txt.textContent = String(msg);
+    if (pctEl) pctEl.textContent = state === "done" ? "Done" : state === "error" ? "Error" : (Math.round(clamped) + "%");
+  }};
+  const extDismiss = document.getElementById("vane-ext-prog-close");
+  if (extDismiss) {{
+    extDismiss.addEventListener("click", function() {{
+      const card = document.getElementById("vane-ext-progress");
+      if (card) card.style.display = "none";
+    }});
+  }}
+  document.querySelectorAll('[data-cmd="ext_check_updates"], [data-cmd^="cws_install:"], [data-cmd^="ext_update:"]').forEach(function(btn) {{
+    btn.addEventListener("click", function() {{
+      const cmd = btn.getAttribute("data-cmd") || "";
+      if (cmd === "ext_check_updates") window.__vaneExtProgress("working", 14, "Checking Chrome Web Store for extension updates...");
+      else window.__vaneExtProgress("working", 22, "Downloading package from Chrome Web Store...");
+    }});
+  }});
+  if (cwsForm) {{
+    cwsForm.addEventListener("submit", function() {{
+      window.__vaneExtProgress("working", 20, "Downloading extension from Chrome Web Store...");
+    }});
   }}
   applyHistoryGrouping();
       }}
@@ -1833,7 +1935,7 @@ button.row:hover {{
         if (data.answer && data.answer.result) {{
           const cmd = document.createElement("div");
           cmd.className = "nt-sug-cmd";
-          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.innerHTML = '<div style="display:flex;align-items:center;gap:10px;"><span class="nt-sug-ic" style="background:var(--accent-soft);color:var(--accent);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M13 2L3 14h7l-1 8 10-12h-7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div></div><span style="font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:3px 9px;border-radius:999px;">Copy</span>';
           cmd.addEventListener("click", function() {{
             if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
             ntDrop.classList.remove("open");
@@ -1841,11 +1943,31 @@ button.row:hover {{
           ntDrop.appendChild(cmd);
           count++;
         }}
+        function kindSvg(kind) {{
+          if (kind === "tab") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.8"/></svg>';
+          if (kind === "bookmark") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>';
+          if (kind === "history") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.9"/><path d="M12 7.5v5l3.2 2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+        }}
         (data.items || []).forEach(function(item) {{
           const b = document.createElement("button");
           b.type = "button";
           b.className = "nt-sug-row";
-          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          const kind = String(item.kind || (item.url ? "history" : "search"));
+          const host = String(item.host || "").trim();
+          const escLabel = String(item.label || "").replace(/</g,"&lt;");
+          const escSub = String(item.sub || "").replace(/</g,"&lt;");
+          const icHtml = host && host.includes(".")
+            ? '<span class="nt-sug-ic"><img src="https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=64" alt="" style="width:15px;height:15px;border-radius:3px;" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'inline-flex\';"><span style="display:none;align-items:center;justify-content:center;">' + kindSvg(kind) + '</span></span>'
+            : '<span class="nt-sug-ic" style="color:' + (kind === "bookmark" ? "rgb(217,119,6)" : kind === "tab" ? "var(--accent)" : "var(--nt-muted)") + ';">' + kindSvg(kind) + '</span>';
+          const badgeHtml = kind === "tab"
+            ? '<span class="nt-sug-pill">Switch to tab</span>'
+            : kind === "bookmark"
+              ? '<span class="nt-sug-badge">Bookmark</span>'
+              : kind === "history"
+                ? '<span class="nt-sug-badge">' + (escSub || "History") + '</span>'
+                : '<span class="nt-sug-sub">' + escSub + '</span>';
+          b.innerHTML = '<span style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">' + icHtml + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escLabel + '</span></span>' + badgeHtml;
           b.addEventListener("click", function() {{
             ntDrop.classList.remove("open");
             if (item.url) post("vane_nav:" + item.url);
@@ -1857,6 +1979,42 @@ button.row:hover {{
         ntDrop.classList.toggle("open", count > 0);
       }} catch(_){{}}
     }};
+  }}
+  // Extensions live check/install progress banner hook
+  window.__vaneExtProgress = function(state, pct, msg) {{
+    const card = document.getElementById("vane-ext-progress");
+    if (!card) return;
+    card.style.display = "flex";
+    card.setAttribute("data-state", state || "working");
+    const fill = document.getElementById("vane-ext-prog-fill");
+    const txt = document.getElementById("vane-ext-prog-msg");
+    const pctEl = document.getElementById("vane-ext-prog-pct");
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    if (fill) {{
+      fill.style.width = clamped + "%";
+      fill.style.background = state === "error" ? "var(--err)" : state === "done" ? "rgb(22,163,74)" : "var(--accent)";
+    }}
+    if (txt && msg) txt.textContent = String(msg);
+    if (pctEl) pctEl.textContent = state === "done" ? "Done" : state === "error" ? "Error" : (Math.round(clamped) + "%");
+  }};
+  const extDismiss = document.getElementById("vane-ext-prog-close");
+  if (extDismiss) {{
+    extDismiss.addEventListener("click", function() {{
+      const card = document.getElementById("vane-ext-progress");
+      if (card) card.style.display = "none";
+    }});
+  }}
+  document.querySelectorAll('[data-cmd="ext_check_updates"], [data-cmd^="cws_install:"], [data-cmd^="ext_update:"]').forEach(function(btn) {{
+    btn.addEventListener("click", function() {{
+      const cmd = btn.getAttribute("data-cmd") || "";
+      if (cmd === "ext_check_updates") window.__vaneExtProgress("working", 14, "Checking Chrome Web Store for extension updates...");
+      else window.__vaneExtProgress("working", 22, "Downloading package from Chrome Web Store...");
+    }});
+  }});
+  if (cwsForm) {{
+    cwsForm.addEventListener("submit", function() {{
+      window.__vaneExtProgress("working", 20, "Downloading extension from Chrome Web Store...");
+    }});
   }}
   applyHistoryGrouping();
       return;
@@ -1923,7 +2081,7 @@ button.row:hover {{
         if (data.answer && data.answer.result) {{
           const cmd = document.createElement("div");
           cmd.className = "nt-sug-cmd";
-          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.innerHTML = '<div style="display:flex;align-items:center;gap:10px;"><span class="nt-sug-ic" style="background:var(--accent-soft);color:var(--accent);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M13 2L3 14h7l-1 8 10-12h-7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div></div><span style="font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:3px 9px;border-radius:999px;">Copy</span>';
           cmd.addEventListener("click", function() {{
             if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
             ntDrop.classList.remove("open");
@@ -1931,11 +2089,31 @@ button.row:hover {{
           ntDrop.appendChild(cmd);
           count++;
         }}
+        function kindSvg(kind) {{
+          if (kind === "tab") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.8"/></svg>';
+          if (kind === "bookmark") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>';
+          if (kind === "history") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.9"/><path d="M12 7.5v5l3.2 2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+        }}
         (data.items || []).forEach(function(item) {{
           const b = document.createElement("button");
           b.type = "button";
           b.className = "nt-sug-row";
-          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          const kind = String(item.kind || (item.url ? "history" : "search"));
+          const host = String(item.host || "").trim();
+          const escLabel = String(item.label || "").replace(/</g,"&lt;");
+          const escSub = String(item.sub || "").replace(/</g,"&lt;");
+          const icHtml = host && host.includes(".")
+            ? '<span class="nt-sug-ic"><img src="https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=64" alt="" style="width:15px;height:15px;border-radius:3px;" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'inline-flex\';"><span style="display:none;align-items:center;justify-content:center;">' + kindSvg(kind) + '</span></span>'
+            : '<span class="nt-sug-ic" style="color:' + (kind === "bookmark" ? "rgb(217,119,6)" : kind === "tab" ? "var(--accent)" : "var(--nt-muted)") + ';">' + kindSvg(kind) + '</span>';
+          const badgeHtml = kind === "tab"
+            ? '<span class="nt-sug-pill">Switch to tab</span>'
+            : kind === "bookmark"
+              ? '<span class="nt-sug-badge">Bookmark</span>'
+              : kind === "history"
+                ? '<span class="nt-sug-badge">' + (escSub || "History") + '</span>'
+                : '<span class="nt-sug-sub">' + escSub + '</span>';
+          b.innerHTML = '<span style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">' + icHtml + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escLabel + '</span></span>' + badgeHtml;
           b.addEventListener("click", function() {{
             ntDrop.classList.remove("open");
             if (item.url) post("vane_nav:" + item.url);
@@ -1947,6 +2125,42 @@ button.row:hover {{
         ntDrop.classList.toggle("open", count > 0);
       }} catch(_){{}}
     }};
+  }}
+  // Extensions live check/install progress banner hook
+  window.__vaneExtProgress = function(state, pct, msg) {{
+    const card = document.getElementById("vane-ext-progress");
+    if (!card) return;
+    card.style.display = "flex";
+    card.setAttribute("data-state", state || "working");
+    const fill = document.getElementById("vane-ext-prog-fill");
+    const txt = document.getElementById("vane-ext-prog-msg");
+    const pctEl = document.getElementById("vane-ext-prog-pct");
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    if (fill) {{
+      fill.style.width = clamped + "%";
+      fill.style.background = state === "error" ? "var(--err)" : state === "done" ? "rgb(22,163,74)" : "var(--accent)";
+    }}
+    if (txt && msg) txt.textContent = String(msg);
+    if (pctEl) pctEl.textContent = state === "done" ? "Done" : state === "error" ? "Error" : (Math.round(clamped) + "%");
+  }};
+  const extDismiss = document.getElementById("vane-ext-prog-close");
+  if (extDismiss) {{
+    extDismiss.addEventListener("click", function() {{
+      const card = document.getElementById("vane-ext-progress");
+      if (card) card.style.display = "none";
+    }});
+  }}
+  document.querySelectorAll('[data-cmd="ext_check_updates"], [data-cmd^="cws_install:"], [data-cmd^="ext_update:"]').forEach(function(btn) {{
+    btn.addEventListener("click", function() {{
+      const cmd = btn.getAttribute("data-cmd") || "";
+      if (cmd === "ext_check_updates") window.__vaneExtProgress("working", 14, "Checking Chrome Web Store for extension updates...");
+      else window.__vaneExtProgress("working", 22, "Downloading package from Chrome Web Store...");
+    }});
+  }});
+  if (cwsForm) {{
+    cwsForm.addEventListener("submit", function() {{
+      window.__vaneExtProgress("working", 20, "Downloading extension from Chrome Web Store...");
+    }});
   }}
   applyHistoryGrouping();
       }} else {{
@@ -2076,7 +2290,7 @@ button.row:hover {{
         if (data.answer && data.answer.result) {{
           const cmd = document.createElement("div");
           cmd.className = "nt-sug-cmd";
-          cmd.innerHTML = '<div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div><span style="font-size:11px;font-weight:600;color:var(--accent);">Copy</span>';
+          cmd.innerHTML = '<div style="display:flex;align-items:center;gap:10px;"><span class="nt-sug-ic" style="background:var(--accent-soft);color:var(--accent);"><svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M13 2L3 14h7l-1 8 10-12h-7z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg></span><div><div style="font-size:17px;font-weight:700;">' + String(data.answer.result).replace(/</g,"&lt;") + '</div><div style="font-size:11px;color:var(--nt-muted);">' + String(data.answer.subtitle || "").replace(/</g,"&lt;") + '</div></div></div><span style="font-size:11px;font-weight:600;color:var(--accent);background:var(--accent-soft);padding:3px 9px;border-radius:999px;">Copy</span>';
           cmd.addEventListener("click", function() {{
             if (navigator.clipboard) navigator.clipboard.writeText(String(data.answer.copy || data.answer.result)).catch(function(){{}});
             ntDrop.classList.remove("open");
@@ -2084,11 +2298,31 @@ button.row:hover {{
           ntDrop.appendChild(cmd);
           count++;
         }}
+        function kindSvg(kind) {{
+          if (kind === "tab") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><rect x="3" y="5" width="18" height="14" rx="2.5" stroke="currentColor" stroke-width="2"/><path d="M3 9h18" stroke="currentColor" stroke-width="1.8"/></svg>';
+          if (kind === "bookmark") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="currentColor"><path d="M12 2.5l2.9 6 6.6.9-4.8 4.6 1.2 6.5L12 17.4 6.1 20.5l1.2-6.5L2.5 9.4l6.6-.9z"/></svg>';
+          if (kind === "history") return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="12" cy="12" r="8.5" stroke="currentColor" stroke-width="1.9"/><path d="M12 7.5v5l3.2 2" stroke="currentColor" stroke-width="1.9" stroke-linecap="round"/></svg>';
+          return '<svg width="13" height="13" viewBox="0 0 24 24" fill="none"><circle cx="11" cy="11" r="6.5" stroke="currentColor" stroke-width="2"/><path d="M16 16l4.5 4.5" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>';
+        }}
         (data.items || []).forEach(function(item) {{
           const b = document.createElement("button");
           b.type = "button";
           b.className = "nt-sug-row";
-          b.innerHTML = '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + String(item.label || "").replace(/</g,"&lt;") + '</span><span class="nt-sug-sub">' + String(item.sub || "").replace(/</g,"&lt;") + '</span>';
+          const kind = String(item.kind || (item.url ? "history" : "search"));
+          const host = String(item.host || "").trim();
+          const escLabel = String(item.label || "").replace(/</g,"&lt;");
+          const escSub = String(item.sub || "").replace(/</g,"&lt;");
+          const icHtml = host && host.includes(".")
+            ? '<span class="nt-sug-ic"><img src="https://www.google.com/s2/favicons?domain=' + encodeURIComponent(host) + '&sz=64" alt="" style="width:15px;height:15px;border-radius:3px;" onerror="this.style.display=\'none\';this.nextElementSibling.style.display=\'inline-flex\';"><span style="display:none;align-items:center;justify-content:center;">' + kindSvg(kind) + '</span></span>'
+            : '<span class="nt-sug-ic" style="color:' + (kind === "bookmark" ? "rgb(217,119,6)" : kind === "tab" ? "var(--accent)" : "var(--nt-muted)") + ';">' + kindSvg(kind) + '</span>';
+          const badgeHtml = kind === "tab"
+            ? '<span class="nt-sug-pill">Switch to tab</span>'
+            : kind === "bookmark"
+              ? '<span class="nt-sug-badge">Bookmark</span>'
+              : kind === "history"
+                ? '<span class="nt-sug-badge">' + (escSub || "History") + '</span>'
+                : '<span class="nt-sug-sub">' + escSub + '</span>';
+          b.innerHTML = '<span style="display:flex;align-items:center;gap:10px;min-width:0;flex:1;">' + icHtml + '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escLabel + '</span></span>' + badgeHtml;
           b.addEventListener("click", function() {{
             ntDrop.classList.remove("open");
             if (item.url) post("vane_nav:" + item.url);
@@ -2100,6 +2334,42 @@ button.row:hover {{
         ntDrop.classList.toggle("open", count > 0);
       }} catch(_){{}}
     }};
+  }}
+  // Extensions live check/install progress banner hook
+  window.__vaneExtProgress = function(state, pct, msg) {{
+    const card = document.getElementById("vane-ext-progress");
+    if (!card) return;
+    card.style.display = "flex";
+    card.setAttribute("data-state", state || "working");
+    const fill = document.getElementById("vane-ext-prog-fill");
+    const txt = document.getElementById("vane-ext-prog-msg");
+    const pctEl = document.getElementById("vane-ext-prog-pct");
+    const clamped = Math.max(0, Math.min(100, Number(pct) || 0));
+    if (fill) {{
+      fill.style.width = clamped + "%";
+      fill.style.background = state === "error" ? "var(--err)" : state === "done" ? "rgb(22,163,74)" : "var(--accent)";
+    }}
+    if (txt && msg) txt.textContent = String(msg);
+    if (pctEl) pctEl.textContent = state === "done" ? "Done" : state === "error" ? "Error" : (Math.round(clamped) + "%");
+  }};
+  const extDismiss = document.getElementById("vane-ext-prog-close");
+  if (extDismiss) {{
+    extDismiss.addEventListener("click", function() {{
+      const card = document.getElementById("vane-ext-progress");
+      if (card) card.style.display = "none";
+    }});
+  }}
+  document.querySelectorAll('[data-cmd="ext_check_updates"], [data-cmd^="cws_install:"], [data-cmd^="ext_update:"]').forEach(function(btn) {{
+    btn.addEventListener("click", function() {{
+      const cmd = btn.getAttribute("data-cmd") || "";
+      if (cmd === "ext_check_updates") window.__vaneExtProgress("working", 14, "Checking Chrome Web Store for extension updates...");
+      else window.__vaneExtProgress("working", 22, "Downloading package from Chrome Web Store...");
+    }});
+  }});
+  if (cwsForm) {{
+    cwsForm.addEventListener("submit", function() {{
+      window.__vaneExtProgress("working", 20, "Downloading extension from Chrome Web Store...");
+    }});
   }}
   applyHistoryGrouping();
   applyDownloadFilter();
@@ -2304,7 +2574,19 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             rows.push_str("</div>");
             rows
         } else {
-            let mut cat_bar = String::from(r#"<div class="controls-row" style="margin-bottom:12px;">"#);
+            fn news_category_svg(cid: &str) -> &'static str {
+                match cid {
+                    "all" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.2H22l-6 4.4 2.3 7.2L12 16.4 5.7 20.8 8 13.6 2 9.2h7.6z"/></svg>"#,
+                    "world" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>"#,
+                    "technology" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg>"#,
+                    "business" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>"#,
+                    "sports" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M4.6 8.5c4.5 2 10.3 2 14.8 0M4.6 15.5c4.5-2 10.3-2 14.8 0"/></svg>"#,
+                    "entertainment" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><polygon points="10,9 16,12 10,15" fill="currentColor" stroke="none"/></svg>"#,
+                    "science" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/></svg>"#,
+                    _ => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/></svg>"#,
+                }
+            }
+            let mut cat_bar = String::from(r#"<div class="controls-row" style="margin-bottom:14px;gap:7px;">"#);
             for (cid, clabel) in crate::news::NEWS_CATEGORIES {
                 let active_cls = if data.news_category.eq_ignore_ascii_case(cid) {
                     "seg-btn active"
@@ -2312,11 +2594,12 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                     "seg-btn"
                 };
                 cat_bar.push_str(&format!(
-                    r#"<button type="button" class="{active_cls}" data-news-cat="{cid}">{clabel}</button>"#
+                    r#"<button type="button" class="{active_cls}" data-news-cat="{cid}">{}<span>{clabel}</span></button>"#,
+                    news_category_svg(cid)
                 ));
             }
             cat_bar.push_str(&format!(
-                r#"{region_select}<button type="button" class="seg-btn" data-cmd="news_refresh">Refresh</button></div>"#
+                r#"{region_select}<button type="button" class="seg-btn" data-cmd="news_refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg><span>Refresh</span></button></div>"#
             ));
 
             // Featured interactive photo carousel (top 5 stories)
@@ -2886,13 +3169,24 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
       </div>
     </div>
     <div class="controls-row">
-      <button type="button" class="btn-primary" data-cmd="ext_load_unpacked">Load Unpacked...</button>
+      <button type="button" class="btn-primary" id="btn-check-ext-upd" data-cmd="ext_check_updates">Check Updates</button>
+      <button type="button" class="btn-ghost" data-cmd="ext_load_unpacked">Load Unpacked...</button>
       <button type="button" class="btn-ghost" data-cmd="ext_reload_tabs">Reload Tabs</button>
       <button type="button" class="btn-ghost" data-cmd="open_url:https://chromewebstore.google.com/">Browse Web Store</button>
       <button type="button" class="btn-ghost" data-cmd="ext_rescan">Rescan</button>
     </div>
   </div>
   {}
+  <div id="vane-ext-progress" class="ext-prog-card" role="status" aria-live="polite">
+    <div class="ext-prog-head">
+      <span id="vane-ext-prog-msg">Checking Chrome Web Store for updates...</span>
+      <div style="display:flex;align-items:center;gap:8px;">
+        <span id="vane-ext-prog-pct" style="font-size:11.5px;color:var(--muted);">14%</span>
+        <button type="button" id="vane-ext-prog-close" class="btn-ghost" style="padding:2px 8px;font-size:11px;">×</button>
+      </div>
+    </div>
+    <div class="ext-prog-track"><div id="vane-ext-prog-fill" class="ext-prog-fill"></div></div>
+  </div>
   <section class="group">
     <h2 class="group-title">Install Any Chrome Web Store Extension</h2>
     <div class="sf-card" style="padding:14px 16px;">
@@ -3056,8 +3350,6 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         ));
     }
 
-    let wv2_cls = if data.engine_backend_id != "cef" { "btn-ghost active" } else { "btn-ghost" };
-    let cef_cls = if data.engine_backend_id == "cef" { "btn-ghost active" } else { "btn-ghost" };
     let news_off_cls = if data.news_feed_mode_id == "off" { "btn-ghost active" } else { "btn-ghost" };
     let news_part_cls = if data.news_feed_mode_id == "partial" { "btn-ghost active" } else { "btn-ghost" };
     let news_full_cls = if data.news_feed_mode_id == "full" { "btn-ghost active" } else { "btn-ghost" };
@@ -3130,22 +3422,14 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.2 on vEngine (Chromium {})</p>
+        <p class="page-sub">Vane 1.6 · Made by koiwaumare · Chromium {}</p>
       </div>
     </div>
   </div>
   {}
   <section class="group">
-    <h2 class="group-title">General, Start Page &amp; vEngine</h2>
+    <h2 class="group-title">General &amp; Start Page</h2>
     <div class="sf-card">
-      <div class="sf-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
-        <div><p class="row-title">vEngine Backend</p><p class="row-sub">{}</p></div>
-        <div class="controls-row">
-          <button type="button" class="{wv2_cls}" data-cmd="engine_backend:webview2">Integrated Chromium</button>
-          <button type="button" class="{cef_cls}" data-cmd="engine_backend:cef">Standalone Chromium (CEF)</button>
-          <button type="button" class="btn-ghost" data-cmd="open_cef_dir">Open CEF Folder</button>
-        </div>
-      </div>
       <div class="sf-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
         <div><p class="row-title">Default search engine</p><p class="row-sub">Used for universal address bar and quick search</p></div>
         {engine_html}
@@ -3320,7 +3604,6 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         vane_logo_svg(34),
         html_escape(&data.webview2_version),
         page_nav("vane://settings"),
-        html_escape(&data.engine_status_summary),
         html_escape(color_val),
         html_escape(&data.adblock_update_status),
         data.private_tab_count,

@@ -110,7 +110,7 @@ pub enum EngineEvent {
     DownloadCompleted { url: String, path: Option<String>, success: bool },
     TrackerBlocked { tab_id: u64, rule: String },
     MediaStateChanged { tab_id: u64, media: MediaInfo },
-    AudioLevel { tab_id: u64, level: f32 },
+    AudioLevel { tab_id: u64, level: f32, bands: [f32; 8] },
     ContextMenuRequested { tab_id: u64, info: ContextMenuInfo },
     FullScreenChanged { tab_id: u64, active: bool },
     TabHeartbeat { tab_id: u64 },
@@ -1043,16 +1043,27 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   setInterval(function(){
     if(!vaneSonicAnalyser) return;
     try {
-      const arr = new Uint8Array(vaneSonicAnalyser.frequencyBinCount);
-      vaneSonicAnalyser.getByteTimeDomainData(arr);
+      const tArr = new Uint8Array(vaneSonicAnalyser.frequencyBinCount);
+      vaneSonicAnalyser.getByteTimeDomainData(tArr);
       let sum = 0;
-      for(let i = 0; i < arr.length; i++){ const v = (arr[i] - 128) / 128; sum += v * v; }
-      const rms = Math.min(1, Math.sqrt(sum / arr.length) * 3.2);
-      if(window.ipc && window.ipc.postMessage && rms > 0.015){
-        window.ipc.postMessage('vane_audio_lvl:' + rms.toFixed(3));
+      for(let i = 0; i < tArr.length; i++){ const v = (tArr[i] - 128) / 128; sum += v * v; }
+      const rms = Math.min(1, Math.sqrt(sum / tArr.length) * 3.2);
+      const fArr = new Uint8Array(vaneSonicAnalyser.frequencyBinCount);
+      vaneSonicAnalyser.getByteFrequencyData(fArr);
+      const edges = [0, 1, 2, 4, 7, 13, 24, 46, fArr.length];
+      const bands = [];
+      for(let b = 0; b < 8; b++){
+        const lo = Math.min(edges[b], fArr.length - 1);
+        const hi = Math.max(lo + 1, Math.min(edges[b + 1], fArr.length));
+        let mx = 0;
+        for(let j = lo; j < hi; j++){ if(fArr[j] > mx) mx = fArr[j]; }
+        bands.push(Math.min(1, mx / 255).toFixed(2));
+      }
+      if(window.ipc && window.ipc.postMessage && (rms > 0.012 || bands.some(function(x){ return Number(x) > 0.06; }))){
+        window.ipc.postMessage('vane_audio_lvl:' + rms.toFixed(3) + '|' + bands.join(','));
       }
     } catch(_){}
-  }, 220);
+  }, 120);
   document.addEventListener('play', function(ev){
     const t = ev.target;
     if(t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) applyAudioEnhanceToEl(t);
@@ -2121,8 +2132,29 @@ impl VaneEngine {
                 } else if body.starts_with("vane_hb:") {
                     let _ = tx_ipc.send(EngineEvent::TabHeartbeat { tab_id });
                 } else if let Some(lvl_str) = body.strip_prefix("vane_audio_lvl:") {
-                    if let Ok(level) = lvl_str.trim().parse::<f32>() {
-                        let _ = tx_ipc.send(EngineEvent::AudioLevel { tab_id, level });
+                    let (rms_part, bands_part) = lvl_str
+                        .trim()
+                        .split_once('|')
+                        .unwrap_or((lvl_str.trim(), ""));
+                    if let Ok(level) = rms_part.parse::<f32>() {
+                        let mut bands = [0.0_f32; 8];
+                        if !bands_part.is_empty() {
+                            for (i, s) in bands_part.split(',').take(8).enumerate() {
+                                if let Ok(v) = s.parse::<f32>() {
+                                    bands[i] = v.clamp(0.0, 1.0);
+                                }
+                            }
+                        } else {
+                            for (i, slot) in bands.iter_mut().enumerate() {
+                                let factor = 1.0 - (i as f32 - 2.5).abs() * 0.14;
+                                *slot = (level * factor).clamp(0.0, 1.0);
+                            }
+                        }
+                        let _ = tx_ipc.send(EngineEvent::AudioLevel {
+                            tab_id,
+                            level: level.clamp(0.0, 1.0),
+                            bands,
+                        });
                     }
                 } else if let Some(json_str) = body.strip_prefix("vane_dt_log:") {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {

@@ -146,8 +146,23 @@ pub fn apple_segmented(
     picked
 }
 
+/// Clean uppercase section label for grouping rows inside Settings sidebar.
+pub fn settings_group_header(ui: &mut Ui, label: &str, p: theme::Palette) {
+    ui.add_space(6.0);
+    ui.horizontal(|ui| {
+        ui.add_space(10.0);
+        ui.label(
+            egui::RichText::new(label)
+                .size(9.8)
+                .strong()
+                .color(p.ink_muted.gamma_multiply(0.85)),
+        );
+    });
+    ui.add_space(2.0);
+}
+
 /// Clean macOS System Settings sidebar row with colorful rounded-square squircle
-/// vector icon badge and solid high-contrast `#007AFF` active selection pill.
+/// vector icon badge and Vane accent active selection pill.
 pub fn apple_sidebar_row(
     ui: &mut Ui,
     ctx: &egui::Context,
@@ -158,16 +173,27 @@ pub fn apple_sidebar_row(
     p: theme::Palette,
 ) -> Response {
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 31.0), Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
+    let ht = motion::snappy_hover_t(ctx, resp.id.with("asr_h"), resp.hovered());
     if active {
-        ui.painter().rect_filled(r, 8.0, Color32::from_rgb(0x00, 0x7A, 0xFF));
-    } else if resp.hovered() {
-        ui.painter().rect_filled(r, 8.0, Color32::from_rgba_unmultiplied(128, 128, 140, 28));
+        ui.painter().rect_filled(r, 8.5, p.accent);
+        ui.painter().rect_stroke(
+            r.shrink(0.5),
+            8.5,
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 58)),
+            egui::StrokeKind::Inside,
+        );
+    } else if ht > 0.01 {
+        ui.painter().rect_filled(
+            r,
+            8.5,
+            lerp_color(Color32::TRANSPARENT, p.surface_hover, ht),
+        );
     }
-    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 17.0, r.center().y), Vec2::splat(22.0));
+    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 17.0, r.center().y), Vec2::splat(21.0));
     ui.painter().rect_filled(
         badge_r,
         6.0,
@@ -179,11 +205,11 @@ pub fn apple_sidebar_row(
     );
     crate::icons::draw_settings_icon(ui.painter(), badge_r.center(), icon, Color32::WHITE);
     ui.painter().text(
-        egui::pos2(r.min.x + 36.0, r.center().y),
+        egui::pos2(r.min.x + 35.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(12.6),
-        if active { Color32::WHITE } else { p.ink },
+        egui::FontId::proportional(12.4),
+        if active { p.accent_on } else { p.ink },
     );
     resp
 }
