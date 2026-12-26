@@ -61,6 +61,81 @@ fn default_surround_mask() -> u8 {
     0x3F
 }
 
+fn default_newtab_card_style() -> String {
+    "glass".to_string()
+}
+
+/// Automatic rule-based tab grouping rule (e.g. "Media" -> youtube.com, spotify.com).
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AutoGroupRule {
+    pub name: String,
+    pub domains: Vec<String>,
+    pub color: TabGroupColor,
+}
+
+pub fn default_auto_group_rules() -> Vec<AutoGroupRule> {
+    vec![
+        AutoGroupRule {
+            name: "Media".to_string(),
+            domains: vec![
+                "youtube.com",
+                "netflix.com",
+                "twitch.tv",
+                "spotify.com",
+                "vimeo.com",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            color: TabGroupColor::Rose,
+        },
+        AutoGroupRule {
+            name: "Dev".to_string(),
+            domains: vec![
+                "github.com",
+                "gitlab.com",
+                "stackoverflow.com",
+                "docs.rs",
+                "crates.io",
+                "localhost",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            color: TabGroupColor::Blue,
+        },
+        AutoGroupRule {
+            name: "Social".to_string(),
+            domains: vec![
+                "x.com",
+                "twitter.com",
+                "reddit.com",
+                "discord.com",
+                "whatsapp.com",
+                "instagram.com",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            color: TabGroupColor::Violet,
+        },
+        AutoGroupRule {
+            name: "Workspace".to_string(),
+            domains: vec![
+                "docs.google.com",
+                "drive.google.com",
+                "notion.so",
+                "figma.com",
+                "mail.google.com",
+            ]
+            .into_iter()
+            .map(String::from)
+            .collect(),
+            color: TabGroupColor::Emerald,
+        },
+    ]
+}
+
 fn default_perm_ask() -> String {
     "ask".to_string()
 }
@@ -954,6 +1029,20 @@ pub struct AppStateSnapshot {
     pub pinned_extension_ids: Vec<String>,
     #[serde(default)]
     pub window_surface_style: WindowSurfaceStyle,
+    #[serde(default = "default_true")]
+    pub auto_group_on_open: bool,
+    #[serde(default = "default_auto_group_rules")]
+    pub auto_group_rules: Vec<AutoGroupRule>,
+    #[serde(default = "default_true")]
+    pub block_ad_popups: bool,
+    #[serde(default)]
+    pub shield_site_modes: std::collections::BTreeMap<String, u8>,
+    #[serde(default)]
+    pub shield_cosmetic_rules: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default)]
+    pub ext_blocked_sites: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(default = "default_newtab_card_style")]
+    pub newtab_card_style: String,
 }
 
 impl Default for AppStateSnapshot {
@@ -1060,6 +1149,13 @@ impl Default for AppStateSnapshot {
             ext_pin_new_to_toolbar: true,
             pinned_extension_ids: Vec::new(),
             window_surface_style: WindowSurfaceStyle::Opaque,
+            auto_group_on_open: true,
+            auto_group_rules: default_auto_group_rules(),
+            block_ad_popups: true,
+            shield_site_modes: std::collections::BTreeMap::new(),
+            shield_cosmetic_rules: std::collections::BTreeMap::new(),
+            ext_blocked_sites: std::collections::BTreeMap::new(),
+            newtab_card_style: default_newtab_card_style(),
         }
     }
 }

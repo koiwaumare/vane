@@ -81,6 +81,12 @@ pub struct CwsInstallEvent {
     pub finished: bool,
     pub progress_pct: u8,
     pub message: String,
+    pub pending_approval: bool,
+    pub risk_level: Option<String>,
+    pub risk_summary: Option<String>,
+    pub permissions: Vec<String>,
+    pub staged_dir: Option<PathBuf>,
+    pub target_dir_name: Option<String>,
 }
 
 fn is_valid_cws_id(s: &str) -> bool {
@@ -144,6 +150,7 @@ pub struct CwsInstallRequest {
     pub extension_id: String,
     pub display_name: String,
     pub target_dir_name: Option<String>,
+    pub require_approval: bool,
 }
 
 pub struct CwsInstaller {
@@ -172,6 +179,19 @@ impl CwsInstaller {
     }
 
     pub fn install(&self, input_or_id: &str, display_name: Option<&str>) -> Result<String, String> {
+        self.install_with_options(input_or_id, display_name, false)
+    }
+
+    pub fn install_with_review(&self, input_or_id: &str, display_name: Option<&str>) -> Result<String, String> {
+        self.install_with_options(input_or_id, display_name, true)
+    }
+
+    fn install_with_options(
+        &self,
+        input_or_id: &str,
+        display_name: Option<&str>,
+        require_approval: bool,
+    ) -> Result<String, String> {
         let id = parse_cws_extension_id(input_or_id).ok_or_else(|| {
             "Enter a valid Chrome Web Store URL or 32-letter extension ID.".to_string()
         })?;
@@ -185,6 +205,7 @@ impl CwsInstaller {
             extension_id: id.clone(),
             display_name: name,
             target_dir_name,
+            require_approval,
         });
         Ok(id)
     }
@@ -217,6 +238,12 @@ fn install_cws_package(
             finished: false,
             progress_pct: pct,
             message: msg,
+            pending_approval: false,
+            risk_level: None,
+            risk_summary: None,
+            permissions: Vec::new(),
+            staged_dir: None,
+            target_dir_name: None,
         });
         (repaint)();
     };
@@ -228,6 +255,12 @@ fn install_cws_package(
         finished: true,
         progress_pct: 100,
         message: msg,
+        pending_approval: false,
+        risk_level: None,
+        risk_summary: None,
+        permissions: Vec::new(),
+        staged_dir: None,
+        target_dir_name: None,
     };
 
     emit(10, format!("Connecting to Chrome Web Store for {}...", req.display_name));
@@ -382,6 +415,50 @@ fn install_cws_package(
         .target_dir_name
         .clone()
         .unwrap_or_else(|| req.extension_id.clone());
+
+    if req.require_approval {
+        // Parse manifest & run permission risk audit before committing install
+        let (risk_level, risk_summary, perms) =
+            match serde_json::from_str::<vane_core::ExtensionManifest>(&manifest_raw) {
+                Ok(parsed_m) => {
+                    let temp_ext = vane_core::LoadedExtension {
+                        id: req.extension_id.clone(),
+                        path: extract_dir.clone(),
+                        manifest: parsed_m.clone(),
+                        enabled: true,
+                    };
+                    let audit = temp_ext.audit_permissions();
+                    let mut p_list = parsed_m.permissions.clone();
+                    for hp in parsed_m.host_permissions {
+                        if !p_list.contains(&hp) {
+                            p_list.push(hp);
+                        }
+                    }
+                    (audit.risk.id().to_string(), audit.summary, p_list)
+                }
+                Err(_) => (
+                    "moderate".to_string(),
+                    "Unable to parse full permission manifest.".to_string(),
+                    Vec::new(),
+                ),
+            };
+        return CwsInstallEvent {
+            extension_id: req.extension_id.clone(),
+            display_name: parsed_name.clone(),
+            version: Some(version.clone()),
+            success: true,
+            finished: true,
+            progress_pct: 95,
+            message: format!("Review permissions for {parsed_name} v{version} before installing."),
+            pending_approval: true,
+            risk_level: Some(risk_level),
+            risk_summary: Some(risk_summary),
+            permissions: perms,
+            staged_dir: Some(extract_dir),
+            target_dir_name: Some(folder_name),
+        };
+    }
+
     let dest = extensions_dir.join(&folder_name);
     let _ = fs::create_dir_all(extensions_dir);
 
@@ -410,7 +487,54 @@ fn install_cws_package(
         finished: true,
         progress_pct: 100,
         message: format!("{parsed_name} v{version} installed from Chrome Web Store."),
+        pending_approval: false,
+        risk_level: None,
+        risk_summary: None,
+        permissions: Vec::new(),
+        staged_dir: None,
+        target_dir_name: None,
     }
+}
+
+/// Moves an approved pre-staged CWS extension into `extensions_dir/<target_folder>`.
+pub fn finalize_staged_extension(
+    extensions_dir: &Path,
+    staged_dir: &Path,
+    target_folder: &str,
+) -> Result<(), String> {
+    if !staged_dir.exists() {
+        return Err("Staged extension package is no longer available.".to_string());
+    }
+    let _ = fs::create_dir_all(extensions_dir);
+    let dest = extensions_dir.join(target_folder);
+    let backup = extensions_dir.join(format!(".{target_folder}.bak"));
+    let _ = fs::remove_dir_all(&backup);
+    if dest.exists() {
+        let _ = fs::rename(&dest, &backup);
+    }
+    if let Err(e) = copy_dir_recursive(staged_dir, &dest) {
+        let _ = fs::remove_dir_all(&dest);
+        if backup.exists() {
+            let _ = fs::rename(&backup, &dest);
+        }
+        discard_staged_extension(staged_dir);
+        return Err(format!("Install copy failed: {e}"));
+    }
+    let _ = fs::remove_dir_all(&backup);
+    discard_staged_extension(staged_dir);
+    Ok(())
+}
+
+/// Safely removes a temporary staged CWS extension extraction directory.
+pub fn discard_staged_extension(staged_dir: &Path) {
+    if let Some(parent) = staged_dir.parent() {
+        let name = parent.file_name().and_then(|n| n.to_str()).unwrap_or("");
+        if name.starts_with("vane_cws_") {
+            let _ = fs::remove_dir_all(parent);
+            return;
+        }
+    }
+    let _ = fs::remove_dir_all(staged_dir);
 }
 
 /// Removes `_metadata` and strips Web Store-only manifest keys (`update_url`,

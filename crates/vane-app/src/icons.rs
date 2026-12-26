@@ -767,16 +767,17 @@ pub fn show_interactive_3d_stage(
     let depth_t = (*stage_depth as f32 / 100.0).clamp(0.0, 1.0);
     let bal_t = (*lr_balance as f32 / 100.0).clamp(-1.0, 1.0);
 
-    let spk_y = rect.min.y + h * 0.36;
+    let spk_y = rect.min.y + h * 0.34;
     let fl_pos = Pos2::new(rect.min.x + w * (0.115 + (1.0 - w_t) * 0.085), spk_y);
     let fr_pos = Pos2::new(rect.max.x - w * (0.115 + (1.0 - w_t) * 0.085), spk_y);
-    let sub_pos = Pos2::new(cx, rect.min.y + h * 0.56);
+    let sub_pos = Pos2::new(cx, rect.min.y + h * 0.42);
+    let voc_y_base = rect.min.y + h * 0.69;
     let voc_pos = Pos2::new(
         cx + bal_t * (w * 0.19),
-        rect.min.y + h * 0.80 - (depth_t - 0.5) * 26.0,
+        (voc_y_base - (depth_t - 0.5) * 18.0).clamp(rect.min.y + h * 0.56, rect.max.y - 44.0),
     );
-    let sl_pos = Pos2::new(rect.min.x + w * 0.23, rect.max.y - 34.0);
-    let sr_pos = Pos2::new(rect.max.x - w * 0.23, rect.max.y - 34.0);
+    let sl_pos = Pos2::new(rect.min.x + w * 0.23, rect.max.y - 38.0);
+    let sr_pos = Pos2::new(rect.max.x - w * 0.23, rect.max.y - 38.0);
 
     let channels: [(u8, Pos2, &str, Color32, f32); 6] = [
         (0, fl_pos, "FL", Color32::from_rgb(125, 211, 252), 18.0),
@@ -807,7 +808,7 @@ pub fn show_interactive_3d_stage(
             match active_drag {
                 1 => {
                     let nb = (((pos.x - cx) / (w * 0.19)) * 100.0).round().clamp(-100.0, 100.0) as i8;
-                    let nd = (50.0 + ((rect.min.y + h * 0.80 - pos.y) / 26.0) * 100.0)
+                    let nd = (50.0 + ((voc_y_base - pos.y) / 18.0) * 100.0)
                         .round()
                         .clamp(0.0, 100.0) as u16;
                     if nb != *lr_balance || nd != *stage_depth {
@@ -868,7 +869,7 @@ pub fn show_interactive_3d_stage(
     let fr_pos = Pos2::new(rect.max.x - w * (0.115 + (1.0 - w_t) * 0.085), spk_y);
     let voc_pos = Pos2::new(
         cx + bal_t * (w * 0.19),
-        rect.min.y + h * 0.80 - (depth_t - 0.5) * 26.0,
+        (voc_y_base - (depth_t - 0.5) * 18.0).clamp(rect.min.y + h * 0.56, rect.max.y - 44.0),
     );
 
     let bg = Color32::from_rgb(0x0D, 0x11, 0x18);

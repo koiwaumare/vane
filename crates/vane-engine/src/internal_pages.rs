@@ -108,6 +108,7 @@ pub struct InternalPageData {
     pub ext_progress_msg: String,
     pub top_blocked_domains: Vec<(String, u64)>,
     pub notes_json: String,
+    pub newtab_card_style: String,
 }
 
 fn html_escape(input: &str) -> String {
@@ -307,6 +308,43 @@ html[data-theme="dark"] .newtab-wrap {{
   --accent-soft: rgba(165, 148, 249, 0.18);
   --accent-on: #141225;
   color: var(--nt-ink);
+}}
+.newtab-wrap.card-glass {{
+  --nt-tile: rgba(255, 255, 255, 0.72);
+  --nt-line: rgba(255, 255, 255, 0.58);
+  --nt-blur: blur(26px) saturate(185%);
+  --nt-shadow: 0 10px 28px rgba(15, 23, 42, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.62);
+}}
+html[data-theme="dark"] .newtab-wrap.card-glass {{
+  --nt-tile: rgba(28, 28, 34, 0.64);
+  --nt-line: rgba(255, 255, 255, 0.16);
+  --nt-shadow: 0 12px 32px rgba(0, 0, 0, 0.34), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+}}
+.newtab-wrap.card-translucent {{
+  --nt-tile: rgba(255, 255, 255, 0.42);
+  --nt-line: rgba(255, 255, 255, 0.36);
+  --nt-blur: blur(18px) saturate(150%);
+  --nt-shadow: 0 6px 18px rgba(15, 23, 42, 0.05), inset 0 1px 0 rgba(255, 255, 255, 0.40);
+}}
+html[data-theme="dark"] .newtab-wrap.card-translucent {{
+  --nt-tile: rgba(22, 24, 30, 0.38);
+  --nt-line: rgba(255, 255, 255, 0.12);
+  --nt-shadow: 0 8px 22px rgba(0, 0, 0, 0.25), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}}
+.newtab-wrap.card-opaque {{
+  --nt-blur: none;
+  --nt-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+}}
+.newtab-wrap.has-wp .news-card,
+.newtab-wrap.card-glass .news-card,
+.newtab-wrap.card-translucent .news-card,
+.newtab-wrap.card-glass .recent-list,
+.newtab-wrap.card-translucent .recent-list,
+.newtab-wrap.card-glass .privacy-card,
+.newtab-wrap.card-translucent .privacy-card {{
+  -webkit-backdrop-filter: var(--nt-blur, none);
+  backdrop-filter: var(--nt-blur, none);
+  box-shadow: var(--nt-shadow, none);
 }}
 .newtab-inner {{
   width: 100%;
@@ -3271,7 +3309,16 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     }
 
     let has_wp = !data.is_private && !data.newtab_wallpaper_css.trim().is_empty();
-    let wrap_extra_cls = if has_wp { format!("{wrap_cls} has-wp") } else { wrap_cls.to_string() };
+    let card_cls = match data.newtab_card_style.as_str() {
+        "translucent" => "card-translucent",
+        "opaque" => "card-opaque",
+        _ => "card-glass",
+    };
+    let wrap_extra_cls = if has_wp {
+        format!("{wrap_cls} has-wp {card_cls}")
+    } else {
+        format!("{wrap_cls} {card_cls}")
+    };
     let wrap_style = if has_wp {
         format!(r#" style="background:{};""#, data.newtab_wallpaper_css)
     } else {
@@ -3286,6 +3333,9 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let mo = if data.news_feed_mode_id == "off" { "active" } else { "" };
         let mp = if data.news_feed_mode_id == "partial" { "active" } else { "" };
         let mf = if data.news_feed_mode_id == "full" { "active" } else { "" };
+        let cs_glass = if data.newtab_card_style != "translucent" && data.newtab_card_style != "opaque" { "active" } else { "" };
+        let cs_trans = if data.newtab_card_style == "translucent" { "active" } else { "" };
+        let cs_opaq = if data.newtab_card_style == "opaque" { "active" } else { "" };
         let wp_id = data.newtab_wallpaper_id.as_str();
         let wp_act = |id: &str| if wp_id == id { " active" } else { "" };
         let auto_off = if data.wallpaper_auto_switch == "off" { "active" } else { "" };
@@ -3318,6 +3368,12 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
       <button type="button" class="{mo}" data-cmd="news_mode:off">Off</button>
       <button type="button" class="{mp}" data-cmd="news_mode:partial">Partial</button>
       <button type="button" class="{mf}" data-cmd="news_mode:full">Full</button>
+    </div>
+    <span style="font-size:11px;color:var(--muted);margin-top:2px;">Card Surface</span>
+    <div class="sf-seg">
+      <button type="button" class="{cs_glass}" data-cmd="newtab_card_style:glass">Glass</button>
+      <button type="button" class="{cs_trans}" data-cmd="newtab_card_style:translucent">Translucent</button>
+      <button type="button" class="{cs_opaq}" data-cmd="newtab_card_style:opaque">Opaque</button>
     </div>
   </div>
   <div class="cust-row" style="flex-direction:column;align-items:flex-start;gap:6px;">
@@ -4196,7 +4252,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.6.5 · Made by koiwaumare · Chromium {}</p>
+        <p class="page-sub">Vane 1.6.6 · Made by koiwaumare · Chromium {}</p>
       </div>
     </div>
   </div>
@@ -4454,6 +4510,10 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         ext_mod,
         ext_high,
     );
+    let sample_html = r#"<html><body><div id="hero" class="card"><h1>Vane</h1><p>Independent from-scratch Rust core pipeline running vHTML5, vCSS, vLayout, and vNet Trie.</p><a href="https://example.com">Docs</a></div></body></html>"#;
+    let native_bench = crate::run_native_benchmark(sample_html, vane_core::shield::BUILTIN_POPUP_AD_HOSTS);
+    let schematic_svg = crate::vengine_schematic_svg();
+
     let mut sub_rows = String::new();
     for s in &report.subsystems {
         let b_cls = if s.status == "Audit Notice" { "badge err" } else { "badge on" };
@@ -4536,6 +4596,11 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     <div class="row"><div><p class="row-title">Media Pipe &amp; Force-Enabled PiP (Alt+P)</p><p class="row-sub">Sidebar seekable media control and Picture-in-Picture even when pages suppress it</p></div><span class="badge on">Active</span></div>
   </section>
   <section class="group">
+    <h2 class="group-title">vEngine Architecture Schematic</h2>
+    <div style="padding:14px 16px 8px;">{schematic_svg}</div>
+    <div class="row"><div><p class="row-title">Native Rust Pipeline Benchmark</p><p class="row-sub">{} DOM node(s) · {} layout box(es) · {} reversed-domain trie rule(s)</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">Parse {}µs · Style {}µs · Layout {}µs · Trie {}ns</span></div>
+  </section>
+  <section class="group">
     <h2 class="group-title">vEngine Core Subsystems</h2>
     {sub_rows}
   </section>
@@ -4561,7 +4626,14 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         data.private_tab_count,
         total_ram,
         html_escape(&data.dns_provider_label),
-        data.blocked_total
+        data.blocked_total,
+        native_bench.node_count,
+        native_bench.box_count,
+        native_bench.trie_rules,
+        native_bench.parse_us,
+        native_bench.style_us,
+        native_bench.layout_us,
+        native_bench.trie_lookup_ns
     );
     (
         "Runtime Inspector".to_string(),
@@ -6531,6 +6603,7 @@ mod tests {
             ext_progress_msg: String::new(),
             top_blocked_domains: vec![("doubleclick.net".to_string(), 8), ("googlesyndication.com".to_string(), 4)],
             notes_json: String::new(),
+            newtab_card_style: "glass".to_string(),
         }
     }
 

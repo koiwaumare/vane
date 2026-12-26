@@ -42,6 +42,12 @@ pub fn build_vengine_report(
     let estimated_ram_saved_mb = (sleeping_tabs as f32) * 145.0;
     let subsystems = vec![
         VEngineSubsystem {
+            name: "vEngine Native Core",
+            stack: "Pure-Rust vHTML5 · vCSS · vLayout · vNet Trie".to_string(),
+            status: "Active",
+            detail: "Independent from-scratch arena DOM, CSS specificity cascade, block flow layout, and O(labels) reversed-domain filter trie.".to_string(),
+        },
+        VEngineSubsystem {
             name: "vEngine Render & JS Core",
             stack: format!("Chromium {chromium_version} · Blink / V8 / Wasm"),
             status: "Active",
@@ -169,6 +175,58 @@ pub fn detect_vengine_status(
     }
 }
 
+/// Clean inline SVG schematic showing Vane's hybrid independent `vEngine Native Core`
+/// pipeline alongside the sandboxed Chromium/Blink compatibility bridge.
+pub fn vengine_schematic_svg() -> &'static str {
+    r##"<svg viewBox="0 0 820 198" width="100%" style="display:block;max-width:100%;height:auto;" xmlns="http://www.w3.org/2000/svg">
+  <defs>
+    <linearGradient id="veGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#10B981" stop-opacity="0.16"/>
+    </linearGradient>
+    <marker id="veArr" viewBox="0 0 10 10" refX="8" refY="5" markerWidth="6" markerHeight="6" orient="auto-start-reverse">
+      <path d="M 0 1 L 8 5 L 0 9 z" fill="currentColor" opacity="0.55"/>
+    </marker>
+  </defs>
+  <rect x="6" y="8" width="808" height="108" rx="14" fill="url(#veGrad)" stroke="currentColor" stroke-opacity="0.16" stroke-width="1"/>
+  <text x="22" y="28" font-size="10.5" font-weight="700" fill="currentColor" opacity="0.65" letter-spacing="0.06em">VENGINE NATIVE CORE (FROM-SCRATCH RUST)</text>
+
+  <g font-family="system-ui,-apple-system,Segoe UI,sans-serif" text-anchor="middle">
+    <rect x="22" y="42" width="132" height="58" rx="10" fill="var(--card,#fff)" stroke="#3B82F6" stroke-opacity="0.55"/>
+    <text x="88" y="65" font-size="12" font-weight="700" fill="currentColor">vHTML5</text>
+    <text x="88" y="83" font-size="10" fill="currentColor" opacity="0.62">Tokenizer &amp; Arena DOM</text>
+
+    <line x1="154" y1="71" x2="178" y2="71" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5" marker-end="url(#veArr)"/>
+
+    <rect x="182" y="42" width="132" height="58" rx="10" fill="var(--card,#fff)" stroke="#6366F1" stroke-opacity="0.55"/>
+    <text x="248" y="65" font-size="12" font-weight="700" fill="currentColor">vCSS</text>
+    <text x="248" y="83" font-size="10" fill="currentColor" opacity="0.62">Specificity Cascade</text>
+
+    <line x1="314" y1="71" x2="338" y2="71" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5" marker-end="url(#veArr)"/>
+
+    <rect x="342" y="42" width="132" height="58" rx="10" fill="var(--card,#fff)" stroke="#8B5CF6" stroke-opacity="0.55"/>
+    <text x="408" y="65" font-size="12" font-weight="700" fill="currentColor">vLayout</text>
+    <text x="408" y="83" font-size="10" fill="currentColor" opacity="0.62">Flow Box Geometry</text>
+
+    <line x1="474" y1="71" x2="498" y2="71" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5" marker-end="url(#veArr)"/>
+
+    <rect x="502" y="42" width="138" height="58" rx="10" fill="var(--card,#fff)" stroke="#10B981" stroke-opacity="0.55"/>
+    <text x="571" y="65" font-size="12" font-weight="700" fill="currentColor">vNet Rule Trie</text>
+    <text x="571" y="83" font-size="10" fill="currentColor" opacity="0.62">O(labels) Ad &amp; Popup Filter</text>
+
+    <line x1="640" y1="71" x2="664" y2="71" stroke="currentColor" stroke-opacity="0.45" stroke-width="1.5" marker-end="url(#veArr)"/>
+
+    <rect x="668" y="42" width="130" height="58" rx="10" fill="var(--card,#fff)" stroke="#F59E0B" stroke-opacity="0.55"/>
+    <text x="733" y="65" font-size="12" font-weight="700" fill="currentColor">vAudio DSP</text>
+    <text x="733" y="83" font-size="10" fill="currentColor" opacity="0.62">ITD HRTF · 3-Way EQ</text>
+  </g>
+
+  <rect x="6" y="130" width="808" height="60" rx="12" fill="currentColor" fill-opacity="0.04" stroke="currentColor" stroke-opacity="0.16" stroke-dasharray="4 3"/>
+  <text x="410" y="156" text-anchor="middle" font-size="12" font-weight="700" fill="currentColor">Sandboxed Web Compatibility Bridge · Chromium (Blink / V8 / Wasm / Widevine DRM)</text>
+  <text x="410" y="175" text-anchor="middle" font-size="10.2" fill="currentColor" opacity="0.64">Per-site process isolation · Smart tiered RAM governor · Native Docked DevTools · Pure-Rust CRX3 extension sandbox</text>
+</svg>"##
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -200,10 +258,11 @@ mod tests {
     #[test]
     fn builds_vengine_subsystem_report() {
         let rep = build_vengine_report("136.0", 12, 5, 3, true, true, 1, 1, 0);
-        assert_eq!(rep.subsystems.len(), 5);
+        assert_eq!(rep.subsystems.len(), 6);
         assert!((rep.estimated_ram_saved_mb - 435.0).abs() < 0.01);
-        assert_eq!(rep.subsystems[0].name, "vEngine Render & JS Core");
-        assert_eq!(rep.subsystems[2].status, "Online");
-        assert_eq!(rep.subsystems[4].status, "Guarded");
+        assert_eq!(rep.subsystems[0].name, "vEngine Native Core");
+        assert_eq!(rep.subsystems[1].name, "vEngine Render & JS Core");
+        assert_eq!(rep.subsystems[3].status, "Online");
+        assert_eq!(rep.subsystems[5].status, "Guarded");
     }
 }
