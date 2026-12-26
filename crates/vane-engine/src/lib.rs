@@ -11,6 +11,7 @@ pub mod suggest;
 pub mod vault_store;
 pub mod vengine;
 pub mod vengine_core;
+pub mod vmodulo;
 
 use std::collections::{HashMap, HashSet};
 use std::fs;
@@ -46,6 +47,9 @@ pub use fx::FxRatesFetcher;
 pub use internal_pages::{build_internal_page_html, ExtensionCardData, InternalPageData};
 pub use vengine::{
     build_vengine_report, vengine_schematic_svg, VEngineArchitectureReport, VEngineSubsystem,
+};
+pub use vmodulo::{
+    build_vmodulo_runtime, vmodulo_schematic_svg, VModuloDescriptor, VModuloRuntime,
 };
 pub use vengine_core::{
     compute_layout, parse_css, parse_html, resolve_styles, run_native_benchmark,
@@ -189,6 +193,30 @@ pub fn notify_windows_icon_cache_refresh() {
         use windows_sys::Win32::UI::Shell::{SHChangeNotify, SHCNE_ASSOCCHANGED, SHCNF_IDLIST};
         SHChangeNotify(SHCNE_ASSOCCHANGED as i32, SHCNF_IDLIST, core::ptr::null(), core::ptr::null());
     }
+}
+
+/// Sets the Win32 window class background brush to match Vane's light/dark
+/// canvas so window resize exposures NEVER flash black.
+pub fn set_window_canvas_brush<W: HasWindowHandle>(parent: &W, dark_mode: bool) {
+    #[cfg(windows)]
+    unsafe {
+        use raw_window_handle::RawWindowHandle;
+        use windows_sys::Win32::Graphics::Gdi::CreateSolidBrush;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{SetClassLongPtrW, GCLP_HBRBACKGROUND};
+        if let Ok(wh) = parent.window_handle() {
+            if let RawWindowHandle::Win32(h) = wh.as_raw() {
+                let hwnd = h.hwnd.get() as windows_sys::Win32::Foundation::HWND;
+                // Win32 COLORREF is 0x00BBGGRR
+                let colorref: u32 = if dark_mode { 0x001B_1919 } else { 0x00FF_FFFF };
+                let brush = CreateSolidBrush(colorref);
+                if !brush.is_null() {
+                    let _ = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, brush as isize);
+                }
+            }
+        }
+    }
+    #[cfg(not(windows))]
+    let _ = (parent, dark_mode);
 }
 
 /// Queries live Windows Working Set memory for the Vane shell process and all descendant
@@ -2697,6 +2725,11 @@ impl VaneEngine {
             builder = builder.with_initialization_script_for_main_only(shield_js, false);
         }
 
+        let bg_rgba = if internal_data.dark_mode {
+            (0x19, 0x19, 0x1B, 0xFF)
+        } else {
+            (0xFF, 0xFF, 0xFF, 0xFF)
+        };
         #[cfg(target_os = "windows")]
         {
             let browser_args = if is_private {
@@ -2714,6 +2747,7 @@ impl VaneEngine {
             };
             builder = builder
                 .with_additional_browser_args(&browser_args)
+                .with_background_color(bg_rgba)
                 .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
                 .with_theme(if internal_data.dark_mode {
                     Theme::Dark
@@ -2729,7 +2763,7 @@ impl VaneEngine {
 
         let webview = builder
             .build_as_child(parent)
-            .map_err(|e| format!("Vane Engine (Chromium) failed to start: {e}"))?;
+            .map_err(|e| format!("vEngine (vRender) failed to start: {e}"))?;
 
         if (zoom - 1.0).abs() > 0.01 {
             let _ = webview.zoom(zoom);
@@ -3629,23 +3663,11 @@ impl VaneEngine {
     pub fn sync_panes_smart(
         &mut self,
         visible_panes: &[(u64, ContentRect)],
-        is_resizing: bool,
+        _is_resizing: bool,
         warm_tabs: &HashSet<u64>,
         smart_memory: bool,
     ) {
-        let allow_resize = if is_resizing {
-            match self.last_resize_sync {
-                Some(t) if t.elapsed() < std::time::Duration::from_millis(16) => false,
-                _ => {
-                    self.last_resize_sync = Some(std::time::Instant::now());
-                    true
-                }
-            }
-        } else {
-            self.last_resize_sync = None;
-            true
-        };
-
+        self.last_resize_sync = None;
         for (&id, view) in &self.views {
             if let Some((_, rect)) = visible_panes.iter().find(|(pid, _)| *pid == id) {
                 let became_visible = self.last_visible.get(&id).copied() != Some(true);
@@ -3656,7 +3678,7 @@ impl VaneEngine {
                     self.last_visible.insert(id, true);
                 }
                 let rect_changed = self.last_rects.get(&id).copied() != Some(*rect);
-                if rect_changed && (allow_resize || became_visible) {
+                if rect_changed || became_visible {
                     #[cfg(target_os = "windows")]
                     {
                         set_bounds_sync(view, *rect);

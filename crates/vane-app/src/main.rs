@@ -40,7 +40,7 @@ use vane_engine::{
     decode_icon_png_rgba,
     default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
     focus_native_window, init_windows_app_identity, is_vane_process_foreground, load_vault,
-    notify_windows_icon_cache_refresh,
+    notify_windows_icon_cache_refresh, set_window_canvas_brush,
     prompt_open_image_file_dialog, prompt_open_pdf_dialog, prompt_pick_extension_folder,
     prompt_save_pdf_dialog, read_cws_id_marker, read_pdf_base64,
     register_windows_pdf_context_menu, save_pdf_from_base64, save_vault, start_native_window_drag,
@@ -185,6 +185,9 @@ struct VaneApp {
     sidebar_addr_rect: egui::Rect,
     more_menu_open: bool,
     more_menu_anchor: Option<egui::Rect>,
+    more_menu_opened_at: Option<Instant>,
+    more_menu_was_focused: bool,
+    canvas_brush_dark: Option<bool>,
     history_popover_open: bool,
     history_query: String,
     focus_history_search: bool,
@@ -624,6 +627,9 @@ impl VaneApp {
             sidebar_addr_rect: egui::Rect::NOTHING,
             more_menu_open: false,
             more_menu_anchor: None,
+            more_menu_opened_at: None,
+            more_menu_was_focused: false,
+            canvas_brush_dark: None,
             history_popover_open: false,
             history_query: String::new(),
             focus_history_search: false,
@@ -1500,6 +1506,8 @@ impl VaneApp {
 
     fn close_transient_overlays(&mut self) {
         self.more_menu_open = false;
+        self.more_menu_opened_at = None;
+        self.more_menu_was_focused = false;
         self.rail_more_open = false;
         self.history_popover_open = false;
         self.downloads_popover_open = false;
@@ -3000,7 +3008,7 @@ impl VaneApp {
                 .refresh_internal_page(tab_id, "vane://inspector", &data);
         } else if cmd == "clear_browsing_data" {
             match self.engine.clear_browsing_data() {
-                Ok(()) => self.notice = Some(("Cleared Chromium cache and cookies.".to_string(), false)),
+                Ok(()) => self.notice = Some(("Cleared vEngine cache and cookies.".to_string(), false)),
                 Err(e) => self.notice = Some((e, true)),
             }
         } else if let Some(dns_id) = cmd.strip_prefix("dns:") {
@@ -4139,7 +4147,12 @@ impl eframe::App for VaneApp {
                 ctx.request_repaint_after(Duration::from_millis(120));
             }
         }
-        // Sanity guard: if a native DevTools / WebView2 popup ever shrinks root window below 520px wide, recover cleanly.
+        let cur_dark = self.dark_mode();
+        if self.canvas_brush_dark != Some(cur_dark) {
+            set_window_canvas_brush(frame, cur_dark);
+            self.canvas_brush_dark = Some(cur_dark);
+        }
+        // Sanity guard: if a native DevTools popup ever shrinks root window below 520px wide, recover cleanly.
         let is_minimized = ctx.input(|i| i.viewport().minimized.unwrap_or(false));
         if !is_minimized && screen.width() > 0.0 && screen.width() < 520.0 {
             ctx.send_viewport_cmd(egui::ViewportCommand::InnerSize(egui::vec2(1120.0, 700.0)));
@@ -8136,9 +8149,10 @@ impl VaneApp {
             if vol_resp.clicked() {
                 self.engine.media_toggle_mute(mtab_id);
             }
+        }
 
-            // Vane Acoustics slim bar
-            if self.state.enable_vane_acoustics {
+        // Vane Acoustics (vAudio) slim bar — ALWAYS accessible in normal sidebar mode!
+        if self.state.enable_vane_acoustics {
             ui.add_space(4.0);
             let fx_active = self.state.audio_boost_pct > 100
                 || self.state.audio_spatial_mode != AudioSpatialMode::Off;
@@ -8153,24 +8167,28 @@ impl VaneApp {
                     format!("Vane Acoustics · {}%", self.state.audio_boost_pct)
                 }
             } else {
-                "Vane Acoustics · Spatial".to_string()
+                "Vane Acoustics · vAudio".to_string()
             };
             ui.horizontal(|ui| {
                 let (fxr, fx_resp) =
-                    ui.allocate_exact_size(egui::vec2(inner_w, 24.0), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(inner_w, 26.0), egui::Sense::click());
                 if fx_resp.hovered() {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
+                let fx_t = motion::snappy_hover_t(
+                    ctx,
+                    egui::Id::new("sb_acoustics_hov"),
+                    fx_resp.hovered() || self.acoustics_popover_open,
+                );
+                let base_bg = if self.acoustics_popover_open || fx_active {
+                    p.accent_soft
+                } else {
+                    p.surface
+                };
                 ui.painter().rect_filled(
                     fxr,
                     8.0,
-                    if self.acoustics_popover_open || fx_active {
-                        p.accent_soft
-                    } else if fx_resp.hovered() {
-                        p.surface_hover
-                    } else {
-                        p.surface
-                    },
+                    lerp_color(base_bg, p.surface_hover, fx_t * 0.45),
                 );
                 draw_acoustics_icon(
                     ui.painter(),
@@ -8186,30 +8204,35 @@ impl VaneApp {
                     egui::pos2(fxr.min.x + 26.0, fxr.center().y),
                     egui::Align2::LEFT_CENTER,
                     fx_label,
-                    egui::FontId::proportional(10.6),
+                    egui::FontId::proportional(10.8),
                     if fx_active || self.acoustics_popover_open {
                         p.accent
                     } else {
                         p.ink_muted
                     },
                 );
+                let chev_t = motion::spring_bool(
+                    ctx,
+                    egui::Id::new("sb_acoustics_chev"),
+                    self.acoustics_popover_open,
+                    motion::VMotionPreset::Snappy,
+                );
                 draw_animated_chevron(
                     ui.painter(),
                     egui::pos2(fxr.max.x - 12.0, fxr.center().y),
-                    if self.acoustics_popover_open { 1.0 } else { 0.0 },
+                    chev_t,
                     p.ink_muted,
                 );
-                if fx_resp.on_hover_text("Open Vane Acoustics Studio").clicked() {
-                    self.acoustics_popover_open = !self.acoustics_popover_open;
-                    self.audio_panel_open = false;
-                    if self.acoustics_popover_open {
-                        self.shield_popover_open = false;
+                if fx_resp.on_hover_text("Open Vane Acoustics Studio (vAudio)").clicked() {
+                    let next = !self.acoustics_popover_open;
+                    self.close_transient_overlays();
+                    self.acoustics_popover_open = next;
+                    if next {
                         self.acoustics_opened_at = Some(Instant::now());
                         self.acoustics_was_focused = false;
                     }
                 }
             });
-            }
         }
 
         // Live multi-download progress pill inside expanded sidebar bottom area
@@ -8301,6 +8324,10 @@ impl VaneApp {
                         let next = !self.more_menu_open;
                         self.close_transient_overlays();
                         self.more_menu_open = next;
+                        if next {
+                            self.more_menu_opened_at = Some(Instant::now());
+                            self.more_menu_was_focused = false;
+                        }
                     }
                     if draw_dock_icon_btn(
                         ui,
@@ -8757,6 +8784,8 @@ impl VaneApp {
         let _ = frame;
     }
 
+    /// Native floating `...` Menu popover anchored cleanly beside the expanded
+    /// sidebar (zero overlap with Media Card / Acoustics / footer dock, zero HWND clip).
     fn render_more_menu_area(
         &mut self,
         ctx: &egui::Context,
@@ -8764,99 +8793,123 @@ impl VaneApp {
         frame: &eframe::Frame,
         focused_id: u64,
     ) {
-        let more_t = motion::snappy_pop_t(ctx, egui::Id::new("more_menu_anim"), self.more_menu_open);
-        if more_t <= 0.01 {
+        if !self.more_menu_open
+            || !is_vane_process_foreground()
+            || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
+        {
             return;
         }
-        let anchor = self.more_menu_anchor.unwrap_or_else(|| {
-            egui::Rect::from_min_size(egui::pos2(190.0, 760.0), egui::vec2(28.0, 28.0))
-        });
-        let menu_w = 228.0_f32;
-        let menu_h = 378.0_f32;
-        let x = (anchor.max.x - menu_w).max(10.0);
-        let y = (anchor.min.y - menu_h - 8.0).max(10.0) + (1.0 - more_t) * 3.0;
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let root_h = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.height())
+            .unwrap_or(760.0);
+        let pop_w = 232.0_f32;
+        let pop_h = 408.0_f32;
+        let pop_x = (root_origin.x + self.state.sidebar_width + 8.0).round();
+        let pop_y = (root_origin.y + root_h - pop_h - 14.0)
+            .max(root_origin.y + 32.0)
+            .round();
+        let dark = self.dark_mode();
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
+        let in_grace = self
+            .more_menu_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(320));
 
-        let area_resp = egui::Area::new(egui::Id::new("vane_more_popover"))
-            .order(egui::Order::Foreground)
-            .fixed_pos(egui::pos2(x, y))
-            .show(ctx, |ui| {
-                let frame_rect =
-                    egui::Rect::from_min_size(ui.cursor().min, egui::vec2(menu_w, menu_h));
-                paint_elevated_pill(
-                    ui.painter(),
-                    frame_rect,
-                    12.0,
-                    p.surface_elevated.gamma_multiply(more_t),
-                    p.border.gamma_multiply(more_t),
-                    more_t,
-                );
-                let builder = egui::UiBuilder::new().max_rect(frame_rect.shrink(8.0));
-                ui.scope_builder(builder, |ui| {
+        let mut close_pop = false;
+        let mut pick_accent: Option<AccentTheme> = None;
+        let mut act: Option<&'static str> = None;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_sidebar_more_popover");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Menu")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(false)
+            .with_taskbar(false)
+            .with_active(true)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(egui::pos2(pop_x, pop_y))
+            .with_inner_size(egui::vec2(pop_w, pop_h));
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Menu", dark, border_rgb);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused && !in_grace {
+                self.more_menu_was_focused = true;
+            }
+            if esc || (self.more_menu_was_focused && !focused && !in_grace) {
+                close_pop = true;
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(10)))
+                .show(pop_ctx, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
 
                     ui.horizontal(|ui| {
                         ui.add_space(6.0);
-                        ui.label(
-                            egui::RichText::new("Accent")
-                                .size(11.0)
-                                .color(p.ink_muted.gamma_multiply(more_t)),
-                        );
+                        ui.label(egui::RichText::new("Accent").size(11.0).color(p.ink_muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
-                            let mut pick = None;
                             for accent in AccentTheme::ALL.iter().rev() {
                                 let (sr, sresp) = ui.allocate_exact_size(
                                     egui::vec2(16.0, 16.0),
                                     egui::Sense::click(),
                                 );
-                                let sw = swatch_color(*accent, self.dark_mode());
                                 ui.painter().circle_filled(
                                     sr.center(),
                                     6.0,
-                                    sw.gamma_multiply(more_t),
+                                    swatch_color(*accent, dark),
                                 );
                                 if *accent == self.state.accent {
                                     ui.painter().circle_stroke(
                                         sr.center(),
                                         7.5,
-                                        egui::Stroke::new(1.5_f32, p.ink.gamma_multiply(more_t)),
+                                        egui::Stroke::new(1.5_f32, p.ink),
                                     );
                                 }
                                 if sresp.on_hover_text(accent.label()).clicked() {
-                                    pick = Some(*accent);
+                                    pick_accent = Some(*accent);
                                 }
-                            }
-                            if let Some(a) = pick {
-                                self.set_accent(ctx, a);
                             }
                         });
                     });
-                    ui.add_space(4.0);
+                    ui.add_space(5.0);
                     let sep = ui.available_rect_before_wrap();
                     ui.painter().line_segment(
                         [
                             egui::pos2(sep.min.x + 4.0, sep.min.y),
                             egui::pos2(sep.max.x - 4.0, sep.min.y),
                         ],
-                        egui::Stroke::new(1.0_f32, p.hairline.gamma_multiply(more_t)),
+                        egui::Stroke::new(1.0_f32, p.hairline),
                     );
-                    ui.add_space(4.0);
+                    ui.add_space(5.0);
 
-                    let is_dark = self.dark_mode();
                     let draw_row = |ui: &mut egui::Ui, label: &str, kind: u8| -> bool {
                         let (r, resp) = ui.allocate_exact_size(
-                            egui::vec2(ui.available_width(), 28.0),
+                            egui::vec2(ui.available_width(), 30.0),
                             egui::Sense::click(),
                         );
+                        let ht = motion::snappy_hover_t(
+                            pop_ctx,
+                            egui::Id::new(("more_pop_row", label)),
+                            resp.hovered(),
+                        );
                         if resp.hovered() {
-                            ui.painter().rect_filled(r, 7.0, p.surface_hover);
+                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
-                        let ic = egui::pos2(r.min.x + 14.0, r.center().y);
-                        let col = p.ink_muted.gamma_multiply(more_t);
+                        if ht > 0.01 {
+                            ui.painter().rect_filled(r, 7.0, p.surface_hover.gamma_multiply(ht));
+                        }
+                        let ic = egui::pos2(r.min.x + 15.0, r.center().y);
+                        let col = lerp_color(p.ink_muted, p.accent, ht);
                         match kind {
                             0 => draw_clock_icon(ui.painter(), ic, 5.2, col),
                             1 => draw_download_icon(ui.painter(), ic, col),
-                            2 => draw_theme_icon(ui.painter(), ic, is_dark, col),
+                            2 => draw_theme_icon(ui.painter(), ic, dark, col),
                             3 => draw_plus_icon(ui.painter(), ic, 4.0, col),
                             4 => draw_sleep_icon(ui.painter(), ic, col),
                             5 => draw_code_icon(ui.painter(), ic, col),
@@ -8864,84 +8917,57 @@ impl VaneApp {
                             _ => draw_open_tab_icon(ui.painter(), ic, col),
                         }
                         ui.painter().text(
-                            egui::pos2(r.min.x + 28.0, r.center().y),
+                            egui::pos2(r.min.x + 31.0, r.center().y),
                             egui::Align2::LEFT_CENTER,
                             label,
-                            egui::FontId::proportional(12.5),
-                            p.ink.gamma_multiply(more_t),
+                            egui::FontId::proportional(12.6),
+                            p.ink,
                         );
                         resp.clicked()
                     };
 
-                    if draw_row(ui, "History", 0) {
-                        self.toggle_history_popover();
-                    }
-                    if draw_row(ui, "Downloads", 1) {
-                        self.toggle_downloads_popover();
-                    }
-                    if draw_row(
-                        ui,
-                        if is_dark {
-                            "Switch to Light"
-                        } else {
-                            "Switch to Dark"
-                        },
-                        2,
-                    ) {
-                        self.set_theme(
-                            ctx,
-                            if is_dark {
-                                ThemeMode::Paper
-                            } else {
-                                ThemeMode::Ink
-                            },
-                        );
-                    }
-                    if draw_row(ui, "New Folder", 3) {
-                        self.creating_folder = true;
-                        self.focus_folder_input = true;
-                        self.more_menu_open = false;
-                    }
-                    if draw_row(ui, "Sleep Idle Tabs", 4) {
-                        self.run_idle_suspension(true);
-                        self.more_menu_open = false;
-                    }
-                    if draw_row(ui, "Auto-Group by Site", 3) {
-                        self.auto_group_tabs_by_domain();
-                        self.more_menu_open = false;
-                    }
-                    if draw_row(ui, "Vane Notes", 7) {
-                        self.more_menu_open = false;
-                        self.open_or_focus_internal_tab("vane://notes", frame);
-                    }
-                    if draw_row(ui, "Vane PDF Studio", 7) {
-                        self.more_menu_open = false;
-                        self.open_or_focus_internal_tab("vane://pdf", frame);
-                    }
-                    if draw_row(ui, "Runtime Inspector", 5) {
-                        self.more_menu_open = false;
-                        self.open_or_focus_internal_tab("vane://inspector", frame);
-                    }
-                    if draw_row(ui, "Developer Tools", 5) {
-                        self.devtools_open = true;
-                        self.engine.request_devtools_snapshot(focused_id);
-                        self.more_menu_open = false;
-                    }
-                    if draw_row(ui, "Open Settings Tab", 6) {
-                        self.more_menu_open = false;
-                        self.open_or_focus_internal_tab("vane://settings", frame);
-                    }
+                    if draw_row(ui, "History", 0) { act = Some("history"); }
+                    if draw_row(ui, "Downloads", 1) { act = Some("downloads"); }
+                    if draw_row(ui, if dark { "Switch to Light" } else { "Switch to Dark" }, 2) { act = Some("theme"); }
+                    if draw_row(ui, "New Folder", 3) { act = Some("folder"); }
+                    if draw_row(ui, "Sleep Idle Tabs", 4) { act = Some("sleep"); }
+                    if draw_row(ui, "Auto-Group by Site", 3) { act = Some("autogroup"); }
+                    if draw_row(ui, "Vane Notes", 7) { act = Some("notes"); }
+                    if draw_row(ui, "Vane PDF Studio", 7) { act = Some("pdf"); }
+                    if draw_row(ui, "Runtime Inspector", 5) { act = Some("inspector"); }
+                    if draw_row(ui, "Developer Tools", 5) { act = Some("devtools"); }
+                    if draw_row(ui, "Open Settings Tab", 6) { act = Some("settings_tab"); }
                 });
-            });
+        });
 
-        if self.more_menu_open && ctx.input(|i| i.pointer.primary_pressed()) {
-            if let Some(pos) = ctx.input(|i| i.pointer.interact_pos()) {
-                let on_menu = area_resp.response.rect.contains(pos);
-                let on_anchor = anchor.contains(pos);
-                if !on_menu && !on_anchor {
-                    self.more_menu_open = false;
+        if let Some(a) = pick_accent {
+            self.set_accent(ctx, a);
+        }
+        if let Some(kind) = act {
+            self.more_menu_open = false;
+            self.more_menu_was_focused = false;
+            match kind {
+                "history" => self.toggle_history_popover(),
+                "downloads" => self.toggle_downloads_popover(),
+                "theme" => self.set_theme(ctx, if dark { ThemeMode::Paper } else { ThemeMode::Ink }),
+                "folder" => {
+                    self.creating_folder = true;
+                    self.focus_folder_input = true;
                 }
+                "sleep" => self.run_idle_suspension(true),
+                "autogroup" => self.auto_group_tabs_by_domain(),
+                "notes" => self.open_or_focus_internal_tab("vane://notes", frame),
+                "pdf" => self.open_or_focus_internal_tab("vane://pdf", frame),
+                "inspector" => self.open_or_focus_internal_tab("vane://inspector", frame),
+                "devtools" => {
+                    self.devtools_open = true;
+                    self.engine.request_devtools_snapshot(focused_id);
+                }
+                _ => self.open_or_focus_internal_tab("vane://settings", frame),
             }
+        } else if close_pop {
+            self.more_menu_open = false;
+            self.more_menu_was_focused = false;
         }
     }
 
@@ -12492,14 +12518,14 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.6 · Made by koiwaumare",
+                                            "Version 1.6.7 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );
                                         ui.add_space(28.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nPowered by vEngine (Chromium runtime) with strict per-site process isolation,\nzero-telemetry browsing chrome, and native desktop responsiveness.",
+                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nPowered by pure vEngine & modular vModulo architecture (vRender, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
                                             )
                                             .size(12.2)
                                             .color(p.ink_muted),
@@ -12528,7 +12554,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("Chromium {} · Site-isolated multi-process engine", self.webview2_version)),
+                                        ("vEngine Runtime", format!("vEngine {} · 9 isolated vModulo subsystems", self.webview2_version)),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -12666,7 +12692,7 @@ impl VaneApp {
         if clear_cache {
             match self.engine.clear_browsing_data() {
                 Ok(()) => {
-                    self.notice = Some(("Cleared Chromium cache and cookies.".to_string(), false));
+                    self.notice = Some(("Cleared vEngine cache and cookies.".to_string(), false));
                 }
                 Err(e) => self.notice = Some((e, true)),
             }
@@ -16184,15 +16210,14 @@ impl VaneApp {
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Acoustics", dark, border_rgb);
-            let focused = pop_ctx.input(|i| i.viewport().focused.unwrap_or(false));
-            if focused {
+            let in_grace = self
+                .acoustics_opened_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(320));
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused && !in_grace {
                 self.acoustics_was_focused = true;
-            } else if self.acoustics_was_focused
-                && self.acoustics_opened_at.is_some_and(|t| t.elapsed() >= Duration::from_millis(220))
-            {
-                close_pop = true;
             }
-            if pop_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if esc || (self.acoustics_was_focused && !focused && !in_grace) {
                 close_pop = true;
             }
             egui::CentralPanel::default()
@@ -16377,15 +16402,14 @@ impl VaneApp {
 
         ctx.show_viewport_immediate(vp_id, builder, |sp_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Shield", dark, border_rgb);
-            let focused = sp_ctx.input(|i| i.viewport().focused.unwrap_or(false));
-            if focused {
+            let in_grace = self
+                .shield_opened_at
+                .is_some_and(|t| t.elapsed() < Duration::from_millis(320));
+            let (esc, focused) = sp_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused && !in_grace {
                 self.shield_was_focused = true;
-            } else if self.shield_was_focused
-                && self.shield_opened_at.is_some_and(|t| t.elapsed() >= Duration::from_millis(220))
-            {
-                close_pop = true;
             }
-            if sp_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+            if esc || (self.shield_was_focused && !focused && !in_grace) {
                 close_pop = true;
             }
 

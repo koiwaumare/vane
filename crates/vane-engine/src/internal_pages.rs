@@ -4252,7 +4252,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.6.6 · Made by koiwaumare · Chromium {}</p>
+        <p class="page-sub">Vane 1.6.7 · Made by koiwaumare · vEngine {}</p>
       </div>
     </div>
   </div>
@@ -4341,7 +4341,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         {dns_html}
       </div>
       <div class="sf-row">
-        <div><p class="row-title">Block third-party cookies</p><p class="row-sub">Applies to new Chromium contexts (restart Vane to apply)</p></div>
+        <div><p class="row-title">Block third-party cookies</p><p class="row-sub">Applies to new vEngine site contexts (restart Vane to apply)</p></div>
         {cookies_btn}
       </div>
       <div class="sf-row">
@@ -4353,7 +4353,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         <button type="button" class="btn-ghost" data-cmd="new_private_tab">New Private Tab</button>
       </div>
       <div class="sf-row">
-        <div><p class="row-title">Browsing data</p><p class="row-sub">Clear history, download list, or Chromium cache and cookies</p></div>
+        <div><p class="row-title">Browsing data</p><p class="row-sub">Clear history, download list, or vEngine cache and cookies</p></div>
         <div class="controls-row">
           <button type="button" class="btn-ghost" data-cmd="clear_history">Clear history</button>
           <button type="button" class="btn-ghost" data-cmd="clear_downloads">Clear downloads</button>
@@ -4488,7 +4488,7 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
                 r#"<span class="badge off">Disabled</span>"#
             };
             ext_rows.push_str(&format!(
-                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">Chromium extension · {} v{}</p></div>{b}</div>"#,
+                r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">vExtensions package · {} v{}</p></div>{b}</div>"#,
                 html_escape(&ext.name),
                 html_escape(&ext.mv_label),
                 html_escape(&ext.version)
@@ -4526,16 +4526,41 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         ));
     }
 
+    let vmodulo = crate::build_vmodulo_runtime(
+        &data.webview2_version,
+        1 + data.child_process_count,
+        data.tab_count.saturating_sub(data.suspended_count),
+        data.suspended_count,
+        data.enable_drm,
+        data.enable_vane_acoustics,
+        data.shield_enabled,
+        data.blocked_total,
+        data.extensions.len(),
+        ext_high,
+    );
+    let mut vmodulo_rows = String::new();
+    for m in &vmodulo.modules {
+        let iso_tag = if m.isolated { "Isolated" } else { "Core" };
+        let b_cls = if m.status == "Audit Notice" { "badge err" } else { "badge on" };
+        vmodulo_rows.push_str(&format!(
+            r#"<div class="row"><div><p class="row-title">{} <span style="font-size:10.5px;font-weight:600;color:var(--muted);">· {} · {iso_tag}</span></p><p class="row-sub">{}</p></div><span class="{b_cls}">{}</span></div>"#,
+            html_escape(m.name),
+            html_escape(m.category),
+            html_escape(&m.detail),
+            html_escape(m.status),
+        ));
+    }
+
     let libs = [
-        ("vane-app", "1.6.3", "Desktop shell, windowing, UI chrome, shortcuts, state orchestration"),
-        ("vane-engine", "1.6.3", "vEngine subsystems, pure-Rust CRX3 zip installer, WASAPI/rustfft, HRTF 3D DSP, DevTools clipper"),
-        ("vane-core", "1.6.3", "Vane Command evaluator, extension permission auditor, notes, vault, atomic state store"),
-        ("wry", "0.58.2", "Cross-platform Chromium embedding layer"),
+        ("vane-app", "1.6.7", "Desktop shell, windowing, vMotion springs, UI chrome & state orchestration"),
+        ("vane-engine", "1.6.7", "vEngine + vModulo subsystems (vRender, vMedia, vAudio, vNet, vShield, vExtensions)"),
+        ("vane-core", "1.6.7", "Vane Command evaluator, extension permission auditor, notes, vault & atomic store"),
+        ("wry", "0.58.2", "Cross-platform native viewport embedding layer"),
         ("cpal / rustfft", "0.15.3 / 6.4.1", "Live WASAPI loopback audio capture and 2048-pt Hann FFT spectrum analyzer"),
-        ("window-vibrancy / material-colors", "0.6.0 / 0.4.2", "Native Mica/Acrylic/Tabbed glass and Google Material You HCT color roles"),
+        ("window-vibrancy / material-colors", "0.6.0 / 0.4.2", "Native Mica/Acrylic/Tabbed glass and Material You HCT color roles"),
         ("zip", "2.6.1", "Pure-Rust streaming CRX3/ZIP extension unpacker with zip-slip protection"),
         ("eframe / egui / egui_glow", "0.31.1", "Immediate-mode GPU UI renderer (OpenGL)"),
-        ("windows-sys", "0.59.0", "Direct Win32 DWM, clipper docking, AppUserModelID, WinHTTP streaming"),
+        ("windows-sys", "0.59.0", "Direct Win32 DWM, canvas brush sync, clipper docking, AppUserModelID"),
         ("serde / serde_json / url / image", "1.x / 2.5 / 0.25", "Atomic JSON persistence, WHATWG URL normalization, PNG/ICO codecs"),
     ];
     let mut lib_rows = String::new();
@@ -4548,7 +4573,7 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         ));
     }
     lib_rows.push_str(&format!(
-        r#"<div class="row"><div style="min-width:0;"><p class="row-title">vEngine Chromium Runtime</p><p class="row-sub">Blink, V8, Skia, BoringSSL, QUIC/HTTP3, Widevine/PlayReady DRM</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">{}</span></div>"#,
+        r#"<div class="row"><div style="min-width:0;"><p class="row-title">vEngine Core Runtime</p><p class="row-sub">vRender, vMedia, vAudio, vMotion, vNet, vShield, QUIC/HTTP3 &amp; Protected Streaming</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">{}</span></div>"#,
         html_escape(&data.webview2_version)
     ));
 
@@ -4575,7 +4600,7 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
       <span class="badge" style="font-variant-numeric:tabular-nums;">{:.1} MB</span>
     </div>
     <div class="row">
-      <div><p class="row-title">Chromium Sandboxed Helpers and Renderers</p><p class="row-sub">{} child process(es) · GPU, Network, Storage, Per-Site Renderers</p></div>
+      <div><p class="row-title">vEngine Sandboxed Helpers and Site Processes</p><p class="row-sub">{} isolated vModulo process(es) · vRender, vNet, vMedia, vAudio</p></div>
       <span class="badge" style="font-variant-numeric:tabular-nums;">{:.1} MB</span>
     </div>
     <div class="row">
@@ -4590,7 +4615,7 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
   <section class="group">
     <h2 class="group-title">Architecture Differentiators</h2>
     <div class="row"><div><p class="row-title">Rust Native Micro-Shell</p><p class="row-sub">Zero Electron/JS overhead in browser chrome; atomic crash-safe state persistence</p></div><span class="badge on">Active</span></div>
-    <div class="row"><div><p class="row-title">Strict Site Isolation</p><p class="row-sub">--site-per-process keeps cross-origin documents in separate sandboxed Chromium renderers</p></div><span class="badge on">Active</span></div>
+    <div class="row"><div><p class="row-title">Strict Site Isolation</p><p class="row-sub">Per-site process isolation keeps cross-origin documents in separate sandboxed vRender hosts</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Contextual Universal Launcher (Ctrl+Space)</p><p class="row-sub">Automatically scopes search to active site (YouTube, GitHub, Reddit) or universal Google</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Tab-Bound Split View &amp; Tab Groups</p><p class="row-sub">Split pairs stay attached to their tabs while new tabs open full-width cleanly</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Media Pipe &amp; Force-Enabled PiP (Alt+P)</p><p class="row-sub">Sidebar seekable media control and Picture-in-Picture even when pages suppress it</p></div><span class="badge on">Active</span></div>
@@ -4599,6 +4624,10 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     <h2 class="group-title">vEngine Architecture Schematic</h2>
     <div style="padding:14px 16px 8px;">{schematic_svg}</div>
     <div class="row"><div><p class="row-title">Native Rust Pipeline Benchmark</p><p class="row-sub">{} DOM node(s) · {} layout box(es) · {} reversed-domain trie rule(s)</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">Parse {}µs · Style {}µs · Layout {}µs · Trie {}ns</span></div>
+  </section>
+  <section class="group">
+    <h2 class="group-title">vModulo Execution Modules</h2>
+    {vmodulo_rows}
   </section>
   <section class="group">
     <h2 class="group-title">vEngine Core Subsystems</h2>
@@ -6553,7 +6582,7 @@ mod tests {
             child_process_count: 4,
             child_ram_mb: 180.0,
             engine_backend_id: "webview2".to_string(),
-            engine_status_summary: "WebView2 Chromium (159.0.0.1) active".to_string(),
+            engine_status_summary: "vEngine (159.0.0.1) active · 9 vModulo subsystems running".to_string(),
             cef_available: false,
             cef_runtime_dir: "C:\\Vane\\runtime\\cef".to_string(),
             news_feed_mode_id: "partial".to_string(),
@@ -6625,6 +6654,12 @@ mod tests {
         let (t_insp, html_insp) = build_internal_page_html("vane://inspector", &data);
         assert_eq!(t_insp, "Runtime Inspector");
         assert!(html_insp.contains("vEngine Runtime Inspector"));
+        assert!(html_insp.contains("vModulo"));
+        assert!(html_insp.contains("vRender"));
+        assert!(html_insp.contains("vMedia"));
+        assert!(html_insp.contains("vAudio"));
+        assert!(html_insp.contains("vMotion"));
+        assert!(!html_insp.contains("WebView2 Chromium"));
         assert!(html_insp.contains("PID 1234"));
         assert!(html_insp.contains("vane-app"));
         assert!(html_insp.contains("159.0.0.1"));
