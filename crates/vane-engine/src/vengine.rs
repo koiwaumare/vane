@@ -43,13 +43,13 @@ pub fn build_vengine_report(
     let subsystems = vec![
         VEngineSubsystem {
             name: "vEngine Native Core",
-            stack: "Pure-Rust vHTML5 · vCSS · vLayout · vNet Trie".to_string(),
+            stack: "VaneSDK v0.4.0 · vEngine 158 Windowless OSR + Pure-Rust SDK".to_string(),
             status: "Active",
-            detail: "Independent from-scratch arena DOM, CSS specificity cascade, block flow layout, and O(labels) reversed-domain filter trie.".to_string(),
+            detail: "Blink + V8 + Skia + WebGL/WebGPU + VP9/AV1 HTML5 video rendered into egui with branded vEngineWorker.exe subprocesses.".to_string(),
         },
         VEngineSubsystem {
             name: "vEngine Render & Script Core",
-            stack: format!("vEngine {chromium_version} · vRenderM / vHTML5 / vCSS"),
+            stack: format!("vEngine {chromium_version} · CEF 158 OSR / Full JS"),
             status: "Active",
             detail: format!("{renderer_count} sandboxed vModulo process(es) · Site isolation & GPU compositing"),
         },

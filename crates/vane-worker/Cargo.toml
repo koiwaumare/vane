@@ -1,0 +1,18 @@
+[package]
+name = "vane-worker"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[[bin]]
+name = "vEngineWorker"
+path = "src/main.rs"
+
+[dependencies]
+cef.workspace = true
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true
+
+[build-dependencies]
+image = { version = "0.25", default-features = false, features = ["png"] }

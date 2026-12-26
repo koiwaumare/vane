@@ -223,17 +223,17 @@ impl VEngineRenderMode {
 
     pub fn label(self) -> &'static str {
         match self {
-            VEngineRenderMode::HybridMigration => "Hybrid Migration",
-            VEngineRenderMode::NativeFirst => "Native First (vRenderM)",
-            VEngineRenderMode::StandaloneVRenderM => "Standalone vRenderM",
+            VEngineRenderMode::HybridMigration => "vEngine CEF OSR (Recommended)",
+            VEngineRenderMode::NativeFirst => "vEngine CEF + DRM Auto",
+            VEngineRenderMode::StandaloneVRenderM => "Pure vEngine CEF Only",
         }
     }
 
     pub fn short_label(self) -> &'static str {
         match self {
-            VEngineRenderMode::HybridMigration => "Hybrid",
-            VEngineRenderMode::NativeFirst => "Native First",
-            VEngineRenderMode::StandaloneVRenderM => "Pure vRenderM",
+            VEngineRenderMode::HybridMigration => "CEF OSR",
+            VEngineRenderMode::NativeFirst => "CEF + DRM",
+            VEngineRenderMode::StandaloneVRenderM => "Pure CEF",
         }
     }
 

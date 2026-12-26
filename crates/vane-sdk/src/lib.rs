@@ -1,4 +1,4 @@
-//! **VaneSDK `v0.3.0`** — Pure-Rust browser platform SDK powering `VaneOS` -> `vEngine`.
+//! **VaneSDK `v0.4.0`** — Hybrid browser platform SDK powering `VaneOS` -> `vEngine`.
 //!
 //! Modules:
 //! - `net`: WinHTTP TLS 1.2/1.3 + HTTP/2 + Gzip/Deflate + Cookies + DoH + LRU cache

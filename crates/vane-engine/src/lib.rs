@@ -2,6 +2,7 @@ pub mod adblock_update;
 pub mod audio_viz;
 pub mod backend;
 pub mod capture;
+pub mod cef_osr;
 pub mod cws;
 pub mod favicon;
 pub mod fx;
@@ -32,13 +33,20 @@ use wry::{
 use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 
 pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
-pub use audio_viz::{AudioSpectrumCapture, SpectrumSnapshot, NUM_VIZ_BANDS};
+pub use audio_viz::{
+    AudioSpectrumCapture, SpectrumSnapshot, VaneAudioDspConfig, VaneAudioDspOutput,
+    VaneAudioDspProcessor, NUM_VIZ_BANDS,
+};
 pub use backend::{
-    compute_card_grid_layout, compute_hero_flex_layout, eval_repl_snippet, is_heavy_webapp_host,
-    parse_html as parse_sdk_html, VCardItem, VColor, VDecodedImage, VFormField, VHttpMethod,
-    VInlineSpan, VJsConsoleEntry, VJsExecutionReport, VLayoutRect, VMediaHero, VNetClient,
-    VNetRequest, VRenderBlock, VRenderDocument, VRenderMFetcher, VRenderPipeline,
-    VANE_SDK_VERSION,
+    compute_card_grid_layout, compute_hero_flex_layout, eval_repl_snippet, is_drm_only_host,
+    is_heavy_webapp_host, parse_html as parse_sdk_html, VCardItem, VColor, VDecodedImage,
+    VFormField, VHttpMethod, VInlineSpan, VJsConsoleEntry, VJsExecutionReport, VLayoutRect,
+    VMediaHero, VNetClient, VNetRequest, VRenderBlock, VRenderDocument, VRenderMFetcher,
+    VRenderPipeline, VANE_SDK_VERSION,
+};
+pub use cef_osr::{
+    find_cef_runtime_dir, prepare_cef_dll_directory, CefCursorKind, CefEvent, CefOsrManager,
+    MouseButtonType,
 };
 pub use capture::{
     capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,

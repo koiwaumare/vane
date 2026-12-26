@@ -2,7 +2,7 @@
 //!
 //! Hierarchy: `VaneOS` -> `vEngine` -> `VaneSDK` -> `vModulo`.
 
-pub const VANE_SDK_VERSION: &str = "0.3.0";
+pub const VANE_SDK_VERSION: &str = "0.4.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaneCapability {
@@ -53,7 +53,7 @@ mod tests {
     #[test]
     fn sdk_info_exposes_version_and_core_layers() {
         let info = sdk_info();
-        assert_eq!(info.sdk_version, "0.3.0");
+        assert_eq!(info.sdk_version, "0.4.0");
         for l in ["net", "dom", "css", "js", "layout", "media", "hydrate", "render", "plugin"] {
             assert!(info.layers.contains(&l), "missing layer {l}");
         }

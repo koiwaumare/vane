@@ -2,6 +2,14 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.12)
+
+- **Real `vEngine` CEF 158 Windowless OSR Core (`VaneSDK v0.4.0`):** Embeds open-source **Chromium 158 (`cef` 158.0.7)** directly inside Vane's `egui` canvas (`vElements`) — full Blink + V8 + Skia + WebGL/WebGPU + VP9/AV1/Opus HTML5 video + native Chrome DevTools on every site (YouTube, Gmail, Figma, Discord, etc.) with **zero synthetic UI forms**, zero black resize glitches, and zero `msedgewebview2.exe` processes.
+- **Branded `vEngineWorker.exe` Subprocess:** Dedicated renderer/GPU/utility worker executable (`crates/vane-worker`) carrying Vane's Concept B Compass Cut logo and PE version info.
+- **Pre-Socket `vShield` (Manifest V3 Immune):** Intercepts ad/tracker requests in Rust at `ResourceRequestHandler::on_before_resource_load` **before Chromium opens a socket**, feeding live Privacy Report counts.
+- **Direct PCM `vAudio` DSP (`VaneAudioDspOutput`):** Hooks `AudioHandler::on_audio_stream_packet` into a real-time 10-band RBJ biquad EQ, sub/tweeter shelves, preamp boost, mid/side stereo width, 380 µs binaural ITD crossfeed, tanh soft limiter, and zero-latency 32-band FFT visualizer (automatically passes through when Flat).
+- **Smart DRM Auto-Routing:** Runs all standard & streaming sites (including YouTube) on **`vEngine` CEF 158 OSR**; only Widevine-locked hosts (Netflix/Spotify/Disney+/Prime Video/Max/Hulu/Apple TV+) route on-demand to the Compatibility Host. See [docs/VANE_SDK.md](docs/VANE_SDK.md).
+
 ## Highlights (v1.6.11)
 
 - **VaneSDK `v0.3.0` (Milestone 3 — `vJS` Runtime):** Embeds **`boa_engine 0.20`** (100% pure-Rust ECMAScript engine) as `vJS` inside `crates/vane-sdk/src/js.rs`, wired to real DOM/Web APIs (`document`, `window`, `console`, `location`, `navigator`, `localStorage`, `sessionStorage`, `setTimeout`, `queueMicrotask`) with strict loop/recursion limits, automatic inline `<script>` execution before paint, and a live docked **`vJS Console` REPL** right inside `vRenderM Native`.

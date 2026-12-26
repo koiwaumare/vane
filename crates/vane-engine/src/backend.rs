@@ -18,7 +18,34 @@ pub use vane_sdk::{
     VRenderDocument, VRenderPipeline, VANE_SDK_VERSION,
 };
 
-/// Heavy DRM / SPA hosts kept on the compatibility host in `NativeFirst` mode.
+/// Widevine / PlayReady DRM-locked hosts routed to the on-demand Compatibility Host
+/// when running `vEngine` CEF 158 Windowless OSR in automatic DRM fallback mode.
+const DRM_ONLY_HOSTS: &[&str] = &[
+    "netflix.com",
+    "open.spotify.com",
+    "spotify.com",
+    "disneyplus.com",
+    "primevideo.com",
+    "max.com",
+    "hulu.com",
+    "tv.apple.com",
+];
+
+pub fn is_drm_only_host(raw_url: &str) -> bool {
+    let Ok(parsed) = Url::parse(raw_url.trim()) else {
+        return false;
+    };
+    let Some(host) = parsed.host_str() else {
+        return false;
+    };
+    let bare = host.trim().to_ascii_lowercase();
+    let bare = bare.strip_prefix("www.").unwrap_or(&bare);
+    DRM_ONLY_HOSTS
+        .iter()
+        .any(|h| bare == *h || bare.ends_with(&format!(".{h}")))
+}
+
+/// Heavy DRM / SPA hosts kept on the compatibility host in legacy `VaneSDK` mode.
 const HEAVY_WEBAPP_HOSTS: &[&str] = &[
     "youtube.com",
     "youtu.be",
@@ -117,5 +144,15 @@ mod tests {
         assert!(is_heavy_webapp_host("https://docs.google.com/document/d/1"));
         assert!(!is_heavy_webapp_host("https://example.com/"));
         assert!(!is_heavy_webapp_host("https://www.rust-lang.org/"));
+    }
+
+    #[test]
+    fn identifies_drm_only_hosts_accurately() {
+        assert!(is_drm_only_host("https://www.netflix.com/browse"));
+        assert!(is_drm_only_host("https://open.spotify.com/"));
+        assert!(is_drm_only_host("https://www.disneyplus.com/home"));
+        assert!(!is_drm_only_host("https://www.youtube.com/"));
+        assert!(!is_drm_only_host("https://www.google.com/"));
+        assert!(!is_drm_only_host("https://github.com/"));
     }
 }

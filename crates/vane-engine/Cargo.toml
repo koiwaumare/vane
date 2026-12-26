@@ -5,6 +5,7 @@ edition.workspace = true
 license.workspace = true
 
 [dependencies]
+cef.workspace = true
 vane-core.workspace = true
 vane-sdk.workspace = true
 image = { version = "0.25", default-features = false, features = ["png"] }

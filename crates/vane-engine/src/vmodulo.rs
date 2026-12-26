@@ -42,10 +42,10 @@ pub fn build_vmodulo_runtime(
             id: "vrenderm",
             name: "vRenderM",
             category: "Rendering",
-            status: if native_tab_count > 0 { "Native Active" } else { "Isolated" },
+            status: if native_tab_count > 0 { "CEF OSR Active" } else { "Isolated" },
             isolated: true,
             detail: format!(
-                "VaneSDK v0.3.0 · vJS (boa_engine) · vEngine {vengine_ver} · {render_mode_label} · taffy · resvg · {native_tab_count} native / {renderer_procs} proc(s)"
+                "VaneSDK v0.4.0 · vEngine {vengine_ver} · CEF 158.0.7 Windowless OSR · vEngineWorker.exe · {render_mode_label} · {native_tab_count} CEF / {renderer_procs} proc(s)"
             ),
         },
         VModuloDescriptor {
@@ -70,7 +70,7 @@ pub fn build_vmodulo_runtime(
             category: "Audio",
             status: if acoustics_enabled { "Online" } else { "Bypassed" },
             isolated: false,
-            detail: "Vane Acoustics 6-channel HRTF, 380 µs ITD crossfeed, 3-way crossover, 10-band EQ & 32-band FFT".to_string(),
+            detail: "Direct CEF PCM -> Vane Acoustics 10-band biquad EQ, 380 µs ITD crossfeed, stereo width, soft limiter & 32-band FFT".to_string(),
         },
         VModuloDescriptor {
             id: "vmotion",
@@ -95,7 +95,7 @@ pub fn build_vmodulo_runtime(
             status: if shield_enabled { "Guarded" } else { "Paused" },
             isolated: true,
             detail: format!(
-                "{blocked_total} tracker/ad event(s) blocked · Element Zapper, Cosmetic Picker & pop-under auto-closer"
+                "{blocked_total} tracker/ad event(s) blocked · Pre-socket CEF network hook (MV3 immune) & pop-under auto-closer"
             ),
         },
         VModuloDescriptor {
@@ -236,7 +236,7 @@ mod tests {
         assert_eq!(rt.active_count, 10);
         assert_eq!(rt.isolated_count, 5);
         assert_eq!(rt.modules[0].name, "vRenderM");
-        assert_eq!(rt.modules[0].status, "Native Active");
+        assert_eq!(rt.modules[0].status, "CEF OSR Active");
         assert_eq!(rt.modules[1].name, "vElements");
         assert_eq!(rt.modules[2].name, "vMedia");
         assert_eq!(rt.modules[3].name, "vAudio");

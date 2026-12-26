@@ -1,5 +1,6 @@
 #![cfg_attr(not(debug_assertions), windows_subsystem = "windows")]
 
+mod cef_bridge;
 mod color_wheel;
 mod icons;
 mod motion;
@@ -41,16 +42,17 @@ use vane_engine::{
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
     decode_icon_png_rgba,
     default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
-    focus_native_window, init_windows_app_identity, is_heavy_webapp_host,
+    focus_native_window, init_windows_app_identity, is_drm_only_host, is_heavy_webapp_host,
     is_vane_process_foreground, load_vault,
-    notify_windows_icon_cache_refresh, set_window_canvas_brush,
+    notify_windows_icon_cache_refresh, prepare_cef_dll_directory, set_window_canvas_brush,
     prompt_open_image_file_dialog, prompt_open_pdf_dialog, prompt_pick_extension_folder,
     prompt_save_pdf_dialog, read_cws_id_marker, read_pdf_base64,
     register_windows_pdf_context_menu, save_pdf_from_base64, save_vault, start_native_window_drag,
     discard_staged_extension, finalize_staged_extension,
     start_native_window_resize, uninstall_extension_folder, webview2_runtime_version,
     AdblockUpdateChecker,
-    AdblockUpdateStatus, AudioSpectrumCapture, CapturedFrame, ContentRect, ContextMenuInfo, CwsInstallEvent, CwsInstaller, EngineEvent,
+    AdblockUpdateStatus, AudioSpectrumCapture, CapturedFrame, CefCursorKind, CefEvent, CefOsrManager,
+    ContentRect, ContextMenuInfo, CwsInstallEvent, CwsInstaller, EngineEvent,
     FaviconLoader, FxRatesFetcher, ExtensionCardData, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
     SearchSuggester, VColor, VHttpMethod, VNetRequest, VRenderBlock, VRenderDocument,
     VRenderMFetcher, VaneEngine, WallpaperPhoto,
@@ -318,6 +320,14 @@ struct VaneApp {
     vjs_repl_history: Vec<(String, String, bool)>,
     tab_force_native: BTreeSet<u64>,
     tab_force_compat: BTreeSet<u64>,
+    cef_osr: Option<CefOsrManager>,
+    cef_textures: HashMap<u64, (egui::TextureHandle, u64)>,
+    cef_cursors: HashMap<u64, CefCursorKind>,
+    cef_focused_tab: Option<u64>,
+    cef_init_error: Option<String>,
+    cef_custom_hosts: Arc<std::sync::RwLock<Vec<String>>>,
+    cef_console_logs: HashMap<u64, Vec<String>>,
+    visible_cef_tabs: Vec<u64>,
     settings_feedback: Option<(String, Instant)>,
     last_ai_panel_url: String,
     ai_island_hover_at: Option<Instant>,
@@ -326,7 +336,7 @@ struct VaneApp {
     audio_live_level: f32,
     audio_live_bands: [f32; 16],
     audio_smooth_bands: [f32; 28],
-    audio_viz: AudioSpectrumCapture,
+    audio_viz: Arc<AudioSpectrumCapture>,
     audio_viz_bands: [f32; 32],
     audio_viz_peaks: [f32; 32],
     audio_viz_active: bool,
@@ -587,7 +597,25 @@ impl VaneApp {
         let vault = load_vault(&vault_path);
         let notes_path = workspace_root.join("profiles").join("vane_notes.json");
         let notes_store = load_notes(&notes_path);
-        let audio_viz = AudioSpectrumCapture::start();
+        let audio_viz = Arc::new(AudioSpectrumCapture::start());
+        let cef_custom_hosts = Arc::new(std::sync::RwLock::new(state.shield.custom_blocked_hosts.clone()));
+        let ctx_cef = cc.egui_ctx.clone();
+        let initial_dsp_cfg = cef_bridge::build_dsp_config_from_state(&state);
+        let (cef_osr, cef_init_error) = match CefOsrManager::new(
+            &workspace_root.join("profiles"),
+            state.dns_provider,
+            Arc::clone(&cef_custom_hosts),
+            state.shield.enabled,
+            state.shield.enabled,
+            initial_dsp_cfg,
+            Arc::new(move || ctx_cef.request_repaint()),
+        ) {
+            Ok(mgr) => {
+                mgr.attach_spectrum(Arc::clone(&audio_viz));
+                (Some(mgr), None)
+            }
+            Err(err) => (None, Some(err)),
+        };
         let custom_color_rgb = theme::parse_hex_rgb(&state.custom_accent_hex).unwrap_or([0x25, 0x63, 0xEB]);
         let ctx_engine = cc.egui_ctx.clone();
         let proxy_input = state.proxy_url.clone();
@@ -781,6 +809,14 @@ impl VaneApp {
             vjs_repl_history: Vec::new(),
             tab_force_native: BTreeSet::new(),
             tab_force_compat: BTreeSet::new(),
+            cef_osr,
+            cef_textures: HashMap::new(),
+            cef_cursors: HashMap::new(),
+            cef_focused_tab: None,
+            cef_init_error,
+            cef_custom_hosts,
+            cef_console_logs: HashMap::new(),
+            visible_cef_tabs: Vec::new(),
             settings_feedback: None,
             last_ai_panel_url: GEMINI_URL.to_string(),
             ai_island_hover_at: None,
@@ -922,6 +958,9 @@ impl VaneApp {
             self.state.audio_surround_mask,
             self.state.audio_headphone_mode,
         );
+        if let Some(ref cef) = self.cef_osr {
+            cef.update_dsp_config(cef_bridge::build_dsp_config_from_state(&self.state));
+        }
     }
 
     fn uninstall_extension_clean(&mut self, ext_id: &str) {
@@ -958,6 +997,9 @@ impl VaneApp {
         {
             return false;
         }
+        if self.cef_osr.is_some() {
+            return false;
+        }
         if self.tab_force_native.contains(&tab_id) {
             return true;
         }
@@ -971,7 +1013,262 @@ impl VaneApp {
         }
     }
 
+    fn should_render_cef_osr(&self, tab_id: u64, url: &str) -> bool {
+        if self.cef_osr.is_none() {
+            return false;
+        }
+        let lower = url.trim().to_ascii_lowercase();
+        if is_vane_url(url)
+            || lower.starts_with("chrome-extension:")
+            || lower.starts_with("about:")
+            || lower.starts_with("file:")
+            || lower.is_empty()
+        {
+            return false;
+        }
+        if self.tab_force_compat.contains(&tab_id) {
+            return false;
+        }
+        match self.state.vengine_render_mode {
+            VEngineRenderMode::StandaloneVRenderM => true,
+            VEngineRenderMode::HybridMigration | VEngineRenderMode::NativeFirst => {
+                !is_drm_only_host(url)
+            }
+        }
+    }
+
+    fn sync_cef_shield_flags(&self) {
+        if let Ok(mut g) = self.cef_custom_hosts.write() {
+            *g = self.state.shield.custom_blocked_hosts.clone();
+        }
+        if let Some(ref cef) = self.cef_osr {
+            cef.set_shield_flags(self.state.shield.enabled, self.state.shield.enabled);
+        }
+    }
+
+    fn poll_cef_events(&mut self, ctx: &egui::Context) {
+        let events: Vec<CefEvent> = match self.cef_osr.as_ref() {
+            Some(cef) => cef.poll_events(),
+            None => return,
+        };
+        if events.is_empty() {
+            return;
+        }
+        let focused = self.focused_tab_id();
+        for ev in events {
+            match ev {
+                CefEvent::TitleChanged { tab_id, title } => {
+                    if let Some(idx) = self.tab_index(tab_id) {
+                        self.state.tabs[idx].title = title.clone();
+                        let u = self.state.tabs[idx].url.clone();
+                        let priv_tab = self.state.tabs[idx].is_private;
+                        if !priv_tab && !u.is_empty() {
+                            self.record_history(&u, Some(&title));
+                        }
+                    }
+                    ctx.request_repaint();
+                }
+                CefEvent::UrlChanged { tab_id, url } => {
+                    if let Some(idx) = self.tab_index(tab_id) {
+                        self.state.tabs[idx].url = url.clone();
+                        let priv_tab = self.state.tabs[idx].is_private;
+                        let title = self.state.tabs[idx].title.clone();
+                        if !priv_tab && !is_vane_url(&url) {
+                            self.record_history(&url, Some(&title));
+                        }
+                    }
+                    if tab_id == focused && !self.omnibox_focused {
+                        self.url_input = url;
+                    }
+                    ctx.request_repaint();
+                }
+                CefEvent::FaviconChanged { tab_id, urls: _ } => {
+                    if let Some(host) = self
+                        .tab_index(tab_id)
+                        .and_then(|i| extract_host(&self.state.tabs[i].url))
+                    {
+                        self.favicon_loader.request(&host);
+                    }
+                }
+                CefEvent::CursorChanged { tab_id, cursor } => {
+                    self.cef_cursors.insert(tab_id, cursor);
+                }
+                CefEvent::LoadProgress { tab_id, progress } => {
+                    self.tab_last_heartbeat.insert(tab_id, Instant::now());
+                    if let Some(idx) = self.tab_index(tab_id) {
+                        self.state.tabs[idx].loading = progress < 0.99;
+                    }
+                }
+                CefEvent::LoadingState {
+                    tab_id,
+                    is_loading,
+                    can_go_back: _,
+                    can_go_forward: _,
+                } => {
+                    self.tab_last_heartbeat.insert(tab_id, Instant::now());
+                    if let Some(idx) = self.tab_index(tab_id) {
+                        self.state.tabs[idx].loading = is_loading;
+                    }
+                    ctx.request_repaint();
+                }
+                CefEvent::ConsoleMessage {
+                    tab_id,
+                    level,
+                    message,
+                    source: _,
+                    line,
+                } => {
+                    let entry = self.cef_console_logs.entry(tab_id).or_default();
+                    entry.push(format!("[{level}:{line}] {message}"));
+                    if entry.len() > 120 {
+                        entry.remove(0);
+                    }
+                }
+                CefEvent::Blocked {
+                    tab_id,
+                    url: _,
+                    host,
+                    rule,
+                } => {
+                    let label = if host.is_empty() {
+                        rule
+                    } else {
+                        format!("{host} ({rule})")
+                    };
+                    self.record_blocked(tab_id, label);
+                }
+                CefEvent::OpenNewTab { url } => {
+                    let is_priv = self
+                        .tab_index(focused)
+                        .is_some_and(|i| self.state.tabs[i].is_private);
+                    let _ = self.open_new_tab_with_privacy(&url, true, is_priv);
+                    ctx.request_repaint();
+                }
+                CefEvent::MediaState { tab_id, playing } => {
+                    let meta = if playing {
+                        self.tab_index(tab_id).map(|idx| {
+                            (
+                                self.state.tabs[idx].title.clone(),
+                                extract_host(&self.state.tabs[idx].url).unwrap_or_default(),
+                            )
+                        })
+                    } else {
+                        None
+                    };
+                    let entry = self.tab_media.entry(tab_id).or_default();
+                    entry.playing = playing;
+                    entry.active = playing;
+                    if let Some((title, artist)) = meta {
+                        entry.title = title;
+                        entry.artist = artist;
+                        self.last_media_tab = Some(tab_id);
+                    }
+                    ctx.request_repaint();
+                }
+                CefEvent::ContextMenu {
+                    tab_id,
+                    x,
+                    y,
+                    link_url,
+                    src_url,
+                    selection_text,
+                    is_editable,
+                    page_url,
+                } => {
+                    let screen_pos = ctx
+                        .input(|i| i.pointer.latest_pos())
+                        .unwrap_or_else(|| egui::pos2(x as f32, y as f32));
+                    let info = ContextMenuInfo {
+                        x: screen_pos.x,
+                        y: screen_pos.y,
+                        link_url,
+                        img_url: src_url,
+                        selected_text: selection_text,
+                        is_editable,
+                        can_back: true,
+                        can_forward: true,
+                        page_url,
+                    };
+                    self.context_menu = Some((tab_id, info, screen_pos));
+                    self.context_menu_opened_at = Some(Instant::now());
+                    self.context_menu_was_focused = false;
+                    ctx.request_repaint();
+                }
+                CefEvent::DownloadUpdated {
+                    id: _,
+                    url,
+                    suggested_name,
+                    full_path,
+                    received_bytes,
+                    total_bytes,
+                    is_complete,
+                    is_canceled,
+                } => {
+                    if let Some(existing) = self.state.downloads.iter_mut().find(|d| d.url == url) {
+                        existing.received_bytes = received_bytes;
+                        existing.total_bytes = total_bytes;
+                        existing.size_bytes = received_bytes.max(total_bytes);
+                        if !full_path.is_empty() {
+                            existing.path = full_path;
+                        }
+                        if is_complete {
+                            existing.status = DownloadStatus::Completed;
+                        } else if is_canceled {
+                            existing.status = DownloadStatus::Failed;
+                        }
+                        self.download_toast = Some((existing.id, Instant::now()));
+                    } else {
+                        let entry_id = self.state.next_download_id;
+                        self.state.next_download_id += 1;
+                        self.state.downloads.insert(
+                            0,
+                            DownloadEntry {
+                                id: entry_id,
+                                filename: if suggested_name.is_empty() {
+                                    "download".to_string()
+                                } else {
+                                    suggested_name
+                                },
+                                url,
+                                path: full_path,
+                                timestamp_secs: now_secs(),
+                                status: if is_complete {
+                                    DownloadStatus::Completed
+                                } else if is_canceled {
+                                    DownloadStatus::Failed
+                                } else {
+                                    DownloadStatus::InProgress
+                                },
+                                size_bytes: received_bytes.max(total_bytes),
+                                received_bytes,
+                                total_bytes,
+                            },
+                        );
+                        if self.state.downloads.len() > 120 {
+                            self.state.downloads.truncate(120);
+                        }
+                        self.download_toast = Some((entry_id, Instant::now()));
+                    }
+                    self.refresh_open_internal_tabs();
+                    ctx.request_repaint();
+                }
+                CefEvent::BrowserClosed { tab_id } => {
+                    self.cef_textures.remove(&tab_id);
+                    self.cef_cursors.remove(&tab_id);
+                }
+            }
+        }
+    }
+
     fn native_tab_count(&self) -> usize {
+        if self.cef_osr.is_some() {
+            return self
+                .state
+                .tabs
+                .iter()
+                .filter(|t| self.should_render_cef_osr(t.id, &t.url))
+                .count();
+        }
         self.state
             .tabs
             .iter()
@@ -2295,6 +2592,15 @@ impl VaneApp {
 
     fn close_tab(&mut self, tab_id: u64) {
         self.engine.close_tab(tab_id);
+        if let Some(ref mut cef) = self.cef_osr {
+            cef.close_tab(tab_id);
+        }
+        self.cef_textures.remove(&tab_id);
+        self.cef_cursors.remove(&tab_id);
+        self.cef_console_logs.remove(&tab_id);
+        if self.cef_focused_tab == Some(tab_id) {
+            self.cef_focused_tab = None;
+        }
         self.tab_media.remove(&tab_id);
         self.tab_loading_since.remove(&tab_id);
         self.tab_load_retried.remove(&tab_id);
@@ -2436,6 +2742,13 @@ impl VaneApp {
         let Some(idx) = self.tab_index(tab_id) else {
             return;
         };
+        let check_url = self.state.tabs[idx].url.clone();
+        if self.should_render_cef_osr(tab_id, &check_url) {
+            if self.state.tabs[idx].suspended {
+                self.state.tabs[idx].touch();
+            }
+            return;
+        }
         if self.state.tabs[idx].suspended {
             self.state.tabs[idx].touch();
         }
@@ -2489,6 +2802,28 @@ impl VaneApp {
         if tab_id == self.focused_tab_id() {
             self.url_input = url.clone();
         }
+        if self.should_render_cef_osr(tab_id, &url) {
+            if self.engine.has_tab(tab_id) {
+                self.engine.close_tab(tab_id);
+            }
+            if let Some(ref mut cef) = self.cef_osr {
+                if cef.has_tab(tab_id) {
+                    cef.navigate(tab_id, &url);
+                }
+            }
+            if !is_private {
+                self.record_history(&url, None);
+                self.persist();
+            }
+            return;
+        }
+        if let Some(ref mut cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.close_tab(tab_id);
+                self.cef_textures.remove(&tab_id);
+                self.cef_cursors.remove(&tab_id);
+            }
+        }
         let data = self.build_internal_data();
         let shield = self.effective_shield_config();
         if let Err(err) = self.engine.navigate(
@@ -2522,6 +2857,14 @@ impl VaneApp {
         let is_private = self.state.tabs[idx].is_private;
         self.state.tabs[idx].error = None;
         self.state.tabs[idx].touch();
+        if self.should_render_cef_osr(tab_id, &url) {
+            if let Some(ref cef) = self.cef_osr {
+                if cef.has_tab(tab_id) {
+                    cef.reload(tab_id);
+                    return;
+                }
+            }
+        }
         let data = self.build_internal_data();
         let shield = self.effective_shield_config();
         if let Err(err) = self.engine.reload_tab_fresh(
@@ -2549,6 +2892,7 @@ impl VaneApp {
             }
         } else {
             self.state.shield.enabled = !self.state.shield.enabled;
+            self.sync_cef_shield_flags();
             self.persist();
             if !is_vane_url(current_url) {
                 self.reload_tab_fresh(focused_id, frame);
@@ -2573,19 +2917,40 @@ impl VaneApp {
         let zoom = self.state.tabs[idx].zoom;
         let is_private = self.state.tabs[idx].is_private;
         if is_vane_url(&cur_url) || is_vane_url(&target) {
-            let data = self.build_internal_data();
-            let shield = self.effective_shield_config();
-            let _ = self.engine.navigate(
-                tab_id,
-                &target,
-                frame,
-                self.last_pane_rect,
-                &self.extensions,
-                &shield,
-                &data,
-                zoom,
-                is_private,
-            );
+            if !is_vane_url(&target) && self.should_render_cef_osr(tab_id, &target) {
+                if self.engine.has_tab(tab_id) {
+                    self.engine.close_tab(tab_id);
+                }
+                if let Some(ref mut cef) = self.cef_osr {
+                    if cef.has_tab(tab_id) {
+                        cef.navigate(tab_id, &target);
+                    }
+                }
+            } else {
+                if let Some(ref mut cef) = self.cef_osr {
+                    if cef.has_tab(tab_id) {
+                        cef.close_tab(tab_id);
+                        self.cef_textures.remove(&tab_id);
+                    }
+                }
+                let data = self.build_internal_data();
+                let shield = self.effective_shield_config();
+                let _ = self.engine.navigate(
+                    tab_id,
+                    &target,
+                    frame,
+                    self.last_pane_rect,
+                    &self.extensions,
+                    &shield,
+                    &data,
+                    zoom,
+                    is_private,
+                );
+            }
+        } else if self.cef_osr.as_ref().is_some_and(|c| c.has_tab(tab_id)) {
+            if let Some(ref cef) = self.cef_osr {
+                cef.go_back(tab_id);
+            }
         } else {
             self.ensure_tab_loaded(tab_id, frame, self.last_pane_rect);
             self.engine.back(tab_id);
@@ -2610,19 +2975,40 @@ impl VaneApp {
         let zoom = self.state.tabs[idx].zoom;
         let is_private = self.state.tabs[idx].is_private;
         if is_vane_url(&cur_url) || is_vane_url(&target) {
-            let data = self.build_internal_data();
-            let shield = self.effective_shield_config();
-            let _ = self.engine.navigate(
-                tab_id,
-                &target,
-                frame,
-                self.last_pane_rect,
-                &self.extensions,
-                &shield,
-                &data,
-                zoom,
-                is_private,
-            );
+            if !is_vane_url(&target) && self.should_render_cef_osr(tab_id, &target) {
+                if self.engine.has_tab(tab_id) {
+                    self.engine.close_tab(tab_id);
+                }
+                if let Some(ref mut cef) = self.cef_osr {
+                    if cef.has_tab(tab_id) {
+                        cef.navigate(tab_id, &target);
+                    }
+                }
+            } else {
+                if let Some(ref mut cef) = self.cef_osr {
+                    if cef.has_tab(tab_id) {
+                        cef.close_tab(tab_id);
+                        self.cef_textures.remove(&tab_id);
+                    }
+                }
+                let data = self.build_internal_data();
+                let shield = self.effective_shield_config();
+                let _ = self.engine.navigate(
+                    tab_id,
+                    &target,
+                    frame,
+                    self.last_pane_rect,
+                    &self.extensions,
+                    &shield,
+                    &data,
+                    zoom,
+                    is_private,
+                );
+            }
+        } else if self.cef_osr.as_ref().is_some_and(|c| c.has_tab(tab_id)) {
+            if let Some(ref cef) = self.cef_osr {
+                cef.go_forward(tab_id);
+            }
         } else {
             self.ensure_tab_loaded(tab_id, frame, self.last_pane_rect);
             self.engine.forward(tab_id);
@@ -2643,6 +3029,11 @@ impl VaneApp {
         .clamp(0.5, 2.5);
         self.state.tabs[idx].zoom = next;
         self.engine.set_zoom(tab_id, next);
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.set_zoom_level(tab_id, next.ln() / 1.2_f64.ln());
+            }
+        }
         self.refresh_open_internal_tabs();
         self.persist();
     }
@@ -2732,6 +3123,11 @@ impl VaneApp {
         if !ids.is_empty() {
             for id in &ids {
                 self.engine.unload_tab(*id);
+                if let Some(ref mut cef) = self.cef_osr {
+                    cef.close_tab(*id);
+                }
+                self.cef_textures.remove(id);
+                self.cef_cursors.remove(id);
             }
             if force {
                 self.set_notice(format!("Put {count} idle tab(s) to sleep."), false);
@@ -4180,10 +4576,14 @@ impl eframe::App for VaneApp {
     }
 
     fn on_exit(&mut self, _gl: Option<&eframe::glow::Context>) {
+        if let Some(ref mut cef) = self.cef_osr {
+            cef.shutdown();
+        }
         self.engine.shutdown();
     }
 
     fn update(&mut self, ctx: &egui::Context, frame: &mut eframe::Frame) {
+        self.poll_cef_events(ctx);
         let cur_pair = (self.state.theme, self.state.accent);
         if self.applied_theme != Some(cur_pair) {
             theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
@@ -4207,8 +4607,17 @@ impl eframe::App for VaneApp {
         if let Some(pending) = self.pending_ctx_action.take() {
             match pending {
                 PendingContextAction::OpenDevTools(tid) => {
-                    self.devtools_open = true;
-                    self.engine.request_devtools_snapshot(tid);
+                    if let Some(ref cef) = self.cef_osr {
+                        if cef.has_tab(tid) {
+                            cef.open_devtools(tid);
+                        } else {
+                            self.devtools_open = true;
+                            self.engine.request_devtools_snapshot(tid);
+                        }
+                    } else {
+                        self.devtools_open = true;
+                        self.engine.request_devtools_snapshot(tid);
+                    }
                 }
                 PendingContextAction::OpenUrl { url, is_private } => {
                     let id = self.open_new_tab_with_privacy(&url, true, is_private);
@@ -5625,7 +6034,8 @@ impl eframe::App for VaneApp {
                 });
         }
 
-        // Framed full-height WebView2 viewport on seamless Arc frame_bg
+        // Framed full-height vEngine viewport on seamless frame_bg
+        self.visible_cef_tabs.clear();
         let mut visible_panes: Vec<(u64, ContentRect)> = Vec::new();
         let mut retry_tab: Option<u64> = None;
         let mut home_tab: Option<u64> = None;
@@ -6334,6 +6744,9 @@ impl eframe::App for VaneApp {
             if last.elapsed() < Duration::from_secs(600) {
                 warm_tabs.insert(*tid);
             }
+        }
+        if let Some(ref mut cef) = self.cef_osr {
+            cef.sync_visible_tabs(&self.visible_cef_tabs);
         }
         self.engine.sync_panes_smart(
             &visible_panes,
@@ -12368,10 +12781,10 @@ impl VaneApp {
                                     .filter(|t| !is_vane_url(&t.url) && !self.should_render_native(t.id, &t.url))
                                     .count();
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("vEngine Backend & Migration (VaneOS → vRenderM)").strong());
+                                    ui.label(egui::RichText::new("vEngine Backend (VaneOS → CEF 158 Windowless OSR)").strong());
                                     ui.label(
                                         egui::RichText::new(
-                                            "Migrate from the compatibility host to pure-Rust vRenderM Native rendering (0 WebView2 processes for native tabs).",
+                                            "Real Blink + V8 + Skia + VP9/AV1 rendering via branded vEngineWorker.exe subprocesses, pre-socket vShield, and direct PCM vAudio DSP.",
                                         )
                                         .size(11.8)
                                         .color(p.ink_muted),
@@ -12386,7 +12799,7 @@ impl VaneApp {
                                         ui,
                                         win_ctx,
                                         egui::Id::new("seg_vengine_mode"),
-                                        &["Hybrid Migration", "Native First", "Standalone vRenderM"],
+                                        &["CEF OSR (Recommended)", "CEF + DRM Auto", "Pure CEF Only"],
                                         cur_vm,
                                         p,
                                     ) {
@@ -12404,11 +12817,18 @@ impl VaneApp {
                                     ui.add_space(4.0);
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "Active web tabs: {native_cnt} vRenderM Native · {compat_cnt} Compatibility Host"
+                                            "Active web tabs: {native_cnt} vEngine CEF OSR · {compat_cnt} DRM Host"
                                         ))
                                         .size(11.2)
                                         .color(p.ink_muted),
                                     );
+                                    if let Some(ref err) = self.cef_init_error {
+                                        ui.label(
+                                            egui::RichText::new(format!("CEF init notice: {err}"))
+                                                .size(10.8)
+                                                .color(p.error),
+                                        );
+                                    }
                                 });
                                 card(ui, &mut |ui| {
                                     let sleeping_cnt = self.state.tabs.iter().filter(|t| t.suspended).count();
@@ -13469,6 +13889,80 @@ impl VaneApp {
         }
         let tab_url_opt = self.tab_index(tab_id).map(|i| self.state.tabs[i].url.clone());
         if let Some(tab_url) = tab_url_opt {
+            if self.should_render_cef_osr(tab_id, &tab_url) {
+                let is_priv_tab = self
+                    .tab_index(tab_id)
+                    .is_some_and(|i| self.state.tabs[i].is_private);
+                if let Some(ref mut cef) = self.cef_osr {
+                    cef.ensure_tab(
+                        tab_id,
+                        &tab_url,
+                        is_priv_tab,
+                        egui_rect.width(),
+                        egui_rect.height(),
+                        ppp,
+                    );
+                }
+                self.visible_cef_tabs.push(tab_id);
+                let last_gen = self.cef_textures.get(&tab_id).map(|(_, g)| *g).unwrap_or(0);
+                let updated_frame = self
+                    .cef_osr
+                    .as_ref()
+                    .and_then(|c| c.take_frame_if_updated(tab_id, last_gen));
+                if let Some((fw, fh, rgba, gen)) = updated_frame {
+                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                        [fw as usize, fh as usize],
+                        &rgba,
+                    );
+                    if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
+                        tex.set(color_img, egui::TextureOptions::LINEAR);
+                        *g = gen;
+                    } else {
+                        let tex = ui.ctx().load_texture(
+                            format!("cef_osr_tab_{tab_id}"),
+                            color_img,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.cef_textures.insert(tab_id, (tex, gen));
+                    }
+                }
+                if let Some((tex, _)) = self.cef_textures.get(&tab_id) {
+                    ui.painter().image(
+                        tex.id(),
+                        egui_rect,
+                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                        egui::Color32::WHITE,
+                    );
+                } else {
+                    ui.painter().rect_filled(egui_rect, 0.0, p.canvas);
+                }
+                let resp = ui.interact(
+                    egui_rect,
+                    ui.id().with(("cef_osr_canvas", tab_id)),
+                    egui::Sense::click_and_drag(),
+                );
+                if resp.hovered() {
+                    if let Some(&cur) = self.cef_cursors.get(&tab_id) {
+                        ui.ctx()
+                            .set_cursor_icon(cef_bridge::egui_cursor_from_cef(cur));
+                    }
+                }
+                let allow_kb = !ui.ctx().wants_keyboard_input()
+                    && !self.omnibox_focused
+                    && self.context_menu.is_none();
+                if let Some(ref cef) = self.cef_osr {
+                    cef_bridge::forward_egui_input_to_cef(
+                        ui,
+                        cef,
+                        tab_id,
+                        egui_rect,
+                        &resp,
+                        &mut self.cef_focused_tab,
+                        allow_kb,
+                    );
+                }
+                return;
+            }
             if self.should_render_native(tab_id, &tab_url) {
                 // Pure-Rust vRenderM Native rendering — ZERO WebView2 host spawned or shown!
                 let need_fetch = self
@@ -17988,6 +18482,7 @@ fn decode_ext_icon_texture(
 }
 
 fn main() -> eframe::Result<()> {
+    let _ = prepare_cef_dll_directory();
     init_windows_app_identity();
     notify_windows_icon_cache_refresh();
     if let Ok(exe) = std::env::current_exe() {
