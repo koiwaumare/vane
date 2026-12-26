@@ -2,6 +2,10 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.17` (`VaneSDK v0.5.0`)** redesigns **Vane Picture-in-Picture (PiP)** for pure video-only rendering:
+- **DOM Ancestor Stacking-Context Isolation (`media_set_pip_layout`):** Walks from the active `<video>` up to `document.body`, tags ancestors with `data-vane-pip-ancestor="1"`, hides every other element cleanly with zero YouTube navbar/UI leakage, tracks SPA video switches via a 500ms interval, and dispatches `window.dispatchEvent(new Event('resize'))` on exit.
+- **Minimalist Apple/Arc Floating PiP & Main-Tab Placeholder:** Pure edge-to-edge video when idle; clean hover-only top scrim (title + circular **Back to Tab** & **Close** buttons with 8px gap), centered transport cluster (**Prev / Play-Pause / Next**), and slim bottom scrubber + **Mute** circle; main tab displays a calm **"Playing in Picture-in-Picture"** placeholder card with **"Return Video to Tab"** while keeping CEF sized at native PiP resolution.
+
 **`v1.6.16` (`VaneSDK v0.5.0`)** fixes:
 - **`libcef.dll` `0xc0000005` Crash Protection:** Guards `apply_proxy_to_context` with `can_set_preference("proxy")` + deferred UI-thread execution, posts `on_after_created` resize asynchronously, checks `closed` flags across CEF callbacks, wraps remaining callbacks in `catch_unwind`, and flushes queued UI tasks with a sync barrier before `cef::shutdown()`.
 - **Full-Bleed Sharp OSR Canvas:** Orders `was_hidden(0)` **before** `notify_screen_info_changed()` / `was_resized()` / `invalidate()` when unhiding tabs, always fills `snapped_rect` with zero white strips, and uses `NEAREST` when 1:1 pixel-matched and `LINEAR` during resize.

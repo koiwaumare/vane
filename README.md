@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.17)
+
+- **True Video-Only Vane Picture-in-Picture (PiP):** Uses full DOM ancestor stacking-context isolation (`data-vane-pip-ancestor="1"` + `data-vane-pip-video="1"`) to hide every YouTube navbar, Subscribe button, and page overlay with zero leakage, automatically tracks SPA video switches, and cleanly restores the desktop layout on exit.
+- **Minimalist Apple/Arc Floating Player & Main-Tab Placeholder:** Shows 100% pure edge-to-edge video when idle, non-overlapping translucent hover controls (top circular **Back to Tab** & **Close**, centered **Prev / Play-Pause / Next**, slim bottom scrubber + **Mute**), sharp 1:1 DPI-matched PiP sizing, and a calm **"Playing in Picture-in-Picture"** placeholder card in the source tab.
+
 ## Highlights (v1.6.16)
 
 - **`libcef.dll` Crash Fix & Clean Shutdown:** Fixes `0xc0000005` access violations by guarding `apply_proxy_to_context` with `can_set_preference("proxy")` + deferred execution, making `on_after_created` resize async, guarding callbacks against `closed` tabs, wrapping remaining CEF handlers in `catch_unwind`, and running a UI-thread barrier flush before `cef::shutdown()`.

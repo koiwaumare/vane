@@ -13999,7 +13999,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.16 · VaneSDK v0.5.0 + CEF 158 OSR ({})", self.state.vengine_render_mode.short_label())),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.17 · VaneSDK v0.5.0 + CEF 158 OSR ({})", self.state.vengine_render_mode.short_label())),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -14458,6 +14458,74 @@ impl VaneApp {
             egui::pos2(max_px_x / ppp, max_px_y / ppp),
         );
         if snapped_rect.width() < 2.0 || snapped_rect.height() < 2.0 {
+            return;
+        }
+        if self.pip_tab_id == Some(tab_id) {
+            let is_priv_tab = self
+                .tab_index(tab_id)
+                .is_some_and(|i| self.state.tabs[i].is_private);
+            if let Some(ref mut cef) = self.cef_osr {
+                cef.ensure_tab(
+                    tab_id,
+                    tab_url,
+                    is_priv_tab,
+                    self.pip_size.x.max(240.0),
+                    self.pip_size.y.max(135.0),
+                    ppp,
+                );
+            }
+            self.visible_cef_tabs.push(tab_id);
+            let pip_title = self
+                .tab_media
+                .get(&tab_id)
+                .map(|m| m.title.clone())
+                .filter(|s| !s.trim().is_empty())
+                .or_else(|| self.tab_index(tab_id).map(|i| self.state.tabs[i].title.clone()))
+                .unwrap_or_else(|| "Video".to_string());
+            let card_bg = egui::Color32::from_rgb(15, 18, 28);
+            ui.painter().rect_filled(snapped_rect, 0.0, card_bg);
+            let cx = snapped_rect.center().x;
+            let cy = snapped_rect.center().y;
+            let icon_bg = egui::Rect::from_center_size(egui::pos2(cx, cy - 46.0), egui::vec2(52.0, 52.0));
+            ui.painter().rect_filled(icon_bg, 16.0, egui::Color32::from_white_alpha(18));
+            draw_pip_icon(ui.painter(), icon_bg.center(), true, p.accent);
+            ui.painter().text(
+                egui::pos2(cx, cy + 2.0),
+                egui::Align2::CENTER_CENTER,
+                "Playing in Picture-in-Picture",
+                egui::FontId::proportional(16.0),
+                egui::Color32::WHITE,
+            );
+            ui.painter().text(
+                egui::pos2(cx, cy + 26.0),
+                egui::Align2::CENTER_CENTER,
+                truncate_chars(&pip_title, 54),
+                egui::FontId::proportional(12.2),
+                egui::Color32::from_rgb(168, 178, 196),
+            );
+            let btn_r = egui::Rect::from_center_size(egui::pos2(cx, cy + 64.0), egui::vec2(174.0, 34.0));
+            let btn_resp = ui
+                .interact(btn_r, ui.id().with(("pip_return_btn", tab_id)), egui::Sense::click())
+                .on_hover_cursor(egui::CursorIcon::PointingHand);
+            ui.painter().rect_filled(
+                btn_r,
+                17.0,
+                if btn_resp.hovered() {
+                    lerp_color(p.accent, egui::Color32::WHITE, 0.14)
+                } else {
+                    p.accent
+                },
+            );
+            ui.painter().text(
+                btn_r.center(),
+                egui::Align2::CENTER_CENTER,
+                "Return Video to Tab",
+                egui::FontId::proportional(12.4),
+                p.accent_on,
+            );
+            if btn_resp.clicked() {
+                self.media_exit_pip(tab_id);
+            }
             return;
         }
         let is_priv_tab = self
@@ -19060,6 +19128,15 @@ impl VaneApp {
         let dark = self.dark_mode();
         let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
 
+        // Ensure CEF OSR stays sized to PiP viewport dimensions at crisp native DPI.
+        let pip_url_priv = self
+            .tab_index(pip_id)
+            .map(|i| (self.state.tabs[i].url.clone(), self.state.tabs[i].is_private));
+        if let (Some((pu, pp)), Some(ref mut cef)) = (pip_url_priv, self.cef_osr.as_mut()) {
+            cef.ensure_tab(pip_id, &pu, pp, init_w, init_h, ppp);
+        }
+        let target_px_w = (init_w * ppp).round().max(1.0) as usize;
+        let target_px_h = (init_h * ppp).round().max(1.0) as usize;
         // Refresh texture frame for PiP tab (even when main tab is hidden)
         let last_gen = self.cef_textures.get(&pip_id).map(|(_, g)| *g).unwrap_or(0);
         if let Some(upd) = self.cef_osr.as_ref().and_then(|c| {
@@ -19082,12 +19159,18 @@ impl VaneApp {
                             (x as usize) + (width as usize) <= tw && (y as usize) + (height as usize) <= th
                         });
                     if can_patch {
+                        let [tw, th] = self.cef_textures.get(&pip_id).map(|(t, _)| t.size()).unwrap_or([0, 0]);
+                        let opts = if tw.abs_diff(target_px_w) <= 2 && th.abs_diff(target_px_h) <= 2 {
+                            egui::TextureOptions::NEAREST
+                        } else {
+                            egui::TextureOptions::LINEAR
+                        };
                         let sub = egui::ColorImage::from_rgba_unmultiplied(
                             [width as usize, height as usize],
                             &self.cef_upload_scratch,
                         );
                         if let Some((tex, g)) = self.cef_textures.get_mut(&pip_id) {
-                            tex.set_partial([x as usize, y as usize], sub, egui::TextureOptions::LINEAR);
+                            tex.set_partial([x as usize, y as usize], sub, opts);
                             *g = generation;
                         }
                     } else if let Some((fw, fh, full_rgba, fgen)) = self
@@ -19097,12 +19180,19 @@ impl VaneApp {
                     {
                         let fexp = (fw as usize).saturating_mul(fh as usize).saturating_mul(4);
                         if fw > 0 && fh > 0 && full_rgba.len() == fexp {
+                            let opts = if (fw as usize).abs_diff(target_px_w) <= 2
+                                && (fh as usize).abs_diff(target_px_h) <= 2
+                            {
+                                egui::TextureOptions::NEAREST
+                            } else {
+                                egui::TextureOptions::LINEAR
+                            };
                             let img = egui::ColorImage::from_rgba_unmultiplied(
                                 [fw as usize, fh as usize],
                                 &full_rgba,
                             );
                             if let Some((tex, g)) = self.cef_textures.get_mut(&pip_id) {
-                                tex.set(img, egui::TextureOptions::LINEAR);
+                                tex.set(img, opts);
                                 *g = fgen;
                             }
                         }
@@ -19115,18 +19205,25 @@ impl VaneApp {
                 } => {
                     let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
                     if width > 0 && height > 0 && self.cef_upload_scratch.len() == expected {
+                        let opts = if (width as usize).abs_diff(target_px_w) <= 2
+                            && (height as usize).abs_diff(target_px_h) <= 2
+                        {
+                            egui::TextureOptions::NEAREST
+                        } else {
+                            egui::TextureOptions::LINEAR
+                        };
                         let img = egui::ColorImage::from_rgba_unmultiplied(
                             [width as usize, height as usize],
                             &self.cef_upload_scratch,
                         );
                         if let Some((tex, g)) = self.cef_textures.get_mut(&pip_id) {
-                            tex.set(img, egui::TextureOptions::LINEAR);
+                            tex.set(img, opts);
                             *g = generation;
                         } else {
                             let tex = ctx.load_texture(
                                 format!("cef_osr_tab_{pip_id}"),
                                 img,
-                                egui::TextureOptions::LINEAR,
+                                opts,
                             );
                             self.cef_textures.insert(pip_id, (tex, generation));
                         }
@@ -19191,12 +19288,18 @@ impl VaneApp {
                         do_play = true;
                     }
                     if pointer_in {
-                        let glass = egui::Color32::from_black_alpha(168);
-                        let top_r = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 34.0));
-                        ui.painter().rect_filled(top_r, 0.0, glass);
+                        // Subtle top & bottom gradient scrims (pure video when not hovered)
+                        let top_r = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 38.0));
+                        let bot_r = egui::Rect::from_min_max(
+                            egui::pos2(rect.min.x, rect.max.y - 38.0),
+                            rect.max,
+                        );
+                        ui.painter().rect_filled(top_r, 0.0, egui::Color32::from_black_alpha(112));
+                        ui.painter().rect_filled(bot_r, 0.0, egui::Color32::from_black_alpha(112));
+
                         let drag_r = egui::Rect::from_min_max(
                             top_r.min,
-                            egui::pos2((top_r.max.x - 108.0).max(top_r.min.x), top_r.max.y),
+                            egui::pos2((top_r.max.x - 76.0).max(top_r.min.x), top_r.max.y),
                         );
                         let drag_resp = ui.interact(
                             drag_r,
@@ -19206,68 +19309,151 @@ impl VaneApp {
                         if drag_resp.drag_started() {
                             vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
+                        let max_title_chars = ((rect.width() - 96.0).max(60.0) / 6.5) as usize;
                         ui.painter().text(
-                            egui::pos2(top_r.min.x + 10.0, top_r.center().y),
+                            egui::pos2(top_r.min.x + 12.0, top_r.center().y),
                             egui::Align2::LEFT_CENTER,
-                            truncate_chars(&tab_title, 34),
+                            truncate_chars(&tab_title, max_title_chars.max(10)),
                             egui::FontId::proportional(11.4),
-                            egui::Color32::WHITE,
+                            egui::Color32::from_white_alpha(238),
                         );
+
+                        // Top-right circular glass buttons (8px apart, zero overlap)
+                        let close_cx = rect.max.x - 19.0;
+                        let back_cx = close_cx - 34.0;
+                        let top_cy = rect.min.y + 19.0;
+
                         let back_r = egui::Rect::from_center_size(
-                            egui::pos2(top_r.max.x - 66.0, top_r.center().y),
-                            egui::vec2(72.0, 22.0),
+                            egui::pos2(back_cx, top_cy),
+                            egui::vec2(26.0, 26.0),
                         );
                         let back_resp = ui
                             .interact(back_r, ui.id().with("pip_back"), egui::Sense::click())
+                            .on_hover_text("Back to Tab")
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        ui.painter().rect_filled(
-                            back_r,
-                            11.0,
+                        ui.painter().circle_filled(
+                            back_r.center(),
+                            13.0,
                             if back_resp.hovered() {
                                 p.accent
                             } else {
-                                egui::Color32::from_white_alpha(38)
+                                egui::Color32::from_black_alpha(150)
                             },
                         );
-                        ui.painter().text(
-                            back_r.center(),
-                            egui::Align2::CENTER_CENTER,
-                            "Back to Tab",
-                            egui::FontId::proportional(10.0),
-                            egui::Color32::WHITE,
-                        );
+                        draw_open_tab_icon(ui.painter(), back_r.center(), egui::Color32::WHITE);
                         if back_resp.clicked() {
                             back_to_tab = true;
                         }
+
                         let close_r = egui::Rect::from_center_size(
-                            egui::pos2(top_r.max.x - 16.0, top_r.center().y),
-                            egui::vec2(22.0, 22.0),
+                            egui::pos2(close_cx, top_cy),
+                            egui::vec2(26.0, 26.0),
                         );
                         let close_resp = ui
                             .interact(close_r, ui.id().with("pip_close"), egui::Sense::click())
+                            .on_hover_text("Close Picture-in-Picture")
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        if close_resp.hovered() {
-                            ui.painter().circle_filled(close_r.center(), 10.5, egui::Color32::from_rgb(220, 38, 38));
-                        }
+                        ui.painter().circle_filled(
+                            close_r.center(),
+                            13.0,
+                            if close_resp.hovered() {
+                                egui::Color32::from_rgb(220, 38, 38)
+                            } else {
+                                egui::Color32::from_black_alpha(150)
+                            },
+                        );
                         draw_close_x(ui.painter(), close_r.center(), 4.0, egui::Color32::WHITE);
                         if close_resp.clicked() {
                             close_pip = true;
                         }
 
-                        // Bottom controls bar
-                        let bot_r = egui::Rect::from_min_max(
-                            egui::pos2(rect.min.x, rect.max.y - 44.0),
-                            rect.max,
+                        // Centered floating transport cluster (Apple Safari / Arc style)
+                        let cx = rect.center().x;
+                        let cy = rect.center().y;
+                        let prev_r = egui::Rect::from_center_size(
+                            egui::pos2(cx - 52.0, cy),
+                            egui::vec2(32.0, 32.0),
                         );
-                        ui.painter().rect_filled(bot_r, 0.0, glass);
+                        let prev_resp = ui
+                            .interact(prev_r, ui.id().with("pip_prev"), egui::Sense::click())
+                            .on_hover_text("Previous")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().circle_filled(
+                            prev_r.center(),
+                            16.0,
+                            if prev_resp.hovered() {
+                                egui::Color32::from_black_alpha(190)
+                            } else {
+                                egui::Color32::from_black_alpha(132)
+                            },
+                        );
+                        draw_prev_track_icon(ui.painter(), prev_r.center(), egui::Color32::WHITE);
+                        if prev_resp.clicked() {
+                            do_prev = true;
+                        }
+
+                        let pp_r = egui::Rect::from_center_size(
+                            egui::pos2(cx, cy),
+                            egui::vec2(44.0, 44.0),
+                        );
+                        let pp_resp = ui
+                            .interact(pp_r, ui.id().with("pip_pp"), egui::Sense::click())
+                            .on_hover_text(if minfo.playing { "Pause" } else { "Play" })
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().circle_filled(
+                            pp_r.center(),
+                            22.0,
+                            if pp_resp.hovered() {
+                                p.accent
+                            } else {
+                                egui::Color32::from_black_alpha(164)
+                            },
+                        );
+                        if minfo.playing {
+                            draw_pause_icon(ui.painter(), pp_r.center(), egui::Color32::WHITE);
+                        } else {
+                            draw_play_icon(ui.painter(), pp_r.center(), egui::Color32::WHITE);
+                        }
+                        if pp_resp.clicked() {
+                            do_play = true;
+                        }
+
+                        let next_r = egui::Rect::from_center_size(
+                            egui::pos2(cx + 52.0, cy),
+                            egui::vec2(32.0, 32.0),
+                        );
+                        let next_resp = ui
+                            .interact(next_r, ui.id().with("pip_next"), egui::Sense::click())
+                            .on_hover_text("Next")
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().circle_filled(
+                            next_r.center(),
+                            16.0,
+                            if next_resp.hovered() {
+                                egui::Color32::from_black_alpha(190)
+                            } else {
+                                egui::Color32::from_black_alpha(132)
+                            },
+                        );
+                        draw_next_track_icon(ui.painter(), next_r.center(), egui::Color32::WHITE);
+                        if next_resp.clicked() {
+                            do_next = true;
+                        }
+
+                        // Slim bottom scrubber + mute pill (zero collision)
+                        let sc_y = rect.max.y - 16.0;
                         let seek_r = egui::Rect::from_min_max(
-                            egui::pos2(bot_r.min.x + 12.0, bot_r.min.y + 6.0),
-                            egui::pos2(bot_r.max.x - 12.0, bot_r.min.y + 10.0),
+                            egui::pos2(rect.min.x + 14.0, sc_y - 2.0),
+                            egui::pos2((rect.max.x - 46.0).max(rect.min.x + 40.0), sc_y + 2.0),
                         );
                         let seek_resp = ui
-                            .interact(seek_r.expand2(egui::vec2(0.0, 5.0)), ui.id().with("pip_seek"), egui::Sense::click())
+                            .interact(
+                                seek_r.expand2(egui::vec2(0.0, 7.0)),
+                                ui.id().with("pip_seek"),
+                                egui::Sense::click(),
+                            )
                             .on_hover_cursor(egui::CursorIcon::PointingHand);
-                        ui.painter().rect_filled(seek_r, 2.0, egui::Color32::from_white_alpha(64));
+                        ui.painter().rect_filled(seek_r, 2.0, egui::Color32::from_white_alpha(72));
                         let ratio = if minfo.duration > 0.5 {
                             (minfo.current_time / minfo.duration).clamp(0.0, 1.0) as f32
                         } else {
@@ -19279,6 +19465,11 @@ impl VaneApp {
                                 egui::pos2(seek_r.min.x + seek_r.width() * ratio, seek_r.max.y),
                             );
                             ui.painter().rect_filled(fill, 2.0, p.accent);
+                            ui.painter().circle_filled(
+                                egui::pos2(fill.max.x, sc_y),
+                                if seek_resp.hovered() { 5.0 } else { 3.5 },
+                                egui::Color32::WHITE,
+                            );
                         }
                         if seek_resp.clicked() && minfo.duration > 0.5 {
                             if let Some(pos) = seek_resp.interact_pointer_pos() {
@@ -19288,32 +19479,36 @@ impl VaneApp {
                             }
                         }
 
-                        let cy = bot_r.max.y - 16.0;
-                        let cx = bot_r.center().x;
-                        let prev_r = egui::Rect::from_center_size(egui::pos2(cx - 38.0, cy), egui::vec2(26.0, 24.0));
-                        let prev_resp = ui.interact(prev_r, ui.id().with("pip_prev"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                        draw_prev_track_icon(ui.painter(), prev_r.center(), egui::Color32::WHITE);
-                        if prev_resp.clicked() { do_prev = true; }
-
-                        let pp_r = egui::Rect::from_center_size(egui::pos2(cx, cy), egui::vec2(28.0, 28.0));
-                        let pp_resp = ui.interact(pp_r, ui.id().with("pip_pp"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                        ui.painter().circle_filled(pp_r.center(), 13.5, if pp_resp.hovered() { lerp_color(p.accent, egui::Color32::WHITE, 0.16) } else { p.accent });
-                        if minfo.playing {
-                            draw_pause_icon(ui.painter(), pp_r.center(), p.accent_on);
-                        } else {
-                            draw_play_icon(ui.painter(), pp_r.center(), p.accent_on);
+                        let mute_r = egui::Rect::from_center_size(
+                            egui::pos2(rect.max.x - 22.0, sc_y),
+                            egui::vec2(26.0, 26.0),
+                        );
+                        let mute_resp = ui
+                            .interact(mute_r, ui.id().with("pip_mute"), egui::Sense::click())
+                            .on_hover_text(if minfo.muted { "Unmute" } else { "Mute" })
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().circle_filled(
+                            mute_r.center(),
+                            13.0,
+                            if mute_resp.hovered() {
+                                egui::Color32::from_black_alpha(190)
+                            } else {
+                                egui::Color32::from_black_alpha(132)
+                            },
+                        );
+                        draw_volume_icon(
+                            ui.painter(),
+                            mute_r.center(),
+                            minfo.muted,
+                            if minfo.muted {
+                                egui::Color32::from_rgb(248, 113, 113)
+                            } else {
+                                egui::Color32::WHITE
+                            },
+                        );
+                        if mute_resp.clicked() {
+                            do_mute = true;
                         }
-                        if pp_resp.clicked() { do_play = true; }
-
-                        let next_r = egui::Rect::from_center_size(egui::pos2(cx + 38.0, cy), egui::vec2(26.0, 24.0));
-                        let next_resp = ui.interact(next_r, ui.id().with("pip_next"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                        draw_next_track_icon(ui.painter(), next_r.center(), egui::Color32::WHITE);
-                        if next_resp.clicked() { do_next = true; }
-
-                        let mute_r = egui::Rect::from_center_size(egui::pos2(bot_r.max.x - 22.0, cy), egui::vec2(26.0, 24.0));
-                        let mute_resp = ui.interact(mute_r, ui.id().with("pip_mute"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
-                        draw_volume_icon(ui.painter(), mute_r.center(), minfo.muted, if minfo.muted { egui::Color32::from_rgb(248, 113, 113) } else { egui::Color32::WHITE });
-                        if mute_resp.clicked() { do_mute = true; }
                     }
                     let _ = ppp;
                 });
