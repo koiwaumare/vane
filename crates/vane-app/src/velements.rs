@@ -106,7 +106,7 @@ impl SidebarLayoutBudget {
         } else {
             0.0
         };
-        let dock_h = tokens.dock_row_h + 22.0;
+        let dock_h = tokens.dock_row_h + 36.0;
         let reserved_bottom_h = media_h + acoustics_h + dl_h + dock_h;
         let middle_scroll_h = (avail_h - reserved_bottom_h).max(56.0);
         Self {

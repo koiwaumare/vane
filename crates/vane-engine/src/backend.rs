@@ -12,9 +12,10 @@ use std::thread;
 use url::Url;
 
 pub use vane_sdk::{
-    compute_card_grid_layout, compute_hero_flex_layout, VCardItem, VColor, VDecodedImage,
-    VFormField, VHttpMethod, VInlineSpan, VLayoutRect, VMediaHero, VNetClient, VNetRequest,
-    VRenderBlock, VRenderDocument, VRenderPipeline, VANE_SDK_VERSION,
+    compute_card_grid_layout, compute_hero_flex_layout, eval_repl_snippet, parse_html, VCardItem,
+    VColor, VDecodedImage, VFormField, VHttpMethod, VInlineSpan, VJsConsoleEntry,
+    VJsExecutionReport, VLayoutRect, VMediaHero, VNetClient, VNetRequest, VRenderBlock,
+    VRenderDocument, VRenderPipeline, VANE_SDK_VERSION,
 };
 
 /// Heavy DRM / SPA hosts kept on the compatibility host in `NativeFirst` mode.

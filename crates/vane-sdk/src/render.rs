@@ -1,7 +1,7 @@
 //! `vRenderM` display list builder & end-to-end pure-Rust page pipeline (`VaneSDK v0.2.0`).
 
 use std::collections::HashMap;
-use std::sync::Arc;
+use std::sync::{Arc, Mutex};
 use std::time::Instant;
 
 use url::Url;
@@ -9,6 +9,7 @@ use url::Url;
 use crate::css::{resolve_page_theme, resolve_tree_styles, VColor, VStyle};
 use crate::dom::{parse_html, VHtmlTree, VNodeKind};
 use crate::hydrate::{self, VCardItem, VMediaHero};
+use crate::js::{self, VJsConsoleEntry};
 use crate::media::{decode_image_rgba, VDecodedImage};
 use crate::net::{VHttpMethod, VNetClient, VNetRequest};
 
@@ -97,6 +98,12 @@ pub struct VRenderDocument {
     pub stylesheets_loaded: usize,
     pub images_loaded: usize,
     pub hydration_source: Option<String>,
+    pub js_scripts_run: usize,
+    pub js_scripts_failed: usize,
+    pub js_mutations: usize,
+    pub js_us: u64,
+    pub js_console: Vec<VJsConsoleEntry>,
+    pub raw_html: String,
     pub fetch_ms: u64,
     pub parse_us: u64,
     pub css_us: u64,
@@ -122,6 +129,12 @@ impl VRenderDocument {
             stylesheets_loaded: 0,
             images_loaded: 0,
             hydration_source: None,
+            js_scripts_run: 0,
+            js_scripts_failed: 0,
+            js_mutations: 0,
+            js_us: 0,
+            js_console: Vec::new(),
+            raw_html: String::new(),
             fetch_ms,
             parse_us: 0,
             css_us: 0,
@@ -622,9 +635,46 @@ pub fn render_html_offline(
     decompressed: bool,
     cookies_count: usize,
 ) -> VRenderDocument {
+    let mut storage = HashMap::new();
+    render_html_with_storage(
+        requested_url,
+        final_url,
+        status_code,
+        html,
+        external_css,
+        fetch_ms,
+        decompressed,
+        cookies_count,
+        &mut storage,
+    )
+}
+
+#[allow(clippy::too_many_arguments)]
+pub fn render_html_with_storage(
+    requested_url: &str,
+    final_url: &str,
+    status_code: u16,
+    html: &str,
+    external_css: &[String],
+    fetch_ms: u64,
+    decompressed: bool,
+    cookies_count: usize,
+    origin_storage: &mut HashMap<String, String>,
+) -> VRenderDocument {
     let t_parse = Instant::now();
-    let tree = parse_html(html);
+    let mut tree = parse_html(html);
     let parse_us = t_parse.elapsed().as_micros() as u64;
+
+    // Run vJS on executable inline scripts BEFORE CSS cascade & display list build
+    // (skip YouTube Polymer pages since SPA hydrator handles their structured data)
+    let is_yt = final_url.to_ascii_lowercase().contains("youtube.com")
+        || final_url.to_ascii_lowercase().contains("youtu.be");
+    let inline_scripts = if is_yt { Vec::new() } else { tree.inline_scripts() };
+    let js_rep = if inline_scripts.is_empty() {
+        js::VJsExecutionReport::default()
+    } else {
+        js::execute_page_scripts(&mut tree, final_url, &inline_scripts, origin_storage)
+    };
 
     let t_css = Instant::now();
     let mut all_css = tree.inline_stylesheets();
@@ -655,7 +705,11 @@ pub fn render_html_offline(
         None,
     );
 
-    let mut title = tree.title().unwrap_or_else(|| fallback_title(final_url));
+    let mut title = js_rep
+        .updated_title
+        .clone()
+        .or_else(|| tree.title())
+        .unwrap_or_else(|| fallback_title(final_url));
     let mut hydration_source = None;
     if let Some(hy) = hydrate::try_hydrate(html, &tree, final_url, blocks.len()) {
         hydration_source = Some(hy.source.to_string());
@@ -691,6 +745,12 @@ pub fn render_html_offline(
         stylesheets_loaded: external_css.len(),
         images_loaded: 0,
         hydration_source,
+        js_scripts_run: js_rep.scripts_run,
+        js_scripts_failed: js_rep.scripts_failed,
+        js_mutations: js_rep.dom_mutations,
+        js_us: js_rep.js_us,
+        js_console: js_rep.console_logs,
+        raw_html: html.chars().take(256 * 1024).collect(),
         fetch_ms,
         parse_us,
         css_us,
@@ -703,11 +763,15 @@ pub fn render_html_offline(
 #[derive(Clone, Default)]
 pub struct VRenderPipeline {
     pub net: Arc<VNetClient>,
+    origin_storage: Arc<Mutex<HashMap<String, HashMap<String, String>>>>,
 }
 
 impl VRenderPipeline {
     pub fn new(net: Arc<VNetClient>) -> Self {
-        Self { net }
+        Self {
+            net,
+            origin_storage: Arc::new(Mutex::new(HashMap::new())),
+        }
     }
 
     pub fn fetch_and_render(&self, req: VNetRequest) -> VRenderDocument {
@@ -755,7 +819,20 @@ impl VRenderPipeline {
             }
         }
 
-        let mut doc = render_html_offline(
+        let origin_key = Url::parse(&reply.final_url)
+            .map(|u| u.origin().ascii_serialization())
+            .unwrap_or_default();
+        let mut storage_copy = if req.private_mode || origin_key.is_empty() {
+            HashMap::new()
+        } else {
+            self.origin_storage
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .get(&origin_key)
+                .cloned()
+                .unwrap_or_default()
+        };
+        let mut doc = render_html_with_storage(
             &req.url,
             &reply.final_url,
             reply.status,
@@ -764,7 +841,14 @@ impl VRenderPipeline {
             reply.elapsed_ms,
             reply.decompressed,
             self.net.cookie_count(),
+            &mut storage_copy,
         );
+        if !req.private_mode && !origin_key.is_empty() && !storage_copy.is_empty() {
+            self.origin_storage
+                .lock()
+                .unwrap_or_else(|e| e.into_inner())
+                .insert(origin_key, storage_copy);
+        }
         if reply.status >= 400 && doc.blocks.is_empty() {
             doc.error = Some(format!("HTTP {} returned by server", reply.status));
         }
@@ -881,6 +965,20 @@ mod tests {
         assert!(doc.blocks.iter().any(|b| matches!(b, VRenderBlock::Image { url, .. } if url == "https://example.org/hero.png")));
         assert!(doc.blocks.iter().any(|b| matches!(b, VRenderBlock::Form { action, submit_label, fields, .. } if action == "https://example.org/search" && submit_label == "Go" && fields.len() == 1)));
         assert!(doc.blocks.iter().any(|b| matches!(b, VRenderBlock::Table { headers, rows } if headers.len() == 2 && rows.len() == 1)));
+    }
+
+    #[test]
+    fn executes_inline_vjs_into_rendered_blocks() {
+        let html = r#"<!doctype html><html><head><title>Before</title></head><body><div id="app"></div><script>
+        document.title = "JS Rendered";
+        document.getElementById("app").innerHTML = "<h2>Rendered by vJS</h2><p>Live DOM!</p>";
+        </script></body></html>"#;
+        let doc = render_html_offline("https://vjs.test/", "https://vjs.test/", 200, html, &[], 5, false, 0);
+        assert_eq!(doc.title, "JS Rendered");
+        assert_eq!(doc.js_scripts_run, 1);
+        assert_eq!(doc.js_scripts_failed, 0);
+        assert!(doc.js_mutations >= 2);
+        assert!(doc.blocks.iter().any(|b| matches!(b, VRenderBlock::Heading { level: 2, text, .. } if text == "Rendered by vJS")));
     }
 
     #[test]

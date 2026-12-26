@@ -34,8 +34,9 @@ use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, Web
 pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
 pub use audio_viz::{AudioSpectrumCapture, SpectrumSnapshot, NUM_VIZ_BANDS};
 pub use backend::{
-    compute_card_grid_layout, compute_hero_flex_layout, is_heavy_webapp_host, VCardItem, VColor,
-    VDecodedImage, VFormField, VHttpMethod, VInlineSpan, VLayoutRect, VMediaHero, VNetClient,
+    compute_card_grid_layout, compute_hero_flex_layout, eval_repl_snippet, is_heavy_webapp_host,
+    parse_html as parse_sdk_html, VCardItem, VColor, VDecodedImage, VFormField, VHttpMethod,
+    VInlineSpan, VJsConsoleEntry, VJsExecutionReport, VLayoutRect, VMediaHero, VNetClient,
     VNetRequest, VRenderBlock, VRenderDocument, VRenderMFetcher, VRenderPipeline,
     VANE_SDK_VERSION,
 };

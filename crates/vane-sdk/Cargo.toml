@@ -13,6 +13,7 @@ image = { version = "0.25", default-features = false, features = ["png", "webp",
 zune-jpeg = "0.5"
 taffy = "0.7"
 resvg = "0.45"
+boa_engine = "0.20"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

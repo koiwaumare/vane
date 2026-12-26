@@ -159,6 +159,242 @@ impl VHtmlTree {
             .map(|n| n.id)
             .collect()
     }
+
+    pub fn inline_scripts(&self) -> Vec<String> {
+        let mut out = Vec::new();
+        for n in &self.nodes {
+            if n.tag() != Some("script") {
+                continue;
+            }
+            if n.attr("src").is_some_and(|s| !s.trim().is_empty()) {
+                continue;
+            }
+            let ty = n.attr("type").unwrap_or("").trim().to_ascii_lowercase();
+            let is_js = ty.is_empty()
+                || ty == "text/javascript"
+                || ty == "application/javascript"
+                || ty == "module"
+                || ty == "text/ecmascript";
+            if !is_js {
+                continue;
+            }
+            let mut body = String::new();
+            for &c in &n.children {
+                if let VNodeKind::Text(ref t) = self.nodes[c].kind {
+                    body.push_str(t);
+                }
+            }
+            if !body.trim().is_empty() {
+                out.push(body);
+            }
+        }
+        out
+    }
+
+    pub fn find_by_id(&self, id: &str) -> Option<usize> {
+        self.nodes
+            .iter()
+            .find(|n| n.attr("id").is_some_and(|v| v == id))
+            .map(|n| n.id)
+    }
+
+    fn node_matches_sel(&self, node_id: usize, sel: &str) -> bool {
+        let node = &self.nodes[node_id];
+        let Some(tag) = node.tag() else {
+            return false;
+        };
+        let s = sel.trim();
+        if s.is_empty() {
+            return false;
+        }
+        if s == "*" {
+            return true;
+        }
+        if let Some(id_want) = s.strip_prefix('#') {
+            return node.attr("id").is_some_and(|v| v == id_want);
+        }
+        if let Some(cls_want) = s.strip_prefix('.') {
+            let have = node.classes();
+            return cls_want
+                .split('.')
+                .filter(|c| !c.is_empty())
+                .all(|c| have.contains(&c));
+        }
+        if let Some((t_part, c_part)) = s.split_once('.') {
+            let have = node.classes();
+            return (t_part.is_empty() || t_part.eq_ignore_ascii_case(tag))
+                && c_part
+                    .split('.')
+                    .filter(|c| !c.is_empty())
+                    .all(|c| have.contains(&c));
+        }
+        if let Some((t_part, id_part)) = s.split_once('#') {
+            return (t_part.is_empty() || t_part.eq_ignore_ascii_case(tag))
+                && node.attr("id").is_some_and(|v| v == id_part);
+        }
+        tag.eq_ignore_ascii_case(s)
+    }
+
+    pub fn find_first_selector(&self, sel: &str) -> Option<usize> {
+        let first = sel.split(',').next().unwrap_or(sel).trim();
+        // Match rightmost token for basic descendant selectors like "div p"
+        let last = first.split_whitespace().last().unwrap_or(first);
+        (0..self.nodes.len()).find(|&nid| self.node_matches_sel(nid, last))
+    }
+
+    pub fn find_all_selector(&self, sel: &str) -> Vec<usize> {
+        let first = sel.split(',').next().unwrap_or(sel).trim();
+        let last = first.split_whitespace().last().unwrap_or(first);
+        (0..self.nodes.len())
+            .filter(|&nid| self.node_matches_sel(nid, last))
+            .collect()
+    }
+
+    pub fn set_attr(&mut self, node_id: usize, name: &str, value: String) {
+        let Some(node) = self.nodes.get_mut(node_id) else {
+            return;
+        };
+        if let VNodeKind::Element { attrs, .. } = &mut node.kind {
+            if let Some(pair) = attrs.iter_mut().find(|(k, _)| k.eq_ignore_ascii_case(name)) {
+                pair.1 = value;
+            } else {
+                attrs.push((name.to_ascii_lowercase(), value));
+            }
+        }
+    }
+
+    pub fn set_text_content(&mut self, node_id: usize, text: String) {
+        if node_id >= self.nodes.len() {
+            return;
+        }
+        let tid = self.nodes.len();
+        self.nodes.push(VDomNode {
+            id: tid,
+            parent: Some(node_id),
+            children: Vec::new(),
+            kind: VNodeKind::Text(text),
+        });
+        self.nodes[node_id].children = vec![tid];
+    }
+
+    pub fn append_element(
+        &mut self,
+        parent_id: usize,
+        tag: &str,
+        text: &str,
+        attrs: Vec<(String, String)>,
+    ) -> usize {
+        let eid = self.nodes.len();
+        let mut child_ids = Vec::new();
+        self.nodes.push(VDomNode {
+            id: eid,
+            parent: Some(parent_id),
+            children: Vec::new(),
+            kind: VNodeKind::Element {
+                tag: tag.to_ascii_lowercase(),
+                attrs,
+            },
+        });
+        if !text.is_empty() {
+            let tid = self.nodes.len();
+            self.nodes.push(VDomNode {
+                id: tid,
+                parent: Some(eid),
+                children: Vec::new(),
+                kind: VNodeKind::Text(text.to_string()),
+            });
+            child_ids.push(tid);
+        }
+        self.nodes[eid].children = child_ids;
+        if parent_id < self.nodes.len() {
+            self.nodes[parent_id].children.push(eid);
+        }
+        eid
+    }
+
+    pub fn create_detached_element(&mut self, tag: &str) -> usize {
+        let eid = self.nodes.len();
+        self.nodes.push(VDomNode {
+            id: eid,
+            parent: None,
+            children: Vec::new(),
+            kind: VNodeKind::Element {
+                tag: tag.to_ascii_lowercase(),
+                attrs: Vec::new(),
+            },
+        });
+        eid
+    }
+
+    pub fn attach_child(&mut self, parent_id: usize, child_id: usize) {
+        if parent_id >= self.nodes.len() || child_id >= self.nodes.len() || parent_id == child_id {
+            return;
+        }
+        if let Some(old_parent) = self.nodes[child_id].parent {
+            if old_parent < self.nodes.len() {
+                self.nodes[old_parent].children.retain(|&c| c != child_id);
+            }
+        }
+        self.nodes[child_id].parent = Some(parent_id);
+        if !self.nodes[parent_id].children.contains(&child_id) {
+            self.nodes[parent_id].children.push(child_id);
+        }
+    }
+
+    fn splice_fragment_under(&mut self, parent_id: usize, html: &str, replace: bool) {
+        if parent_id >= self.nodes.len() {
+            return;
+        }
+        let frag = parse_html(html);
+        if replace {
+            self.nodes[parent_id].children.clear();
+        }
+        let mut remap = vec![0usize; frag.nodes.len()];
+        let roots: Vec<usize> = frag.nodes[frag.root].children.clone();
+        fn clone_sub(
+            dst: &mut VHtmlTree,
+            src: &VHtmlTree,
+            sid: usize,
+            new_parent: usize,
+            remap: &mut [usize],
+        ) -> usize {
+            let nid = dst.nodes.len();
+            remap[sid] = nid;
+            dst.nodes.push(VDomNode {
+                id: nid,
+                parent: Some(new_parent),
+                children: Vec::new(),
+                kind: src.nodes[sid].kind.clone(),
+            });
+            let mut kids = Vec::new();
+            for &c in &src.nodes[sid].children {
+                kids.push(clone_sub(dst, src, c, nid, remap));
+            }
+            dst.nodes[nid].children = kids;
+            nid
+        }
+        for r in roots {
+            let cid = clone_sub(self, &frag, r, parent_id, &mut remap);
+            self.nodes[parent_id].children.push(cid);
+        }
+    }
+
+    pub fn set_inner_html(&mut self, node_id: usize, html: &str) {
+        self.splice_fragment_under(node_id, html, true);
+    }
+
+    pub fn append_html_fragment(&mut self, node_id: usize, html: &str) {
+        self.splice_fragment_under(node_id, html, false);
+    }
+
+    pub fn set_title(&mut self, new_title: String) {
+        if let Some(tid) = self.elements_by_tag("title").into_iter().next() {
+            self.set_text_content(tid, new_title);
+        } else {
+            let root = self.root;
+            self.append_element(root, "title", &new_title, Vec::new());
+        }
+    }
 }
 
 fn is_void_tag(tag: &str) -> bool {
@@ -432,8 +668,35 @@ pub fn parse_html(input: &str) -> VHtmlTree {
                 continue;
             }
 
-            // Skip raw content inside <script>, <noscript>, <svg>, <template>
-            if matches!(tag.as_str(), "script" | "noscript" | "svg" | "template") && !self_closing {
+            // Preserve <script> raw text inside the DOM so vJS can run executable inline scripts
+            if tag == "script" && !self_closing {
+                let close_pat = "</script";
+                let lower = rest.to_ascii_lowercase();
+                if let Some(ci) = lower.find(close_pat) {
+                    let raw_js = rest[..ci].to_string();
+                    if !raw_js.trim().is_empty() {
+                        let tid = nodes.len();
+                        nodes.push(VDomNode {
+                            id: tid,
+                            parent: Some(id),
+                            children: Vec::new(),
+                            kind: VNodeKind::Text(raw_js),
+                        });
+                        nodes[id].children.push(tid);
+                    }
+                    if let Some(end_gt) = rest[ci..].find('>') {
+                        rest = &rest[ci + end_gt + 1..];
+                    } else {
+                        rest = "";
+                    }
+                } else {
+                    rest = "";
+                }
+                continue;
+            }
+
+            // Skip raw content inside <noscript>, <svg>, <template>
+            if matches!(tag.as_str(), "noscript" | "svg" | "template") && !self_closing {
                 let close_pat = format!("</{tag}");
                 let lower = rest.to_ascii_lowercase();
                 if let Some(ci) = lower.find(&close_pat) {
@@ -503,5 +766,21 @@ mod tests {
         assert_eq!(tree.elements_by_tag("img").len(), 1);
         assert_eq!(tree.elements_by_tag("form").len(), 1);
         assert!(!tree.inner_text(tree.find_body()).contains("ignored"));
+        assert_eq!(tree.inline_scripts().len(), 1);
+        assert!(tree.inline_scripts()[0].contains("var bad"));
+    }
+
+    #[test]
+    fn supports_dom_queries_and_live_mutations() {
+        let mut tree = parse_html(r#"<html><body><div id="app"><p class="msg">Old</p></div></body></html>"#);
+        let app = tree.find_by_id("app").unwrap();
+        assert!(tree.find_first_selector(".msg").is_some());
+        tree.set_inner_html(app, r#"<h2>Updated</h2><p>Fresh</p>"#);
+        assert_eq!(tree.elements_by_tag("h2").len(), 1);
+        let p = tree.find_first_selector("p").unwrap();
+        tree.set_text_content(p, "Patched".to_string());
+        assert_eq!(tree.inner_text(p), "Patched");
+        tree.set_title("Dynamic Title".to_string());
+        assert_eq!(tree.title().as_deref(), Some("Dynamic Title"));
     }
 }

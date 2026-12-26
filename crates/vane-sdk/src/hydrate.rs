@@ -239,12 +239,72 @@ fn collect_youtube_videos(v: &Value, seen: &mut HashSet<String>, out: &mut Vec<V
                     let meta_obj = lvm.get("metadata").and_then(|m| m.get("lockupMetadataViewModel"));
                     let title = json_text(meta_obj.and_then(|m| m.get("title")));
                     if !title.is_empty() {
+                        let mut subtitle = String::new();
+                        let mut meta = String::new();
+                        if let Some(rows) = meta_obj
+                            .and_then(|m| m.get("metadata"))
+                            .and_then(|m| m.get("contentMetadataViewModel"))
+                            .and_then(|m| m.get("metadataRows"))
+                            .and_then(|x| x.as_array())
+                        {
+                            let row_text = |row: &Value| -> String {
+                                row.get("metadataParts")
+                                    .and_then(|p| p.as_array())
+                                    .map(|parts| {
+                                        parts
+                                            .iter()
+                                            .map(|pt| json_text(pt.get("text")))
+                                            .filter(|s| !s.is_empty())
+                                            .collect::<Vec<_>>()
+                                            .join(" · ")
+                                    })
+                                    .unwrap_or_default()
+                            };
+                            if let Some(r0) = rows.first() {
+                                subtitle = row_text(r0);
+                            }
+                            if let Some(r1) = rows.get(1) {
+                                meta = row_text(r1);
+                            }
+                        }
+                        if subtitle.is_empty() {
+                            subtitle = "YouTube".to_string();
+                        }
+                        let mut badge = String::new();
+                        if let Some(overlays) = lvm
+                            .get("contentImage")
+                            .and_then(|c| c.get("thumbnailViewModel"))
+                            .and_then(|t| t.get("overlays"))
+                            .and_then(|x| x.as_array())
+                        {
+                            for ov in overlays {
+                                if let Some(badges) = ov
+                                    .get("thumbnailOverlayBadgeViewModel")
+                                    .and_then(|b| b.get("thumbnailBadges"))
+                                    .and_then(|x| x.as_array())
+                                {
+                                    for bd in badges {
+                                        let txt = json_text(
+                                            bd.get("thumbnailBadgeViewModel")
+                                                .and_then(|m| m.get("text")),
+                                        );
+                                        if !txt.is_empty() {
+                                            badge = txt;
+                                            break;
+                                        }
+                                    }
+                                }
+                                if !badge.is_empty() {
+                                    break;
+                                }
+                            }
+                        }
                         let image_url = format!("https://i.ytimg.com/vi/{vid}/mqdefault.jpg");
                         out.push(VCardItem {
                             title,
-                            subtitle: "YouTube".to_string(),
-                            meta: String::new(),
-                            badge: String::new(),
+                            subtitle,
+                            meta,
+                            badge,
                             image_url,
                             href: format!("https://www.youtube.com/watch?v={vid}"),
                         });
@@ -610,6 +670,20 @@ mod tests {
         assert!(res.blocks.iter().any(|b| matches!(b, VRenderBlock::MediaHero(h) if h.title == "Rust Browser Demo" && h.duration_badge == "3:05" && h.meta == "1.2M views" || h.meta == "1.3M views")));
         assert!(res.blocks.iter().any(|b| matches!(b, VRenderBlock::CardGrid { cards, .. } if cards.len() == 1 && cards[0].href.contains("rel99999"))));
         assert_eq!(res.image_urls.len(), 2);
+    }
+
+    #[test]
+    fn hydrates_lockup_view_model_channel_views_and_duration() {
+        let html = r#"<script>var ytInitialData = {"lockupViewModel":{"contentId":"vid12345678","contentImage":{"thumbnailViewModel":{"overlays":[{"thumbnailOverlayBadgeViewModel":{"thumbnailBadges":[{"thumbnailBadgeViewModel":{"text":"4:07"}}]}}]}},"metadata":{"lockupMetadataViewModel":{"title":{"content":"Die With A Smile"},"metadata":{"contentMetadataViewModel":{"metadataRows":[{"metadataParts":[{"text":{"content":"Lady Gaga"}}]},{"metadataParts":[{"text":{"content":"950M views"}},{"text":{"content":"1 year ago"}}]}]}}}}}};</script>"#;
+        let res = try_hydrate_youtube(html, "https://www.youtube.com/watch?v=main").unwrap();
+        let grid = res.blocks.iter().find_map(|b| match b {
+            VRenderBlock::CardGrid { cards, .. } => Some(cards),
+            _ => None,
+        }).unwrap();
+        assert_eq!(grid[0].title, "Die With A Smile");
+        assert_eq!(grid[0].subtitle, "Lady Gaga");
+        assert_eq!(grid[0].meta, "950M views · 1 year ago");
+        assert_eq!(grid[0].badge, "4:07");
     }
 
     #[test]

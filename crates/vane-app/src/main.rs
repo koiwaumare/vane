@@ -54,7 +54,7 @@ use vane_engine::{
     FaviconLoader, FxRatesFetcher, ExtensionCardData, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
     SearchSuggester, VColor, VHttpMethod, VNetRequest, VRenderBlock, VRenderDocument,
     VRenderMFetcher, VaneEngine, WallpaperPhoto,
-    compute_card_grid_layout, compute_hero_flex_layout,
+    compute_card_grid_layout, compute_hero_flex_layout, eval_repl_snippet, parse_sdk_html,
 };
 
 const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
@@ -313,6 +313,9 @@ struct VaneApp {
     native_img_textures: HashMap<String, egui::TextureHandle>,
     native_form_inputs: HashMap<(u64, usize, String), String>,
     native_loading_url: HashMap<u64, String>,
+    vjs_console_open: bool,
+    vjs_repl_input: String,
+    vjs_repl_history: Vec<(String, String, bool)>,
     tab_force_native: BTreeSet<u64>,
     tab_force_compat: BTreeSet<u64>,
     settings_feedback: Option<(String, Instant)>,
@@ -773,6 +776,9 @@ impl VaneApp {
             native_img_textures: HashMap::new(),
             native_form_inputs: HashMap::new(),
             native_loading_url: HashMap::new(),
+            vjs_console_open: false,
+            vjs_repl_input: String::new(),
+            vjs_repl_history: Vec::new(),
             tab_force_native: BTreeSet::new(),
             tab_force_compat: BTreeSet::new(),
             settings_feedback: None,
@@ -12963,14 +12969,14 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.10 · Made by koiwaumare",
+                                            "Version 1.6.11 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );
                                         ui.add_space(28.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine → VaneSDK v0.2.0 → vModulo (vRenderM, vElements, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
+                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine → VaneSDK v0.3.0 (vJS + taffy + resvg) → vModulo (vRenderM,\nvElements, vMedia, vAudio, vMotion, vNet, vShield, vVault, vExtensions, vWorkspace).",
                                             )
                                             .size(12.2)
                                             .color(p.ink_muted),
@@ -12999,7 +13005,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.10 · VaneSDK v0.2.0 · 10 vModulo ({})", self.state.vengine_render_mode.short_label())),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.11 · VaneSDK v0.3.0 + vJS · 10 vModulo ({})", self.state.vengine_render_mode.short_label())),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -13521,7 +13527,7 @@ impl VaneApp {
                     ui.scope_builder(bar_builder, |ui| {
                         ui.horizontal_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("VaneOS · VaneSDK v0.2 · vRenderM")
+                                egui::RichText::new("VaneOS · VaneSDK v0.3 · vRenderM · vJS")
                                     .size(11.0)
                                     .strong()
                                     .color(p.accent),
@@ -13535,11 +13541,12 @@ impl VaneApp {
                                         .unwrap_or_default();
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "· HTTP {} · {}ms · {} DOM · {} CSS · {} img{hyd} · 0 WebView2",
+                                            "· HTTP {} · {}ms · {} DOM · {} CSS · {} JS · {} img{hyd} · 0 WebView2",
                                             d.status_code,
                                             d.fetch_ms,
                                             d.dom_nodes,
                                             d.css_rules,
+                                            d.js_scripts_run,
                                             d.images_loaded
                                         ))
                                         .size(10.6)
@@ -13554,13 +13561,117 @@ impl VaneApp {
                                 if widgets::vane_chip_button(ui, &rctx, "Reload", false, p).clicked() {
                                     reload_native = true;
                                 }
+                                if widgets::vane_chip_button(ui, &rctx, "vJS Console", self.vjs_console_open, p).clicked() {
+                                    self.vjs_console_open = !self.vjs_console_open;
+                                }
                             });
                         });
                     });
+                    let console_h = if self.vjs_console_open { 172.0_f32 } else { 0.0 };
                     let body_r = egui::Rect::from_min_max(
                         egui::pos2(egui_rect.min.x, bar_r.max.y + 1.0),
-                        egui_rect.max,
+                        egui::pos2(egui_rect.max.x, (egui_rect.max.y - console_h).max(bar_r.max.y + 60.0)),
                     );
+                    if self.vjs_console_open {
+                        let cons_r = egui::Rect::from_min_max(
+                            egui::pos2(egui_rect.min.x, body_r.max.y),
+                            egui_rect.max,
+                        );
+                        ui.painter().rect_filled(cons_r, 0.0, p.frame_bg);
+                        ui.painter().line_segment(
+                            [cons_r.left_top(), cons_r.right_top()],
+                            egui::Stroke::new(1.0_f32, p.border),
+                        );
+                        let cb = egui::UiBuilder::new().max_rect(cons_r.shrink2(egui::vec2(12.0, 8.0)));
+                        let mut run_repl = false;
+                        ui.scope_builder(cb, |ui| {
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new("vJS Console (boa_engine)").size(11.2).strong().color(p.accent));
+                                if let Some(ref d) = doc_snap {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "· {} script(s) · {} failed · {} mutation(s) · {} µs",
+                                            d.js_scripts_run, d.js_scripts_failed, d.js_mutations, d.js_us
+                                        ))
+                                        .size(10.4)
+                                        .color(p.ink_muted),
+                                    );
+                                }
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    if widgets::vane_chip_button(ui, &rctx, "Clear", false, p).clicked() {
+                                        self.vjs_repl_history.clear();
+                                    }
+                                });
+                            });
+                            ui.add_space(4.0);
+                            egui::ScrollArea::vertical()
+                                .id_salt(("vjs_console_scroll", tab_id))
+                                .max_height(98.0)
+                                .auto_shrink([false, false])
+                                .show(ui, |ui| {
+                                    if let Some(ref d) = doc_snap {
+                                        for entry in &d.js_console {
+                                            let col = if entry.level == "error" { p.error } else { p.ink_muted };
+                                            ui.label(
+                                                egui::RichText::new(format!("[{}] {}", entry.level, entry.message))
+                                                    .monospace()
+                                                    .size(11.0)
+                                                    .color(col),
+                                            );
+                                        }
+                                    }
+                                    for (cmd, out, is_err) in &self.vjs_repl_history {
+                                        ui.label(egui::RichText::new(format!("> {cmd}")).monospace().size(11.0).color(p.ink));
+                                        ui.label(
+                                            egui::RichText::new(format!("← {out}"))
+                                                .monospace()
+                                                .size(11.0)
+                                                .color(if *is_err { p.error } else { p.accent }),
+                                        );
+                                    }
+                                });
+                            ui.add_space(4.0);
+                            ui.horizontal(|ui| {
+                                ui.label(egui::RichText::new(">").monospace().strong().color(p.accent));
+                                let te = ui.add(
+                                    egui::TextEdit::singleline(&mut self.vjs_repl_input)
+                                        .hint_text("Try: document.title  or  document.querySelectorAll('a').length  or  2 + 2")
+                                        .font(egui::TextStyle::Monospace)
+                                        .desired_width((cons_r.width() - 120.0).max(160.0)),
+                                );
+                                if te.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                    run_repl = true;
+                                }
+                                if widgets::apple_primary_button(ui, &rctx, "Run", p).clicked() {
+                                    run_repl = true;
+                                }
+                            });
+                        });
+                        if run_repl {
+                            let code = self.vjs_repl_input.trim().to_string();
+                            if !code.is_empty() {
+                                let raw_html = doc_snap.as_ref().map(|d| d.raw_html.as_str()).unwrap_or("");
+                                let mut tree = parse_sdk_html(raw_html);
+                                let mut temp_store = HashMap::new();
+                                let (res, logs, muts) = eval_repl_snippet(&mut tree, &tab_url, &code, &mut temp_store);
+                                for l in logs {
+                                    self.vjs_repl_history.push((format!("[{}]", l.level), l.message, l.level == "error"));
+                                }
+                                match res {
+                                    Ok(v) => {
+                                        let suffix = if muts > 0 { format!("  ({muts} DOM mutation(s))") } else { String::new() };
+                                        self.vjs_repl_history.push((code, format!("{v}{suffix}"), false));
+                                    }
+                                    Err(e) => self.vjs_repl_history.push((code, e, true)),
+                                }
+                                if self.vjs_repl_history.len() > 80 {
+                                    let drop_n = self.vjs_repl_history.len() - 80;
+                                    self.vjs_repl_history.drain(0..drop_n);
+                                }
+                                self.vjs_repl_input.clear();
+                            }
+                        }
+                    }
                     let body_builder = egui::UiBuilder::new().max_rect(body_r);
                     ui.scope_builder(body_builder, |ui| {
                         egui::ScrollArea::vertical()
