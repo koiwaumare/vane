@@ -1,6 +1,16 @@
 # Vane
 
-Lightweight Windows desktop web browser built in Rust on Microsoft Edge WebView2 (Chromium).
+Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
+
+## Highlights (v1.6.8)
+
+- **VaneOS → vEngine → vModulo Architecture:** Clean 3-tier hierarchy coordinating 10 modular subsystems — `vRenderM`, `vElements`, `vMedia`, `vAudio`, `vMotion`, `vNet`, `vShield`, `vVault`, `vExtensions`, and `vWorkspace` — observable live on `vane://inspector`.
+- **Phase-1 Pure-Rust `vRenderM` Native Backend:** New pluggable migration engine (`Hybrid Migration`, `Native First`, or `Standalone vRenderM`) powered by native WinHTTP HTTPS fetching plus Vane's from-scratch `vHTML5` / `vCSS` / `vLayout` pipeline rendered directly on Vane's GPU canvas with **zero bridge host** spawned for native tabs. Switch any tab with 1 click from the tab context menu.
+- **`vElements` Persistent & Adaptive UI Engine:** Responsive breakpoints (`Auto` / `Compact` / `Balanced` / `Spacious`, persisted across restarts) and collision-proof `SidebarLayoutBudget` math permanently eliminate bottom sidebar dock clipping across every viewport height, media card, Acoustics bar, and download state.
+- **Fixed Settings → Tabs & Performance:** Live fading confirmation pill + instant cross-viewport repaint on every change, active `auto_recover_tabs` 5s watchdog, waking `auto_refresh_secs` countdown (for both native and compatibility tabs), `Smart Tab Memory`-aware idle auto-sleep, immediate rule-based auto-grouping, and `pdf_studio_enabled` enforcement across More menus and `vane://pdf`.
+- **Built-in Vane Suite:** Vane Acoustics (6-channel HRTF, 10-band EQ, 32-band FFT), Vane Notes (Apple Notes-style studio), Vane PDF Studio, Vane Vault (DPAPI + TOTP 2FA + Wallet), Vane Command (`Ctrl+Space`), uBlock Origin Lite + built-in Vane Shield, and `vMotion` kinetic spring physics.
+
+Made by **koiwaumare**.
 
 ## Features (v0.9.0)
 

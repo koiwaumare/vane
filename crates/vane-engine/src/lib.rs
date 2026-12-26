@@ -1,5 +1,6 @@
 pub mod adblock_update;
 pub mod audio_viz;
+pub mod backend;
 pub mod capture;
 pub mod cws;
 pub mod favicon;
@@ -32,6 +33,10 @@ use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, Web
 
 pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
 pub use audio_viz::{AudioSpectrumCapture, SpectrumSnapshot, NUM_VIZ_BANDS};
+pub use backend::{
+    is_heavy_webapp_host, parse_native_document, VRenderMFetcher, VaneNativeBlock,
+    VaneNativeDocument,
+};
 pub use capture::{
     capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,
     crop_captured_to_png_bytes, CapturedFrame,

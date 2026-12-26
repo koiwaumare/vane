@@ -4,6 +4,7 @@ mod color_wheel;
 mod icons;
 mod motion;
 mod theme;
+mod velements;
 mod widgets;
 
 use eframe::egui;
@@ -30,7 +31,8 @@ use vane_core::{
     AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark, BookmarkFolder, CommandKind,
     DnsProvider, DownloadEntry, DownloadStatus, ExtensionError, HistoryEntry, LoadedExtension,
     NewsFeedMode, PaneFocus, PasswordEntry, SearchEngine, ShieldConfig, StartupMode, Tab,
-    TabGroup, TabGroupColor, ThemeMode, TotpEntry, VEngineBackend, VaultData, WalletEntry,
+    TabGroup, TabGroupColor, ThemeMode, TotpEntry, VElementsDensity, VEngineBackend,
+    VEngineRenderMode, VaultData, WalletEntry,
     WalletKind,
 };
 use vane_engine::{
@@ -39,7 +41,8 @@ use vane_engine::{
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
     decode_icon_png_rgba,
     default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
-    focus_native_window, init_windows_app_identity, is_vane_process_foreground, load_vault,
+    focus_native_window, init_windows_app_identity, is_heavy_webapp_host,
+    is_vane_process_foreground, load_vault,
     notify_windows_icon_cache_refresh, set_window_canvas_brush,
     prompt_open_image_file_dialog, prompt_open_pdf_dialog, prompt_pick_extension_folder,
     prompt_save_pdf_dialog, read_cws_id_marker, read_pdf_base64,
@@ -49,7 +52,7 @@ use vane_engine::{
     AdblockUpdateChecker,
     AdblockUpdateStatus, AudioSpectrumCapture, CapturedFrame, ContentRect, ContextMenuInfo, CwsInstallEvent, CwsInstaller, EngineEvent,
     FaviconLoader, FxRatesFetcher, ExtensionCardData, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
-    SearchSuggester, VaneEngine, WallpaperPhoto,
+    SearchSuggester, VRenderMFetcher, VaneEngine, VaneNativeBlock, VaneNativeDocument, WallpaperPhoto,
 };
 
 const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
@@ -301,6 +304,14 @@ struct VaneApp {
     color_target_part: usize,
     tab_last_heartbeat: HashMap<u64, Instant>,
     last_auto_refresh: Instant,
+    last_recovery_check: Instant,
+    tab_last_recovered: HashMap<u64, Instant>,
+    vrenderm_fetcher: VRenderMFetcher,
+    native_docs: HashMap<u64, VaneNativeDocument>,
+    native_loading_url: HashMap<u64, String>,
+    tab_force_native: BTreeSet<u64>,
+    tab_force_compat: BTreeSet<u64>,
+    settings_feedback: Option<(String, Instant)>,
     last_ai_panel_url: String,
     ai_island_hover_at: Option<Instant>,
     pending_lens_post_html: Option<String>,
@@ -751,6 +762,14 @@ impl VaneApp {
             color_target_part: 0,
             tab_last_heartbeat: HashMap::new(),
             last_auto_refresh: Instant::now(),
+            last_recovery_check: Instant::now(),
+            tab_last_recovered: HashMap::new(),
+            vrenderm_fetcher: VRenderMFetcher::new(),
+            native_docs: HashMap::new(),
+            native_loading_url: HashMap::new(),
+            tab_force_native: BTreeSet::new(),
+            tab_force_compat: BTreeSet::new(),
+            settings_feedback: None,
             last_ai_panel_url: GEMINI_URL.to_string(),
             ai_island_hover_at: None,
             pending_lens_post_html: None,
@@ -913,7 +932,42 @@ impl VaneApp {
         }
     }
 
-    fn auto_group_tabs_by_domain(&mut self) {
+    fn set_settings_feedback(&mut self, msg: impl Into<String>) {
+        self.settings_feedback = Some((msg.into(), Instant::now()));
+    }
+
+    fn should_render_native(&self, tab_id: u64, url: &str) -> bool {
+        let lower = url.trim().to_ascii_lowercase();
+        if is_vane_url(&lower)
+            || lower.starts_with("chrome-extension://")
+            || lower.starts_with("about:")
+            || lower.starts_with("file:")
+            || lower.is_empty()
+        {
+            return false;
+        }
+        if self.tab_force_native.contains(&tab_id) {
+            return true;
+        }
+        if self.tab_force_compat.contains(&tab_id) {
+            return false;
+        }
+        match self.state.vengine_render_mode {
+            VEngineRenderMode::HybridMigration => false,
+            VEngineRenderMode::NativeFirst => !is_heavy_webapp_host(url),
+            VEngineRenderMode::StandaloneVRenderM => true,
+        }
+    }
+
+    fn native_tab_count(&self) -> usize {
+        self.state
+            .tabs
+            .iter()
+            .filter(|t| self.should_render_native(t.id, &t.url))
+            .count()
+    }
+
+    fn auto_group_tabs_by_domain(&mut self) -> usize {
         use std::collections::BTreeMap;
         let mut by_host: BTreeMap<String, Vec<u64>> = BTreeMap::new();
         for t in &self.state.tabs {
@@ -927,6 +981,7 @@ impl VaneApp {
             let key = host.strip_prefix("www.").unwrap_or(&host).to_string();
             by_host.entry(key).or_default().push(t.id);
         }
+        let mut grouped_tabs = 0usize;
         let mut created = 0usize;
         let mut color_idx = self.state.tab_groups.len();
         for (domain, tab_ids) in by_host {
@@ -954,15 +1009,43 @@ impl VaneApp {
             for tid in tab_ids {
                 if let Some(idx) = self.tab_index(tid) {
                     self.state.tabs[idx].group_id = Some(gid);
+                    grouped_tabs += 1;
                 }
             }
         }
-        if created > 0 {
-            self.set_notice(format!("Auto-grouped tabs into {created} domain group(s)."), false);
+        grouped_tabs += self.apply_auto_group_rules_to_all_tabs();
+        if grouped_tabs > 0 {
+            let msg = if created > 0 {
+                format!("Auto-grouped {grouped_tabs} tab(s) ({created} new group(s)).")
+            } else {
+                format!("Auto-grouped {grouped_tabs} tab(s) into matching groups.")
+            };
+            self.set_notice(msg, false);
             self.persist();
         } else {
-            self.set_notice("No ungrouped tabs share a domain yet.", false);
+            self.set_notice("No ungrouped web tabs matched a domain or rule.", false);
         }
+        grouped_tabs
+    }
+
+    fn apply_auto_group_rules_to_all_tabs(&mut self) -> usize {
+        let ids: Vec<u64> = self
+            .state
+            .tabs
+            .iter()
+            .filter(|t| !t.is_private && t.group_id.is_none() && !is_vane_url(&t.url))
+            .map(|t| t.id)
+            .collect();
+        let mut count = 0usize;
+        for tid in ids {
+            if self.auto_group_tab_by_rules_inner(tid) {
+                count += 1;
+            }
+        }
+        if count > 0 {
+            self.persist();
+        }
+        count
     }
 
     fn set_notice(&mut self, msg: impl Into<String>, is_error: bool) {
@@ -1421,21 +1504,25 @@ impl VaneApp {
         if !self.state.auto_group_on_open {
             return;
         }
+        let _ = self.auto_group_tab_by_rules_inner(tab_id);
+    }
+
+    fn auto_group_tab_by_rules_inner(&mut self, tab_id: u64) -> bool {
         let Some((url, is_private, has_group)) = self
             .tab_index(tab_id)
             .map(|i| {
                 let t = &self.state.tabs[i];
                 (t.url.clone(), t.is_private, t.group_id.is_some())
             }) else {
-            return;
+            return false;
         };
         if is_private || has_group || is_vane_url(&url) || url.starts_with("chrome-extension://") || url == "about:blank" {
-            return;
+            return false;
         }
         let host = host_short(&url).to_ascii_lowercase();
         let bare = host.strip_prefix("www.").unwrap_or(&host);
         if bare.is_empty() {
-            return;
+            return false;
         }
         let matched = self.state.auto_group_rules.iter().find(|rule| {
             rule.domains.iter().any(|d| {
@@ -1460,8 +1547,10 @@ impl VaneApp {
             };
             if let Some(idx) = self.tab_index(tab_id) {
                 self.state.tabs[idx].group_id = Some(gid);
+                return true;
             }
         }
+        false
     }
 
     fn refresh_tab_ram_estimates(&mut self) {
@@ -1901,6 +1990,8 @@ impl VaneApp {
             },
             notes_json: serde_json::to_string(&self.notes_store).unwrap_or_default(),
             newtab_card_style: self.state.newtab_card_style.clone(),
+            vengine_render_mode: self.state.vengine_render_mode.label().to_string(),
+            native_tab_count: self.native_tab_count(),
         }
     }
 
@@ -2596,9 +2687,9 @@ impl VaneApp {
         }
     }
 
-    fn run_idle_suspension(&mut self, force: bool) {
+    fn run_idle_suspension(&mut self, force: bool) -> usize {
         if !force && self.state.idle_suspend_secs == 0 {
-            return;
+            return 0;
         }
         let mut protected = BTreeSet::from([self.state.active_tab_id]);
         if self.state.split_view.enabled {
@@ -2606,23 +2697,39 @@ impl VaneApp {
                 protected.insert(sec);
             }
         }
-        let threshold = if force { 0 } else { self.state.idle_suspend_secs };
+        for (mid, info) in &self.tab_media {
+            if info.playing || info.in_pip {
+                protected.insert(*mid);
+            }
+        }
+        let smart_grace = if !force && self.state.enable_smart_memory {
+            self.state.idle_suspend_secs.max(300)
+        } else {
+            self.state.idle_suspend_secs
+        };
+        if !force && self.state.enable_smart_memory {
+            for (tid, last) in &self.tab_last_used {
+                if last.elapsed() < Duration::from_secs(smart_grace) {
+                    protected.insert(*tid);
+                }
+            }
+        }
+        let threshold = if force { 0 } else { smart_grace };
         let ids = suspend_idle_tabs(&mut self.state.tabs, &protected, now_secs(), threshold);
+        let count = ids.len();
         if !ids.is_empty() {
             for id in &ids {
                 self.engine.unload_tab(*id);
             }
             if force {
-                self.notice = Some((
-                    format!("Put {} idle tab(s) to sleep.", ids.len()),
-                    false,
-                ));
+                self.set_notice(format!("Put {count} idle tab(s) to sleep."), false);
             }
             self.refresh_open_internal_tabs();
             self.persist();
         } else if force {
-            self.notice = Some(("No idle background tabs to sleep.".to_string(), false));
+            self.set_notice("No eligible background tabs to sleep (active/split/media tabs stay awake).", false);
         }
+        count
     }
 
     fn handle_page_command(
@@ -4262,28 +4369,126 @@ impl eframe::App for VaneApp {
                 self.refresh_open_internal_tabs();
             }
         }
-        // Periodic Auto-Refresh timer — never interrupt active videos or audio playback
-        if self.state.auto_refresh_secs > 0
-            && self.last_auto_refresh.elapsed() >= Duration::from_secs(self.state.auto_refresh_secs)
-        {
-            self.last_auto_refresh = Instant::now();
-            let active_id = self.focused_tab_id();
-            let media_busy = self
-                .tab_media
-                .get(&active_id)
-                .is_some_and(|m| m.playing || m.active);
-            let active_url = self
-                .tab_index(active_id)
-                .map(|i| self.state.tabs[i].url.clone())
-                .unwrap_or_default();
-            if !media_busy
-                && !is_vane_url(&active_url)
-                && !active_url.is_empty()
-                && self.engine.has_tab(active_id)
+        // Poll pure-Rust vRenderM Native backend responses
+        for (ntab_id, doc) in self.vrenderm_fetcher.poll() {
+            let final_url = doc.final_url.clone();
+            let req_url = doc.requested_url.clone();
+            let title = doc.title.clone();
+            let is_err = doc.error.is_some();
+            if self
+                .native_loading_url
+                .get(&ntab_id)
+                .is_some_and(|u| u == &req_url || u == &final_url)
             {
-                let data = self.build_internal_data();
-                self.engine.reload(active_id, &active_url, &data);
-                self.tab_last_heartbeat.insert(active_id, Instant::now());
+                self.native_loading_url.remove(&ntab_id);
+            }
+            self.native_docs.insert(ntab_id, doc);
+            if let Some(idx) = self.tab_index(ntab_id) {
+                if self.state.tabs[idx].url == req_url || self.state.tabs[idx].url == final_url {
+                    self.state.tabs[idx].loading = false;
+                    if !title.is_empty() {
+                        self.state.tabs[idx].title = title.clone();
+                    }
+                    if !is_err && !self.state.tabs[idx].is_private {
+                        self.record_history(&final_url, Some(&title));
+                    }
+                }
+            }
+            self.tab_last_heartbeat.insert(ntab_id, Instant::now());
+            ctx.request_repaint();
+        }
+        // Periodic Auto-Refresh timer — wakes even when idle & never interrupts active media
+        if self.state.auto_refresh_secs > 0 {
+            let elapsed_secs = self.last_auto_refresh.elapsed().as_secs();
+            if elapsed_secs >= self.state.auto_refresh_secs {
+                self.last_auto_refresh = Instant::now();
+                let active_id = self.focused_tab_id();
+                let media_busy = self
+                    .tab_media
+                    .get(&active_id)
+                    .is_some_and(|m| m.playing || m.active);
+                let active_url = self
+                    .tab_index(active_id)
+                    .map(|i| self.state.tabs[i].url.clone())
+                    .unwrap_or_default();
+                if !media_busy && !is_vane_url(&active_url) && !active_url.is_empty() {
+                    if self.should_render_native(active_id, &active_url) {
+                        self.native_loading_url.insert(active_id, active_url.clone());
+                        if let Some(idx) = self.tab_index(active_id) {
+                            self.state.tabs[idx].loading = true;
+                        }
+                        self.vrenderm_fetcher.fetch(active_id, active_url);
+                    } else if self.engine.has_tab(active_id) {
+                        let data = self.build_internal_data();
+                        self.engine.reload(active_id, &active_url, &data);
+                    }
+                    self.tab_last_heartbeat.insert(active_id, Instant::now());
+                }
+            } else {
+                let rem = self.state.auto_refresh_secs.saturating_sub(elapsed_secs);
+                ctx.request_repaint_after(Duration::from_secs(rem.clamp(1, 5)));
+            }
+        }
+        // Auto-recover unresponsive/errored tabs watchdog
+        if self.state.auto_recover_tabs {
+            let mut check_ids = vec![self.focused_tab_id()];
+            if self.state.split_view.enabled {
+                if let Some(sec) = self.state.split_view.secondary_tab_id {
+                    if !check_ids.contains(&sec) {
+                        check_ids.push(sec);
+                    }
+                }
+            }
+            let has_web_tab = check_ids.iter().any(|tid| {
+                self.tab_index(*tid)
+                    .is_some_and(|i| !is_vane_url(&self.state.tabs[i].url) && !self.state.tabs[i].suspended)
+            });
+            if has_web_tab {
+                if self.last_recovery_check.elapsed() >= Duration::from_secs(5) {
+                    self.last_recovery_check = Instant::now();
+                    for tid in check_ids {
+                        let cooldown_ok = self
+                            .tab_last_recovered
+                            .get(&tid)
+                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+                        if !cooldown_ok {
+                            continue;
+                        }
+                        let Some((url, has_err, loading, suspended)) = self.tab_index(tid).map(|i| {
+                            let t = &self.state.tabs[i];
+                            (t.url.clone(), t.error.is_some(), t.loading, t.suspended)
+                        }) else {
+                            continue;
+                        };
+                        if suspended || is_vane_url(&url) || url.is_empty() {
+                            continue;
+                        }
+                        let media_busy = self
+                            .tab_media
+                            .get(&tid)
+                            .is_some_and(|m| m.playing || m.in_pip);
+                        if media_busy {
+                            continue;
+                        }
+                        let stalled_hb = !loading
+                            && !self.should_render_native(tid, &url)
+                            && self.engine.has_tab(tid)
+                            && self
+                                .tab_last_heartbeat
+                                .get(&tid)
+                                .is_some_and(|hb| hb.elapsed() >= Duration::from_secs(45));
+                        if has_err || stalled_hb {
+                            self.tab_last_recovered.insert(tid, Instant::now());
+                            self.tab_last_heartbeat.insert(tid, Instant::now());
+                            if let Some(idx) = self.tab_index(tid) {
+                                self.state.tabs[idx].error = None;
+                            }
+                            self.reload_tab_fresh(tid, frame);
+                            self.set_notice("Auto-recovered unresponsive tab.", false);
+                        }
+                    }
+                }
+                ctx.request_repaint_after(Duration::from_secs(5));
             }
         }
         if let Some(rates) = self.fx_fetcher.poll() {
@@ -6645,32 +6850,28 @@ impl VaneApp {
         );
         ui.add_space(10.0);
 
+        let ve_tokens = velements::resolve_tokens(
+            ctx.screen_rect().size(),
+            self.state.velements_density,
+        );
         let active_media = if self.state.show_media_pill {
             self.active_media_tab()
         } else {
             None
         };
-        let media_h = if active_media.is_some() {
-            if self.state.enable_vane_acoustics {
-                122.0_f32
-            } else {
-                92.0_f32
-            }
-        } else {
-            0.0
-        };
-        let dl_pill_h = if self
+        let has_active_dl_bar = self
             .state
             .downloads
             .iter()
-            .any(|d| d.status == DownloadStatus::InProgress)
-        {
-            44.0_f32
-        } else {
-            0.0
-        };
-        let dock_h = 44.0_f32;
-        let middle_h = (ui.available_height() - dock_h - media_h - dl_pill_h - 8.0).max(68.0);
+            .any(|d| d.status == DownloadStatus::InProgress);
+        let sb_budget = velements::SidebarLayoutBudget::compute(
+            ui.available_height(),
+            active_media.is_some(),
+            self.state.enable_vane_acoustics,
+            has_active_dl_bar,
+            ve_tokens,
+        );
+        let middle_h = sb_budget.middle_scroll_h;
 
         let mut nav_to: Option<String> = None;
         let mut switch_to: Option<u64> = None;
@@ -6691,11 +6892,16 @@ impl VaneApp {
         let mut remove_group_id: Option<u64> = None;
         let mut submit_group = false;
 
-        egui::ScrollArea::vertical()
-            .id_salt("vane_sidebar_scroll")
-            .max_height(middle_h)
-            .auto_shrink([false, false])
-            .show(ui, |ui| {
+        ui.allocate_ui_with_layout(
+            egui::vec2(inner_w, middle_h),
+            egui::Layout::top_down(egui::Align::LEFT),
+            |ui| {
+                ui.set_max_height(middle_h);
+                egui::ScrollArea::vertical()
+                    .id_salt("vane_sidebar_scroll")
+                    .max_height(middle_h)
+                    .auto_shrink([false, false])
+                    .show(ui, |ui| {
                 ui.set_max_width(inner_w);
 
                 // Compact Folders header (always accessible via +)
@@ -7709,6 +7915,8 @@ impl VaneApp {
                     }
                 });
             });
+            },
+        );
 
         // Begin or update tab drag state for reorder / drag-to-split / drag-to-pin
         if let Some((tab_id, press_pos)) = drag_started {
@@ -7905,7 +8113,7 @@ impl VaneApp {
         // Elevated Apple Music-style bottom Media Player Card
         if let Some((mtab_id, minfo)) = active_media {
             ui.add_space(5.0);
-            let card_h = 84.0_f32;
+            let card_h = ve_tokens.media_card_h;
             let card_rect = egui::Rect::from_min_size(
                 ui.cursor().min,
                 egui::vec2(inner_w, card_h),
@@ -8171,7 +8379,7 @@ impl VaneApp {
             };
             ui.horizontal(|ui| {
                 let (fxr, fx_resp) =
-                    ui.allocate_exact_size(egui::vec2(inner_w, 26.0), egui::Sense::click());
+                    ui.allocate_exact_size(egui::vec2(inner_w, ve_tokens.acoustics_bar_h), egui::Sense::click());
                 if fx_resp.hovered() {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
@@ -8288,7 +8496,7 @@ impl VaneApp {
             .iter()
             .any(|d| d.status == DownloadStatus::InProgress);
         ui.allocate_ui_with_layout(
-            egui::vec2(inner_w, 30.0),
+            egui::vec2(inner_w, ve_tokens.dock_row_h),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
                 ui.spacing_mut().item_spacing.x = 4.0;
@@ -8719,7 +8927,7 @@ impl VaneApp {
                         if draw_item(ui, "Plugins", 3) {
                             open_plugins = true;
                         }
-                        if draw_item(ui, "Vane PDF Studio", 7) {
+                        if self.state.pdf_studio_enabled && draw_item(ui, "Vane PDF Studio", 7) {
                             open_pdf = true;
                         }
                         if draw_item(ui, "Vane Notes", 7) {
@@ -8933,7 +9141,7 @@ impl VaneApp {
                     if draw_row(ui, "Sleep Idle Tabs", 4) { act = Some("sleep"); }
                     if draw_row(ui, "Auto-Group by Site", 3) { act = Some("autogroup"); }
                     if draw_row(ui, "Vane Notes", 7) { act = Some("notes"); }
-                    if draw_row(ui, "Vane PDF Studio", 7) { act = Some("pdf"); }
+                    if self.state.pdf_studio_enabled && draw_row(ui, "Vane PDF Studio", 7) { act = Some("pdf"); }
                     if draw_row(ui, "Runtime Inspector", 5) { act = Some("inspector"); }
                     if draw_row(ui, "Developer Tools", 5) { act = Some("devtools"); }
                     if draw_row(ui, "Open Settings Tab", 6) { act = Some("settings_tab"); }
@@ -8954,8 +9162,8 @@ impl VaneApp {
                     self.creating_folder = true;
                     self.focus_folder_input = true;
                 }
-                "sleep" => self.run_idle_suspension(true),
-                "autogroup" => self.auto_group_tabs_by_domain(),
+                "sleep" => { let _ = self.run_idle_suspension(true); }
+                "autogroup" => { let _ = self.auto_group_tabs_by_domain(); }
                 "notes" => self.open_or_focus_internal_tab("vane://notes", frame),
                 "pdf" => self.open_or_focus_internal_tab("vane://pdf", frame),
                 "inspector" => self.open_or_focus_internal_tab("vane://inspector", frame),
@@ -10463,6 +10671,9 @@ impl VaneApp {
         let mut sleep_now = false;
         let mut open_devtools = false;
         let mut sidebar_w_changed = false;
+        let mut toggle_split_now = false;
+        let mut root_dirty = false;
+        let mut feedback_msg: Option<String> = None;
 
         let zoom_pct = self
             .tab_index(focused_id)
@@ -10567,6 +10778,23 @@ impl VaneApp {
                                 );
                             },
                         );
+
+                        // Live Settings feedback pill (auto-fades after 4s)
+                        if let Some((ref msg, at)) = self.settings_feedback {
+                            if at.elapsed() < Duration::from_secs(4) {
+                                let pill_w = ((msg.chars().count() as f32) * 6.0 + 28.0).clamp(110.0, 260.0);
+                                let (fr, _) = ui.allocate_exact_size(egui::vec2(pill_w, 24.0), egui::Sense::hover());
+                                ui.painter().rect_filled(fr, 12.0, p.accent_soft);
+                                ui.painter().text(
+                                    fr.center(),
+                                    egui::Align2::CENTER_CENTER,
+                                    truncate_chars(&format!("✓ {msg}"), 38),
+                                    egui::FontId::proportional(11.0),
+                                    p.accent,
+                                );
+                                win_ctx.request_repaint_after(Duration::from_millis(250));
+                            }
+                        }
 
                         // Draggable spacer
                         let drag_w = (ui.available_width() - 134.0).max(16.0);
@@ -11123,6 +11351,52 @@ impl VaneApp {
                                         self.refresh_open_internal_tabs();
                                         self.persist();
                                     }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("vElements Adaptive UI").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Persistent responsive density & collision-proof sidebar layout budgets.",
+                                        )
+                                        .size(11.8)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    let cur_d = match self.state.velements_density {
+                                        VElementsDensity::Auto => 0,
+                                        VElementsDensity::Compact => 1,
+                                        VElementsDensity::Balanced => 2,
+                                        VElementsDensity::Spacious => 3,
+                                    };
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_velements_density"),
+                                        &["Auto", "Compact", "Balanced", "Spacious"],
+                                        cur_d,
+                                        p,
+                                    ) {
+                                        self.state.velements_density = VElementsDensity::ALL[pick];
+                                        self.persist();
+                                        root_dirty = true;
+                                        feedback_msg = Some(format!(
+                                            "vElements density set to {}",
+                                            self.state.velements_density.label()
+                                        ));
+                                    }
+                                    let vp_sz = ctx.screen_rect().size();
+                                    let resolved = velements::resolve_tokens(vp_sz, self.state.velements_density);
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "Active profile: {} ({:.0} × {:.0}) · Persisted across restarts",
+                                            resolved.resolved_density.label(),
+                                            vp_sz.x,
+                                            vp_sz.y
+                                        ))
+                                        .size(11.2)
+                                        .color(p.ink_muted),
+                                    );
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Sidebar").strong());
@@ -12039,7 +12313,7 @@ impl VaneApp {
 
                             if show_sec(
                                 SettingsSection::Tabs,
-                                "tabs performance sleep idle suspend memory split ratio reset zoom",
+                                "tabs performance sleep idle suspend memory split ratio reset zoom vengine vrenderm migration native webview",
                             ) {
                                 if searching {
                                     ui.add_space(6.0);
@@ -12051,7 +12325,58 @@ impl VaneApp {
                                         .color(p.ink),
                                 );
                                 ui.add_space(12.0);
+                                let native_cnt = self.native_tab_count();
+                                let compat_cnt = self
+                                    .state
+                                    .tabs
+                                    .iter()
+                                    .filter(|t| !is_vane_url(&t.url) && !self.should_render_native(t.id, &t.url))
+                                    .count();
                                 card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("vEngine Backend & Migration (VaneOS → vRenderM)").strong());
+                                    ui.label(
+                                        egui::RichText::new(
+                                            "Migrate from the compatibility host to pure-Rust vRenderM Native rendering (0 WebView2 processes for native tabs).",
+                                        )
+                                        .size(11.8)
+                                        .color(p.ink_muted),
+                                    );
+                                    ui.add_space(6.0);
+                                    let cur_vm = match self.state.vengine_render_mode {
+                                        VEngineRenderMode::HybridMigration => 0,
+                                        VEngineRenderMode::NativeFirst => 1,
+                                        VEngineRenderMode::StandaloneVRenderM => 2,
+                                    };
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_vengine_mode"),
+                                        &["Hybrid Migration", "Native First", "Standalone vRenderM"],
+                                        cur_vm,
+                                        p,
+                                    ) {
+                                        self.state.vengine_render_mode = VEngineRenderMode::ALL[pick];
+                                        self.tab_force_native.clear();
+                                        self.tab_force_compat.clear();
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                        root_dirty = true;
+                                        feedback_msg = Some(format!(
+                                            "Render mode: {}",
+                                            self.state.vengine_render_mode.label()
+                                        ));
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "Active web tabs: {native_cnt} vRenderM Native · {compat_cnt} Compatibility Host"
+                                        ))
+                                        .size(11.2)
+                                        .color(p.ink_muted),
+                                    );
+                                });
+                                card(ui, &mut |ui| {
+                                    let sleeping_cnt = self.state.tabs.iter().filter(|t| t.suspended).count();
                                     ui.label(
                                         egui::RichText::new("Idle Tab Auto-Sleep").strong(),
                                     );
@@ -12063,32 +12388,59 @@ impl VaneApp {
                                         .color(p.ink_muted),
                                     );
                                     ui.add_space(8.0);
-                                    ui.horizontal_wrapped(|ui| {
-                                        for (lbl, secs) in [
-                                            ("1 min", 60u64),
-                                            ("5 min", 300),
-                                            ("15 min", 900),
-                                            ("30 min", 1800),
-                                            ("Never", 0),
-                                        ] {
-                                            if ui
-                                                .selectable_label(
-                                                    self.state.idle_suspend_secs == secs,
-                                                    lbl,
-                                                )
-                                                .clicked()
-                                            {
-                                                set_idle_secs = Some(secs);
-                                            }
-                                        }
-                                    });
+                                    let cur_idle = match self.state.idle_suspend_secs {
+                                        60 => 0,
+                                        300 => 1,
+                                        900 => 2,
+                                        1800 => 3,
+                                        _ => 4,
+                                    };
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_idle_sleep"),
+                                        &["1 min", "5 min", "15 min", "30 min", "Never"],
+                                        cur_idle,
+                                        p,
+                                    ) {
+                                        let secs = match pick {
+                                            0 => 60,
+                                            1 => 300,
+                                            2 => 900,
+                                            3 => 1800,
+                                            _ => 0,
+                                        };
+                                        set_idle_secs = Some(secs);
+                                        root_dirty = true;
+                                        feedback_msg = Some(if secs == 0 {
+                                            "Idle auto-sleep set to Never".to_string()
+                                        } else {
+                                            format!("Idle auto-sleep set to {} min", secs / 60)
+                                        });
+                                    }
+                                    ui.add_space(4.0);
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "Sleeping tabs: {sleeping_cnt} · Smart Tab Memory: {}",
+                                            if self.state.enable_smart_memory { "On (keeps warm tabs)" } else { "Off (strict)" }
+                                        ))
+                                        .size(11.2)
+                                        .color(p.ink_muted),
+                                    );
                                     ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         if widgets::apple_button(ui, win_ctx, "Sleep Idle Tabs Now", p).clicked() {
                                             sleep_now = true;
+                                            root_dirty = true;
                                         }
                                         if widgets::apple_button(ui, win_ctx, "Auto-Group by Site", p).clicked() {
-                                            self.auto_group_tabs_by_domain();
+                                            let n = self.auto_group_tabs_by_domain();
+                                            root_dirty = true;
+                                            feedback_msg = Some(if n > 0 {
+                                                format!("Grouped {n} tab(s)")
+                                            } else {
+                                                "No ungrouped web tabs matched".to_string()
+                                            });
                                         }
                                     });
                                     ui.add_space(6.0);
@@ -12098,7 +12450,18 @@ impl VaneApp {
                                         .changed()
                                     {
                                         self.state.auto_group_on_open = ag;
+                                        let n = if ag {
+                                            self.apply_auto_group_rules_to_all_tabs()
+                                        } else {
+                                            0
+                                        };
                                         self.persist();
+                                        root_dirty = true;
+                                        feedback_msg = Some(if ag {
+                                            format!("Auto-group enabled · grouped {n} tab(s)")
+                                        } else {
+                                            "Auto-group on open disabled".to_string()
+                                        });
                                     }
                                 });
                                 card(ui, &mut |ui| {
@@ -12108,14 +12471,20 @@ impl VaneApp {
                                             let mut ar = self.state.auto_recover_tabs;
                                             if safari_toggle(ui, win_ctx, egui::Id::new("tg_auto_recover"), &mut ar, p) {
                                                 self.state.auto_recover_tabs = ar;
+                                                self.last_recovery_check = Instant::now();
                                                 self.refresh_open_internal_tabs();
                                                 self.persist();
+                                                root_dirty = true;
+                                                feedback_msg = Some(format!(
+                                                    "Auto-recover watchdog {}",
+                                                    if ar { "enabled" } else { "disabled" }
+                                                ));
                                             }
                                         });
                                     });
                                     ui.label(
                                         egui::RichText::new(
-                                            "Automatically reloads the active tab if it stops responding or crashes.",
+                                            "Watchdog checks active web tabs every 5s and recovers stalled or errored pages.",
                                         )
                                         .size(12.0)
                                         .color(p.ink_muted),
@@ -12149,27 +12518,68 @@ impl VaneApp {
                                         };
                                         self.last_auto_refresh = Instant::now();
                                         self.persist();
+                                        root_dirty = true;
+                                        feedback_msg = Some(if self.state.auto_refresh_secs == 0 {
+                                            "Periodic auto-refresh Off".to_string()
+                                        } else {
+                                            format!("Auto-refresh every {}s", self.state.auto_refresh_secs)
+                                        });
                                     }
+                                    ui.add_space(4.0);
+                                    let ar_status = if self.state.auto_refresh_secs == 0 {
+                                        "Status: Off".to_string()
+                                    } else if is_vane_url(&cur_url)
+                                        || self.tab_media.get(&focused_id).is_some_and(|m| m.playing || m.active)
+                                    {
+                                        "Status: Paused on internal or active media tab".to_string()
+                                    } else {
+                                        let rem = self
+                                            .state
+                                            .auto_refresh_secs
+                                            .saturating_sub(self.last_auto_refresh.elapsed().as_secs());
+                                        win_ctx.request_repaint_after(Duration::from_secs(1));
+                                        format!("Status: Next refresh in {rem}s")
+                                    };
+                                    ui.label(egui::RichText::new(ar_status).size(11.2).color(p.ink_muted));
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Split View").strong());
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "Current divider split: {:.0}% / {:.0}%",
+                                            "Current divider split: {:.0}% / {:.0}% · {}",
                                             self.state.split_ratio * 100.0,
-                                            (1.0 - self.state.split_ratio) * 100.0
+                                            (1.0 - self.state.split_ratio) * 100.0,
+                                            if self.state.split_view.enabled { "Active" } else { "Single pane" }
                                         ))
                                         .size(12.0)
                                         .color(p.ink_muted),
                                     );
                                     ui.add_space(6.0);
-                                    if ui.button("Reset Split to 50 / 50").clicked() {
-                                        reset_split_ratio = true;
-                                    }
+                                    ui.horizontal(|ui| {
+                                        if widgets::apple_button(ui, win_ctx, "Reset Split to 50 / 50", p).clicked() {
+                                            reset_split_ratio = true;
+                                            root_dirty = true;
+                                            feedback_msg = Some("Split divider reset to 50% / 50%".to_string());
+                                        }
+                                        let sp_lbl = if self.state.split_view.enabled {
+                                            "Close Split View"
+                                        } else {
+                                            "Toggle Split View"
+                                        };
+                                        if widgets::apple_button(ui, win_ctx, sp_lbl, p).clicked() {
+                                            toggle_split_now = true;
+                                            root_dirty = true;
+                                            feedback_msg = Some(if self.state.split_view.enabled {
+                                                "Closed Split View".to_string()
+                                            } else {
+                                                "Opened Split View".to_string()
+                                            });
+                                        }
+                                    });
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Master Feature Toggles").strong());
-                                    ui.label(egui::RichText::new("Turn built-in Vane features on or off at any time.").size(11.6).color(p.ink_muted));
+                                    ui.label(egui::RichText::new("Turn built-in Vane features on or off immediately.").size(11.6).color(p.ink_muted));
                                     ui.add_space(6.0);
                                     for (id_key, label, val) in [
                                         ("vane_ai", "Vane AI Assistant & Circle-to-Search", self.state.enable_vane_ai),
@@ -12209,6 +12619,12 @@ impl VaneApp {
                                                     }
                                                     self.refresh_open_internal_tabs();
                                                     self.persist();
+                                                    root_dirty = true;
+                                                    feedback_msg = Some(format!(
+                                                        "{} turned {}",
+                                                        label,
+                                                        if cur { "On" } else { "Off" }
+                                                    ));
                                                 }
                                             });
                                         });
@@ -12518,14 +12934,14 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.7 · Made by koiwaumare",
+                                            "Version 1.6.8 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );
                                         ui.add_space(28.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nPowered by pure vEngine & modular vModulo architecture (vRender, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
+                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine → vModulo (vRenderM, vElements, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
                                             )
                                             .size(12.2)
                                             .color(p.ink_muted),
@@ -12554,7 +12970,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("vEngine {} · 9 isolated vModulo subsystems", self.webview2_version)),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.8 · 10 vModulo subsystems ({})", self.state.vengine_render_mode.short_label())),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -12780,6 +13196,9 @@ impl VaneApp {
             self.state.split_ratio = 0.5;
             self.persist();
         }
+        if toggle_split_now {
+            self.toggle_split_view();
+        }
         if let Some(id) = toggle_ext_id {
             self.toggle_extension_by_id(&id);
         }
@@ -12798,11 +13217,22 @@ impl VaneApp {
             self.adjust_zoom(focused_id, zd);
         }
         if sleep_now {
-            self.run_idle_suspension(true);
+            let n = self.run_idle_suspension(true);
+            feedback_msg = Some(if n > 0 {
+                format!("Slept {n} background tab(s)")
+            } else {
+                "No eligible idle background tabs".to_string()
+            });
         }
         if open_devtools {
             self.devtools_open = true;
             self.engine.request_devtools_snapshot(focused_id);
+        }
+        if let Some(msg) = feedback_msg {
+            self.set_settings_feedback(msg);
+        }
+        if root_dirty {
+            ctx.request_repaint();
         }
     }
 
@@ -13001,6 +13431,214 @@ impl VaneApp {
         );
         if is_focused {
             self.last_pane_rect = content_rect;
+        }
+        let tab_url_opt = self.tab_index(tab_id).map(|i| self.state.tabs[i].url.clone());
+        if let Some(tab_url) = tab_url_opt {
+            if self.should_render_native(tab_id, &tab_url) {
+                // Pure-Rust vRenderM Native rendering — ZERO WebView2 host spawned or shown!
+                let need_fetch = self
+                    .native_docs
+                    .get(&tab_id)
+                    .is_none_or(|d| d.requested_url != tab_url && d.final_url != tab_url);
+                let already_loading = self
+                    .native_loading_url
+                    .get(&tab_id)
+                    .is_some_and(|u| u == &tab_url);
+                if need_fetch && !already_loading {
+                    self.native_loading_url.insert(tab_id, tab_url.clone());
+                    if let Some(idx) = self.tab_index(tab_id) {
+                        self.state.tabs[idx].loading = true;
+                    }
+                    self.vrenderm_fetcher.fetch(tab_id, tab_url.clone());
+                }
+                let mut nav_native: Option<String> = None;
+                let mut reload_native = false;
+                let mut switch_compat = false;
+                let doc_snap = self.native_docs.get(&tab_id).cloned();
+                let is_loading = self.native_loading_url.get(&tab_id).is_some_and(|u| u == &tab_url);
+                let builder = egui::UiBuilder::new().max_rect(egui_rect);
+                let rctx = ui.ctx().clone();
+                ui.scope_builder(builder, |ui| {
+                    ui.painter().rect_filled(egui_rect, 0.0, p.canvas);
+                    // Slim vRenderM Native top bar
+                    let bar_r = egui::Rect::from_min_size(
+                        egui_rect.min,
+                        egui::vec2(egui_rect.width(), 34.0),
+                    );
+                    ui.painter().rect_filled(bar_r, 0.0, p.surface);
+                    ui.painter().line_segment(
+                        [egui::pos2(bar_r.min.x, bar_r.max.y), egui::pos2(bar_r.max.x, bar_r.max.y)],
+                        egui::Stroke::new(1.0_f32, p.hairline),
+                    );
+                    let bar_builder = egui::UiBuilder::new().max_rect(bar_r.shrink2(egui::vec2(12.0, 4.0)));
+                    ui.scope_builder(bar_builder, |ui| {
+                        ui.horizontal_centered(|ui| {
+                            ui.label(
+                                egui::RichText::new("VaneOS · vRenderM Native")
+                                    .size(11.0)
+                                    .strong()
+                                    .color(p.accent),
+                            );
+                            if let Some(ref d) = doc_snap {
+                                if d.error.is_none() {
+                                    ui.label(
+                                        egui::RichText::new(format!(
+                                            "· {} DOM · {} boxes · {}µs · {}ms · 0 WebView2",
+                                            d.dom_nodes, d.layout_boxes, d.parse_us, d.fetch_ms
+                                        ))
+                                        .size(10.8)
+                                        .color(p.ink_muted),
+                                    );
+                                }
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                if widgets::vane_chip_button(ui, &rctx, "Compatibility Host", false, p).clicked() {
+                                    switch_compat = true;
+                                }
+                                if widgets::vane_chip_button(ui, &rctx, "Reload", false, p).clicked() {
+                                    reload_native = true;
+                                }
+                            });
+                        });
+                    });
+                    let body_r = egui::Rect::from_min_max(
+                        egui::pos2(egui_rect.min.x, bar_r.max.y + 1.0),
+                        egui_rect.max,
+                    );
+                    let body_builder = egui::UiBuilder::new().max_rect(body_r);
+                    ui.scope_builder(body_builder, |ui| {
+                        egui::ScrollArea::vertical()
+                            .id_salt(("vrenderm_scroll", tab_id))
+                            .auto_shrink([false, false])
+                            .show(ui, |ui| {
+                                let pad_x = ((body_r.width() - 820.0) * 0.5).max(28.0);
+                                egui::Frame::new()
+                                    .inner_margin(egui::Margin::symmetric(pad_x as i8, 22))
+                                    .show(ui, |ui| {
+                                        if is_loading && doc_snap.is_none() {
+                                            ui.add_space(40.0);
+                                            ui.horizontal(|ui| {
+                                                ui.spinner();
+                                                ui.label(
+                                                    egui::RichText::new(format!("Fetching via vNet -> vRenderM: {tab_url}"))
+                                                        .size(13.5)
+                                                        .color(p.ink_muted),
+                                                );
+                                            });
+                                        } else if let Some(ref d) = doc_snap {
+                                            if let Some(ref err) = d.error {
+                                                ui.add_space(28.0);
+                                                ui.label(egui::RichText::new("vRenderM could not render this page").size(18.0).strong().color(p.ink));
+                                                ui.add_space(6.0);
+                                                ui.label(egui::RichText::new(err).color(p.error));
+                                                ui.add_space(12.0);
+                                                ui.horizontal(|ui| {
+                                                    if widgets::apple_button(ui, &rctx, "Retry", p).clicked() {
+                                                        reload_native = true;
+                                                    }
+                                                    if widgets::apple_primary_button(ui, &rctx, "Open in Compatibility Host", p).clicked() {
+                                                        switch_compat = true;
+                                                    }
+                                                });
+                                            } else {
+                                                if d.blocks.is_empty() {
+                                                    ui.label(
+                                                        egui::RichText::new("No static HTML blocks extracted (this may be a JS-only app).")
+                                                            .size(13.5)
+                                                            .color(p.ink_muted),
+                                                    );
+                                                    ui.add_space(8.0);
+                                                    if widgets::apple_primary_button(ui, &rctx, "Open in Compatibility Host", p).clicked() {
+                                                        switch_compat = true;
+                                                    }
+                                                }
+                                                for blk in &d.blocks {
+                                                    match blk {
+                                                        VaneNativeBlock::Heading { level, text } => {
+                                                            let sz = match level {
+                                                                1 => 26.0,
+                                                                2 => 20.0,
+                                                                3 => 16.5,
+                                                                _ => 14.5,
+                                                            };
+                                                            ui.add_space(if *level == 1 { 8.0 } else { 10.0 });
+                                                            ui.label(egui::RichText::new(text).size(sz).strong().color(p.ink));
+                                                            ui.add_space(4.0);
+                                                        }
+                                                        VaneNativeBlock::Paragraph(text) => {
+                                                            ui.label(egui::RichText::new(text).size(14.0).color(p.ink));
+                                                            ui.add_space(6.0);
+                                                        }
+                                                        VaneNativeBlock::Link { text, href } => {
+                                                            if ui
+                                                                .add(egui::Hyperlink::from_label_and_url(
+                                                                    egui::RichText::new(text).size(13.8).color(p.accent),
+                                                                    href,
+                                                                ))
+                                                                .on_hover_text(href)
+                                                                .clicked()
+                                                            {
+                                                                nav_native = Some(href.clone());
+                                                            }
+                                                            ui.add_space(3.0);
+                                                        }
+                                                        VaneNativeBlock::ListItem(text) => {
+                                                            ui.horizontal_wrapped(|ui| {
+                                                                ui.label(egui::RichText::new("•").color(p.accent).strong());
+                                                                ui.label(egui::RichText::new(text).size(13.6).color(p.ink));
+                                                            });
+                                                            ui.add_space(2.0);
+                                                        }
+                                                        VaneNativeBlock::Code(text) => {
+                                                            egui::Frame::new()
+                                                                .fill(p.surface)
+                                                                .corner_radius(8.0)
+                                                                .inner_margin(egui::Margin::same(10))
+                                                                .show(ui, |ui| {
+                                                                    ui.label(egui::RichText::new(text).monospace().size(12.2).color(p.ink));
+                                                                });
+                                                            ui.add_space(6.0);
+                                                        }
+                                                        VaneNativeBlock::Quote(text) => {
+                                                            egui::Frame::new()
+                                                                .fill(p.accent_soft)
+                                                                .corner_radius(6.0)
+                                                                .inner_margin(egui::Margin::symmetric(12, 8))
+                                                                .show(ui, |ui| {
+                                                                    ui.label(egui::RichText::new(text).italics().size(13.5).color(p.ink));
+                                                                });
+                                                            ui.add_space(6.0);
+                                                        }
+                                                        VaneNativeBlock::Divider => {
+                                                            ui.add_space(6.0);
+                                                            ui.separator();
+                                                            ui.add_space(6.0);
+                                                        }
+                                                    }
+                                                }
+                                            }
+                                        }
+                                    });
+                            });
+                    });
+                });
+                if switch_compat {
+                    self.tab_force_native.remove(&tab_id);
+                    self.tab_force_compat.insert(tab_id);
+                    self.native_docs.remove(&tab_id);
+                    self.ensure_tab_loaded(tab_id, frame, content_rect);
+                } else if reload_native {
+                    self.native_docs.remove(&tab_id);
+                    self.native_loading_url.insert(tab_id, tab_url.clone());
+                    if let Some(idx) = self.tab_index(tab_id) {
+                        self.state.tabs[idx].loading = true;
+                    }
+                    self.vrenderm_fetcher.fetch(tab_id, tab_url);
+                } else if let Some(href) = nav_native {
+                    self.navigate_tab(tab_id, &href, frame);
+                }
+                return;
+            }
         }
         self.ensure_tab_loaded(tab_id, frame, content_rect);
 
@@ -13709,6 +14347,15 @@ impl VaneApp {
         items.push(Some(("dup".to_string(), "Duplicate Tab".to_string())));
         if !is_vane_url(&url) {
             items.push(Some(("copy_url".to_string(), "Copy Page Link".to_string())));
+            let is_native_tab = self.should_render_native(tab_id, &url);
+            items.push(Some((
+                "toggle_vrenderm".to_string(),
+                if is_native_tab {
+                    "Switch to Compatibility Host".to_string()
+                } else {
+                    "Render in vRenderM Native".to_string()
+                },
+            )));
             items.push(Some((
                 "pin".to_string(),
                 if is_bookmarked {
@@ -13944,6 +14591,23 @@ impl VaneApp {
                 }
                 "dup" => self.duplicate_tab(tab_id, frame),
                 "copy_url" => ctx.copy_text(url),
+                "toggle_vrenderm" => {
+                    if self.should_render_native(tab_id, &url) {
+                        self.tab_force_native.remove(&tab_id);
+                        self.tab_force_compat.insert(tab_id);
+                        self.native_docs.remove(&tab_id);
+                        self.ensure_tab_loaded(tab_id, frame, self.last_pane_rect);
+                        self.set_notice("Switched tab to Compatibility Host.", false);
+                    } else {
+                        self.tab_force_compat.remove(&tab_id);
+                        self.tab_force_native.insert(tab_id);
+                        self.native_docs.remove(&tab_id);
+                        self.native_loading_url.insert(tab_id, url.clone());
+                        self.engine.unload_tab(tab_id);
+                        self.vrenderm_fetcher.fetch(tab_id, url);
+                        self.set_notice("Switched tab to pure-Rust vRenderM Native (0 WebView2).", false);
+                    }
+                }
                 "pin" => {
                     if is_bookmarked {
                         self.state.bookmarks.retain(|b| b.url != url);

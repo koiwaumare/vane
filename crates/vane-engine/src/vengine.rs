@@ -49,7 +49,7 @@ pub fn build_vengine_report(
         },
         VEngineSubsystem {
             name: "vEngine Render & Script Core",
-            stack: format!("vEngine {chromium_version} · vRender / vHTML5 / vCSS"),
+            stack: format!("vEngine {chromium_version} · vRenderM / vHTML5 / vCSS"),
             status: "Active",
             detail: format!("{renderer_count} sandboxed vModulo process(es) · Site isolation & GPU compositing"),
         },
@@ -159,7 +159,7 @@ pub fn detect_vengine_status(
         (VEngineBackend::WebView2, false) => (
             VEngineBackend::WebView2,
             format!(
-                "vEngine ({webview2_version}) active · 9 vModulo subsystems running."
+                "vEngine ({webview2_version}) active · 10 vModulo subsystems running."
             ),
         ),
     };

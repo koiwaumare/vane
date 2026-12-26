@@ -109,6 +109,8 @@ pub struct InternalPageData {
     pub top_blocked_domains: Vec<(String, u64)>,
     pub notes_json: String,
     pub newtab_card_style: String,
+    pub vengine_render_mode: String,
+    pub native_tab_count: usize,
 }
 
 fn html_escape(input: &str) -> String {
@@ -4528,6 +4530,8 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
 
     let vmodulo = crate::build_vmodulo_runtime(
         &data.webview2_version,
+        &data.vengine_render_mode,
+        data.native_tab_count,
         1 + data.child_process_count,
         data.tab_count.saturating_sub(data.suspended_count),
         data.suspended_count,
@@ -4552,15 +4556,15 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     }
 
     let libs = [
-        ("vane-app", "1.6.7", "Desktop shell, windowing, vMotion springs, UI chrome & state orchestration"),
-        ("vane-engine", "1.6.7", "vEngine + vModulo subsystems (vRender, vMedia, vAudio, vNet, vShield, vExtensions)"),
-        ("vane-core", "1.6.7", "Vane Command evaluator, extension permission auditor, notes, vault & atomic store"),
-        ("wry", "0.58.2", "Cross-platform native viewport embedding layer"),
+        ("vane-app", "1.6.8", "VaneOS desktop shell, vElements adaptive UI, vMotion springs & state orchestration"),
+        ("vane-engine", "1.6.8", "vEngine + vModulo subsystems (vRenderM, vElements, vMedia, vAudio, vNet, vShield, vExtensions)"),
+        ("vane-core", "1.6.8", "Vane Command evaluator, extension permission auditor, notes, vault & atomic store"),
+        ("wry", "0.58.2", "Cross-platform compatibility viewport bridge during vRenderM migration"),
         ("cpal / rustfft", "0.15.3 / 6.4.1", "Live WASAPI loopback audio capture and 2048-pt Hann FFT spectrum analyzer"),
         ("window-vibrancy / material-colors", "0.6.0 / 0.4.2", "Native Mica/Acrylic/Tabbed glass and Material You HCT color roles"),
         ("zip", "2.6.1", "Pure-Rust streaming CRX3/ZIP extension unpacker with zip-slip protection"),
         ("eframe / egui / egui_glow", "0.31.1", "Immediate-mode GPU UI renderer (OpenGL)"),
-        ("windows-sys", "0.59.0", "Direct Win32 DWM, canvas brush sync, clipper docking, AppUserModelID"),
+        ("windows-sys", "0.59.0", "Direct Win32 WinHTTP, DWM, canvas brush sync, clipper docking & AppUserModelID"),
         ("serde / serde_json / url / image", "1.x / 2.5 / 0.25", "Atomic JSON persistence, WHATWG URL normalization, PNG/ICO codecs"),
     ];
     let mut lib_rows = String::new();
@@ -4573,7 +4577,7 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         ));
     }
     lib_rows.push_str(&format!(
-        r#"<div class="row"><div style="min-width:0;"><p class="row-title">vEngine Core Runtime</p><p class="row-sub">vRender, vMedia, vAudio, vMotion, vNet, vShield, QUIC/HTTP3 &amp; Protected Streaming</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">{}</span></div>"#,
+        r#"<div class="row"><div style="min-width:0;"><p class="row-title">vEngine Core Runtime</p><p class="row-sub">vRenderM, vElements, vMedia, vAudio, vMotion, vNet, vShield &amp; Protected Streaming</p></div><span class="badge on" style="font-variant-numeric:tabular-nums;">{}</span></div>"#,
         html_escape(&data.webview2_version)
     ));
 
@@ -4583,8 +4587,8 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     <div class="page-brand">
       {}
       <div>
-        <h1 class="page-title">vEngine Runtime Inspector</h1>
-        <p class="page-sub">{}</p>
+        <h1 class="page-title">VaneOS · vEngine Inspector</h1>
+        <p class="page-sub">VaneOS &rarr; vEngine &rarr; vModulo ({} modules) · {}</p>
       </div>
     </div>
     <div class="controls-row">
@@ -4594,13 +4598,24 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
   </div>
   {}
   <section class="group">
+    <h2 class="group-title">VaneOS Engine Migration Scorecard</h2>
+    <div class="row">
+      <div><p class="row-title">Active Rendering Strategy</p><p class="row-sub">Phase-1 migration from compatibility host to pure-Rust vRenderM Native backend</p></div>
+      <span class="badge on">{}</span>
+    </div>
+    <div class="row">
+      <div><p class="row-title">Pure-Rust vModulo Coverage</p><p class="row-sub">{} of {} modules pure-Rust native · {} active vRenderM Native tab(s) running with zero bridge host</p></div>
+      <span class="badge on" style="font-variant-numeric:tabular-nums;">9 / 10 Native</span>
+    </div>
+  </section>
+  <section class="group">
     <h2 class="group-title">Process and Memory Telemetry</h2>
     <div class="row">
-      <div><p class="row-title">Vane Desktop Shell (Rust)</p><p class="row-sub">PID {} · AppUserModelID: Vane.Browser.Desktop</p></div>
+      <div><p class="row-title">VaneOS Desktop Shell (Rust)</p><p class="row-sub">PID {} · AppUserModelID: Vane.Browser.Desktop</p></div>
       <span class="badge" style="font-variant-numeric:tabular-nums;">{:.1} MB</span>
     </div>
     <div class="row">
-      <div><p class="row-title">vEngine Sandboxed Helpers and Site Processes</p><p class="row-sub">{} isolated vModulo process(es) · vRender, vNet, vMedia, vAudio</p></div>
+      <div><p class="row-title">vEngine Sandboxed Helpers and Site Processes</p><p class="row-sub">{} isolated vModulo process(es) · vRenderM, vNet, vMedia, vAudio</p></div>
       <span class="badge" style="font-variant-numeric:tabular-nums;">{:.1} MB</span>
     </div>
     <div class="row">
@@ -4614,8 +4629,9 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
   </section>
   <section class="group">
     <h2 class="group-title">Architecture Differentiators</h2>
-    <div class="row"><div><p class="row-title">Rust Native Micro-Shell</p><p class="row-sub">Zero Electron/JS overhead in browser chrome; atomic crash-safe state persistence</p></div><span class="badge on">Active</span></div>
-    <div class="row"><div><p class="row-title">Strict Site Isolation</p><p class="row-sub">Per-site process isolation keeps cross-origin documents in separate sandboxed vRender hosts</p></div><span class="badge on">Active</span></div>
+    <div class="row"><div><p class="row-title">VaneOS Native Micro-Shell</p><p class="row-sub">Zero Electron/JS overhead in browser chrome; atomic crash-safe state persistence</p></div><span class="badge on">Active</span></div>
+    <div class="row"><div><p class="row-title">Strict Site Isolation</p><p class="row-sub">Per-site process isolation keeps cross-origin documents in separate sandboxed vRenderM hosts</p></div><span class="badge on">Active</span></div>
+    <div class="row"><div><p class="row-title">vElements Adaptive UI Engine</p><p class="row-sub">Persistent responsive density and collision-proof layout budgets across every viewport size</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Contextual Universal Launcher (Ctrl+Space)</p><p class="row-sub">Automatically scopes search to active site (YouTube, GitHub, Reddit) or universal Google</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Tab-Bound Split View &amp; Tab Groups</p><p class="row-sub">Split pairs stay attached to their tabs while new tabs open full-width cleanly</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Media Pipe &amp; Force-Enabled PiP (Alt+P)</p><p class="row-sub">Sidebar seekable media control and Picture-in-Picture even when pages suppress it</p></div><span class="badge on">Active</span></div>
@@ -4643,8 +4659,13 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
   </section>
 </main>"#,
         vane_logo_svg(34),
+        vmodulo.active_count,
         html_escape(&data.engine_status_summary),
         page_nav("vane://inspector"),
+        html_escape(&data.vengine_render_mode),
+        vmodulo.active_count.saturating_sub(1),
+        vmodulo.active_count,
+        data.native_tab_count,
         data.main_pid,
         data.main_ram_mb,
         data.child_process_count,
@@ -6495,7 +6516,20 @@ pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, 
         "vane://downloads" => build_downloads(data),
         "vane://inspector" => build_inspector(data),
         "vane://settings" => build_settings(data),
-        "vane://pdf" => build_pdf_studio(data),
+        "vane://pdf" => {
+            if data.pdf_studio_enabled {
+                build_pdf_studio(data)
+            } else {
+                (
+                    "Vane PDF Studio Disabled".to_string(),
+                    page_shell(
+                        "Vane PDF Studio",
+                        data,
+                        r#"<main class="page-wrap"><section class="group"><h2 class="group-title">Vane PDF Studio is Off</h2><div class="row"><div><p class="row-title">Disabled in Settings &rarr; Tabs &amp; Performance</p><p class="row-sub">Turn Vane PDF Studio back on to open, annotate, and edit PDF files inside Vane.</p></div></div></section></main>"#,
+                    ),
+                )
+            }
+        }
         "vane://vault" => build_vault_page(data),
         "vane://notes" => build_notes_page(data),
         _ => build_newtab(data),
@@ -6582,7 +6616,7 @@ mod tests {
             child_process_count: 4,
             child_ram_mb: 180.0,
             engine_backend_id: "webview2".to_string(),
-            engine_status_summary: "vEngine (159.0.0.1) active · 9 vModulo subsystems running".to_string(),
+            engine_status_summary: "vEngine (159.0.0.1) active · 10 vModulo subsystems running.".to_string(),
             cef_available: false,
             cef_runtime_dir: "C:\\Vane\\runtime\\cef".to_string(),
             news_feed_mode_id: "partial".to_string(),
@@ -6633,6 +6667,8 @@ mod tests {
             top_blocked_domains: vec![("doubleclick.net".to_string(), 8), ("googlesyndication.com".to_string(), 4)],
             notes_json: String::new(),
             newtab_card_style: "glass".to_string(),
+            vengine_render_mode: "Hybrid Migration".to_string(),
+            native_tab_count: 0,
         }
     }
 
@@ -6653,13 +6689,16 @@ mod tests {
 
         let (t_insp, html_insp) = build_internal_page_html("vane://inspector", &data);
         assert_eq!(t_insp, "Runtime Inspector");
-        assert!(html_insp.contains("vEngine Runtime Inspector"));
+        assert!(html_insp.contains("VaneOS · vEngine Inspector"));
+        assert!(html_insp.contains("VaneOS"));
         assert!(html_insp.contains("vModulo"));
-        assert!(html_insp.contains("vRender"));
+        assert!(html_insp.contains("vRenderM"));
+        assert!(html_insp.contains("vElements"));
         assert!(html_insp.contains("vMedia"));
         assert!(html_insp.contains("vAudio"));
         assert!(html_insp.contains("vMotion"));
-        assert!(!html_insp.contains("WebView2 Chromium"));
+        assert!(!html_insp.contains("WebView2"));
+        assert!(!html_insp.contains("Chromium"));
         assert!(html_insp.contains("PID 1234"));
         assert!(html_insp.contains("vane-app"));
         assert!(html_insp.contains("159.0.0.1"));

@@ -1,9 +1,9 @@
-//! `vModulo` — Modular Execution Architecture for pure `vEngine`.
+//! `vModulo` — Modular Execution Architecture for `VaneOS` -> `vEngine`.
 //!
 //! Every browser capability executes as an isolated, named `vModulo` unit so
-//! rendering, media, acoustics, motion physics, networking, shielding, vault
-//! security, extensions, and workspace state stay decoupled and observable on
-//! `vane://inspector`.
+//! rendering (`vRenderM`), adaptive UI (`vElements`), media, acoustics, motion
+//! physics, networking, shielding, vault security, extensions, and workspace
+//! state stay decoupled and observable on `vane://inspector`.
 
 #[derive(Debug, Clone)]
 pub struct VModuloDescriptor {
@@ -25,6 +25,8 @@ pub struct VModuloRuntime {
 #[allow(clippy::too_many_arguments)]
 pub fn build_vmodulo_runtime(
     vengine_ver: &str,
+    render_mode_label: &str,
+    native_tab_count: usize,
     renderer_procs: usize,
     active_tabs: usize,
     sleeping_tabs: usize,
@@ -37,14 +39,22 @@ pub fn build_vmodulo_runtime(
 ) -> VModuloRuntime {
     let modules = vec![
         VModuloDescriptor {
-            id: "vrender",
-            name: "vRender",
+            id: "vrenderm",
+            name: "vRenderM",
             category: "Rendering",
-            status: "Isolated",
+            status: if native_tab_count > 0 { "Native Active" } else { "Isolated" },
             isolated: true,
             detail: format!(
-                "vEngine {vengine_ver} · {renderer_procs} sandboxed site process(es) · vHTML5 / vCSS / vLayout native core"
+                "vEngine {vengine_ver} · {render_mode_label} · {native_tab_count} pure-Rust native tab(s) · {renderer_procs} sandboxed site process(es)"
             ),
+        },
+        VModuloDescriptor {
+            id: "velements",
+            name: "vElements",
+            category: "UI Engine",
+            status: "Adaptive",
+            isolated: false,
+            detail: "Persistent adaptive layout budgets, responsive breakpoints & GPU native chrome".to_string(),
         },
         VModuloDescriptor {
             id: "vmedia",
@@ -76,7 +86,7 @@ pub fn build_vmodulo_runtime(
             category: "Network",
             status: "Isolated",
             isolated: true,
-            detail: "Encrypted DoH DNS, O(labels) VNetRuleTrie filter & concurrent multi-download engine".to_string(),
+            detail: "WinHTTP native HTTPS stack, encrypted DoH DNS, O(labels) VNetRuleTrie filter & multi-download engine".to_string(),
         },
         VModuloDescriptor {
             id: "vshield",
@@ -127,10 +137,15 @@ pub fn build_vmodulo_runtime(
     }
 }
 
-/// Pure `vEngine` + `vModulo` modular architecture SVG schematic.
+/// Pure `VaneOS` -> `vEngine` -> `vModulo` 3-tier architecture SVG schematic.
 pub fn vmodulo_schematic_svg() -> &'static str {
-    r##"<svg viewBox="0 0 820 226" width="100%" style="display:block;max-width:100%;height:auto;" xmlns="http://www.w3.org/2000/svg">
+    r##"<svg viewBox="0 0 820 278" width="100%" style="display:block;max-width:100%;height:auto;" xmlns="http://www.w3.org/2000/svg">
   <defs>
+    <linearGradient id="vosGrad" x1="0" y1="0" x2="1" y2="0">
+      <stop offset="0%" stop-color="#0F172A" stop-opacity="0.14"/>
+      <stop offset="50%" stop-color="#2563EB" stop-opacity="0.16"/>
+      <stop offset="100%" stop-color="#0F172A" stop-opacity="0.14"/>
+    </linearGradient>
     <linearGradient id="vmGrad" x1="0" y1="0" x2="1" y2="0">
       <stop offset="0%" stop-color="#3B82F6" stop-opacity="0.16"/>
       <stop offset="50%" stop-color="#8B5CF6" stop-opacity="0.14"/>
@@ -140,60 +155,73 @@ pub fn vmodulo_schematic_svg() -> &'static str {
       <path d="M 0 1 L 8 5 L 0 9 z" fill="currentColor" opacity="0.5"/>
     </marker>
   </defs>
-  <rect x="6" y="6" width="808" height="48" rx="12" fill="url(#vmGrad)" stroke="currentColor" stroke-opacity="0.18"/>
-  <text x="410" y="27" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="12.5" font-weight="800" fill="currentColor" letter-spacing="0.03em">vEngine Core · vModulo Orchestrator</text>
-  <text x="410" y="44" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="10" fill="currentColor" opacity="0.65">Isolated per-site execution bus · Zero telemetry · Pure-Rust desktop shell</text>
+  <!-- Tier 1: VaneOS -->
+  <rect x="6" y="6" width="808" height="44" rx="12" fill="url(#vosGrad)" stroke="#2563EB" stroke-opacity="0.4"/>
+  <text x="410" y="25" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="13" font-weight="800" fill="currentColor" letter-spacing="0.04em">VaneOS</text>
+  <text x="410" y="40" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="9.8" fill="currentColor" opacity="0.68">Browser Operating Environment · Zero Telemetry · Pure-Rust Desktop Shell</text>
+
+  <line x1="410" y1="50" x2="410" y2="62" stroke="currentColor" stroke-opacity="0.4" stroke-width="1.4" marker-end="url(#vmArr)"/>
+
+  <!-- Tier 2: vEngine -->
+  <rect x="18" y="64" width="784" height="44" rx="11" fill="url(#vmGrad)" stroke="currentColor" stroke-opacity="0.22"/>
+  <text x="410" y="83" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="12" font-weight="800" fill="currentColor" letter-spacing="0.03em">vEngine Core · vModulo Orchestrator</text>
+  <text x="410" y="98" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="9.6" fill="currentColor" opacity="0.65">Native vRenderM migration bus · Isolated per-site execution · Adaptive state persistence</text>
 
   <g font-family="system-ui,-apple-system,Segoe UI,sans-serif" text-anchor="middle">
-    <!-- Row 1: Core Execution Modules -->
-    <rect x="14" y="72" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#3B82F6" stroke-opacity="0.6"/>
-    <text x="89" y="96" font-size="12" font-weight="700" fill="currentColor">vRender</text>
-    <text x="89" y="114" font-size="9.6" fill="currentColor" opacity="0.64">vHTML5 · vCSS · vLayout</text>
+    <!-- Row 1: Core Rendering, UI & Media Modules -->
+    <rect x="14" y="126" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#3B82F6" stroke-opacity="0.65"/>
+    <text x="89" y="150" font-size="12" font-weight="700" fill="currentColor">vRenderM</text>
+    <text x="89" y="168" font-size="9.4" fill="currentColor" opacity="0.64">vHTML5 · vCSS · vLayout</text>
 
-    <rect x="174" y="72" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#6366F1" stroke-opacity="0.6"/>
-    <text x="249" y="96" font-size="12" font-weight="700" fill="currentColor">vMedia</text>
-    <text x="249" y="114" font-size="9.6" fill="currentColor" opacity="0.64">Video · PiP · DRM Stream</text>
+    <rect x="174" y="126" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#06B6D4" stroke-opacity="0.65"/>
+    <text x="249" y="150" font-size="12" font-weight="700" fill="currentColor">vElements</text>
+    <text x="249" y="168" font-size="9.4" fill="currentColor" opacity="0.64">Adaptive UI · Budgets</text>
 
-    <rect x="334" y="72" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#F59E0B" stroke-opacity="0.65"/>
-    <text x="409" y="96" font-size="12" font-weight="700" fill="currentColor">vAudio</text>
-    <text x="409" y="114" font-size="9.6" fill="currentColor" opacity="0.64">6ch HRTF · ITD · 32-FFT</text>
+    <rect x="334" y="126" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#6366F1" stroke-opacity="0.6"/>
+    <text x="409" y="150" font-size="12" font-weight="700" fill="currentColor">vMedia</text>
+    <text x="409" y="168" font-size="9.4" fill="currentColor" opacity="0.64">Video · PiP · DRM Stream</text>
 
-    <rect x="494" y="72" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#EC4899" stroke-opacity="0.6"/>
-    <text x="569" y="96" font-size="12" font-weight="700" fill="currentColor">vMotion</text>
-    <text x="569" y="114" font-size="9.6" fill="currentColor" opacity="0.64">Springs · Zero-Flash Sync</text>
+    <rect x="494" y="126" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#F59E0B" stroke-opacity="0.65"/>
+    <text x="569" y="150" font-size="12" font-weight="700" fill="currentColor">vAudio</text>
+    <text x="569" y="168" font-size="9.4" fill="currentColor" opacity="0.64">6ch HRTF · ITD · 32-FFT</text>
 
-    <rect x="654" y="72" width="152" height="58" rx="10" fill="var(--card,#fff)" stroke="#10B981" stroke-opacity="0.6"/>
-    <text x="730" y="96" font-size="12" font-weight="700" fill="currentColor">vNet</text>
-    <text x="730" y="114" font-size="9.6" fill="currentColor" opacity="0.64">DoH DNS · Rule Trie</text>
+    <rect x="654" y="126" width="152" height="58" rx="10" fill="var(--card,#fff)" stroke="#EC4899" stroke-opacity="0.6"/>
+    <text x="730" y="150" font-size="12" font-weight="700" fill="currentColor">vMotion</text>
+    <text x="730" y="168" font-size="9.4" fill="currentColor" opacity="0.64">Springs · Zero-Flash Sync</text>
 
-    <!-- Vertical connectors from Orchestrator -->
-    <line x1="89" y1="54" x2="89" y2="70" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
-    <line x1="249" y1="54" x2="249" y2="70" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
-    <line x1="409" y1="54" x2="409" y2="70" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
-    <line x1="569" y1="54" x2="569" y2="70" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
-    <line x1="730" y1="54" x2="730" y2="70" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
+    <!-- Vertical connectors from vEngine Orchestrator -->
+    <line x1="89" y1="108" x2="89" y2="124" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
+    <line x1="249" y1="108" x2="249" y2="124" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
+    <line x1="409" y1="108" x2="409" y2="124" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
+    <line x1="569" y1="108" x2="569" y2="124" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
+    <line x1="730" y1="108" x2="730" y2="124" stroke="currentColor" stroke-opacity="0.35" stroke-width="1.3" marker-end="url(#vmArr)"/>
 
-    <!-- Row 2: Security, Extensibility & Productivity Modules -->
-    <rect x="14" y="150" width="190" height="58" rx="10" fill="var(--card,#fff)" stroke="#16A34A" stroke-opacity="0.55"/>
-    <text x="109" y="174" font-size="12" font-weight="700" fill="currentColor">vShield</text>
-    <text x="109" y="192" font-size="9.6" fill="currentColor" opacity="0.64">Zapper · Filters · Popup Guard</text>
+    <!-- Row 2: Network, Security, Extensibility & Productivity Modules -->
+    <rect x="14" y="204" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#10B981" stroke-opacity="0.6"/>
+    <text x="89" y="228" font-size="12" font-weight="700" fill="currentColor">vNet</text>
+    <text x="89" y="246" font-size="9.4" fill="currentColor" opacity="0.64">WinHTTP · DoH · Rule Trie</text>
 
-    <rect x="214" y="150" width="190" height="58" rx="10" fill="var(--card,#fff)" stroke="#7C3AED" stroke-opacity="0.55"/>
-    <text x="309" y="174" font-size="12" font-weight="700" fill="currentColor">vVault</text>
-    <text x="309" y="192" font-size="9.6" fill="currentColor" opacity="0.64">DPAPI · TOTP 2FA · Wallet</text>
+    <rect x="174" y="204" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#16A34A" stroke-opacity="0.55"/>
+    <text x="249" y="228" font-size="12" font-weight="700" fill="currentColor">vShield</text>
+    <text x="249" y="246" font-size="9.4" fill="currentColor" opacity="0.64">Zapper · Filters · Guard</text>
 
-    <rect x="414" y="150" width="190" height="58" rx="10" fill="var(--card,#fff)" stroke="#0EA5E9" stroke-opacity="0.55"/>
-    <text x="509" y="174" font-size="12" font-weight="700" fill="currentColor">vExtensions</text>
-    <text x="509" y="192" font-size="9.6" fill="currentColor" opacity="0.64">CRX3 Sandbox · Risk Audit</text>
+    <rect x="334" y="204" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#7C3AED" stroke-opacity="0.55"/>
+    <text x="409" y="228" font-size="12" font-weight="700" fill="currentColor">vVault</text>
+    <text x="409" y="246" font-size="9.4" fill="currentColor" opacity="0.64">DPAPI · TOTP 2FA · Wallet</text>
 
-    <rect x="614" y="150" width="192" height="58" rx="10" fill="var(--card,#fff)" stroke="#64748B" stroke-opacity="0.55"/>
-    <text x="710" y="174" font-size="12" font-weight="700" fill="currentColor">vWorkspace</text>
-    <text x="710" y="192" font-size="9.6" fill="currentColor" opacity="0.64">Groups · Split · Notes · PDF</text>
+    <rect x="494" y="204" width="150" height="58" rx="10" fill="var(--card,#fff)" stroke="#0EA5E9" stroke-opacity="0.55"/>
+    <text x="569" y="228" font-size="12" font-weight="700" fill="currentColor">vExtensions</text>
+    <text x="569" y="246" font-size="9.4" fill="currentColor" opacity="0.64">CRX3 Sandbox · Risk Audit</text>
 
-    <line x1="109" y1="130" x2="109" y2="148" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
-    <line x1="309" y1="130" x2="309" y2="148" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
-    <line x1="509" y1="130" x2="509" y2="148" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
-    <line x1="710" y1="130" x2="710" y2="148" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
+    <rect x="654" y="204" width="152" height="58" rx="10" fill="var(--card,#fff)" stroke="#64748B" stroke-opacity="0.55"/>
+    <text x="730" y="228" font-size="12" font-weight="700" fill="currentColor">vWorkspace</text>
+    <text x="730" y="246" font-size="9.4" fill="currentColor" opacity="0.64">Groups · Split · Notes · PDF</text>
+
+    <line x1="89" y1="184" x2="89" y2="202" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
+    <line x1="249" y1="184" x2="249" y2="202" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
+    <line x1="409" y1="184" x2="409" y2="202" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
+    <line x1="569" y1="184" x2="569" y2="202" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
+    <line x1="730" y1="184" x2="730" y2="202" stroke="currentColor" stroke-opacity="0.28" stroke-dasharray="3 2"/>
   </g>
 </svg>"##
 }
@@ -203,25 +231,41 @@ mod tests {
     use super::*;
 
     #[test]
-    fn builds_nine_isolated_vmodulo_modules() {
-        let rt = build_vmodulo_runtime("159.0", 8, 4, 2, true, true, true, 42, 3, 0);
-        assert_eq!(rt.active_count, 9);
+    fn builds_ten_vmodulo_modules_under_vaneos() {
+        let rt = build_vmodulo_runtime("1.6.8", "Hybrid Migration", 1, 8, 4, 2, true, true, true, 42, 3, 0);
+        assert_eq!(rt.active_count, 10);
         assert_eq!(rt.isolated_count, 5);
-        assert_eq!(rt.modules[0].name, "vRender");
-        assert_eq!(rt.modules[1].name, "vMedia");
-        assert_eq!(rt.modules[2].name, "vAudio");
-        assert_eq!(rt.modules[3].name, "vMotion");
-        assert_eq!(rt.modules[4].name, "vNet");
-        assert_eq!(rt.modules[5].name, "vShield");
-        assert_eq!(rt.modules[6].name, "vVault");
-        assert_eq!(rt.modules[7].name, "vExtensions");
-        assert_eq!(rt.modules[8].name, "vWorkspace");
+        assert_eq!(rt.modules[0].name, "vRenderM");
+        assert_eq!(rt.modules[0].status, "Native Active");
+        assert_eq!(rt.modules[1].name, "vElements");
+        assert_eq!(rt.modules[2].name, "vMedia");
+        assert_eq!(rt.modules[3].name, "vAudio");
+        assert_eq!(rt.modules[4].name, "vMotion");
+        assert_eq!(rt.modules[5].name, "vNet");
+        assert_eq!(rt.modules[6].name, "vShield");
+        assert_eq!(rt.modules[7].name, "vVault");
+        assert_eq!(rt.modules[8].name, "vExtensions");
+        assert_eq!(rt.modules[9].name, "vWorkspace");
     }
 
     #[test]
-    fn schematic_uses_pure_vengine_and_vmodulo_naming() {
+    fn schematic_uses_pure_vaneos_vengine_vmodulo_hierarchy() {
         let svg = vmodulo_schematic_svg();
-        for token in ["vModulo", "vRender", "vMedia", "vAudio", "vMotion", "vNet", "vShield", "vVault", "vExtensions", "vWorkspace"] {
+        for token in [
+            "VaneOS",
+            "vEngine",
+            "vModulo",
+            "vRenderM",
+            "vElements",
+            "vMedia",
+            "vAudio",
+            "vMotion",
+            "vNet",
+            "vShield",
+            "vVault",
+            "vExtensions",
+            "vWorkspace",
+        ] {
             assert!(svg.contains(token), "missing {token}");
         }
         assert!(!svg.to_ascii_lowercase().contains("chromium"));

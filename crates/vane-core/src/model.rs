@@ -202,6 +202,108 @@ impl VEngineBackend {
     }
 }
 
+/// Phase-1 migration mode for `VaneOS` -> `vEngine` -> `vRenderM`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VEngineRenderMode {
+    /// Uses compatibility host for full JS/DRM web apps; `vRenderM Native` on demand per tab.
+    #[default]
+    HybridMigration,
+    /// Uses pure-Rust `vRenderM Native` for standard pages and keeps compatibility host for heavy web apps.
+    NativeFirst,
+    /// Forces pure-Rust `vRenderM Native` for all web tabs (zero WebView2 host spawned).
+    StandaloneVRenderM,
+}
+
+impl VEngineRenderMode {
+    pub const ALL: [VEngineRenderMode; 3] = [
+        VEngineRenderMode::HybridMigration,
+        VEngineRenderMode::NativeFirst,
+        VEngineRenderMode::StandaloneVRenderM,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VEngineRenderMode::HybridMigration => "Hybrid Migration",
+            VEngineRenderMode::NativeFirst => "Native First (vRenderM)",
+            VEngineRenderMode::StandaloneVRenderM => "Standalone vRenderM",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            VEngineRenderMode::HybridMigration => "Hybrid",
+            VEngineRenderMode::NativeFirst => "Native First",
+            VEngineRenderMode::StandaloneVRenderM => "Pure vRenderM",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            VEngineRenderMode::HybridMigration => "hybrid",
+            VEngineRenderMode::NativeFirst => "native_first",
+            VEngineRenderMode::StandaloneVRenderM => "standalone_vrenderm",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "hybrid" | "hybrid_migration" | "compat" => Some(VEngineRenderMode::HybridMigration),
+            "native_first" | "native" => Some(VEngineRenderMode::NativeFirst),
+            "standalone_vrenderm" | "standalone" | "pure" | "vrenderm" => {
+                Some(VEngineRenderMode::StandaloneVRenderM)
+            }
+            _ => None,
+        }
+    }
+}
+
+/// Persistent adaptive UI density managed by `vElements`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VElementsDensity {
+    #[default]
+    Auto,
+    Compact,
+    Balanced,
+    Spacious,
+}
+
+impl VElementsDensity {
+    pub const ALL: [VElementsDensity; 4] = [
+        VElementsDensity::Auto,
+        VElementsDensity::Compact,
+        VElementsDensity::Balanced,
+        VElementsDensity::Spacious,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            VElementsDensity::Auto => "Auto",
+            VElementsDensity::Compact => "Compact",
+            VElementsDensity::Balanced => "Balanced",
+            VElementsDensity::Spacious => "Spacious",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            VElementsDensity::Auto => "auto",
+            VElementsDensity::Compact => "compact",
+            VElementsDensity::Balanced => "balanced",
+            VElementsDensity::Spacious => "spacious",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "auto" | "responsive" => Some(VElementsDensity::Auto),
+            "compact" => Some(VElementsDensity::Compact),
+            "balanced" | "default" => Some(VElementsDensity::Balanced),
+            "spacious" | "comfortable" => Some(VElementsDensity::Spacious),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum NewsFeedMode {
     Off,
@@ -1043,6 +1145,10 @@ pub struct AppStateSnapshot {
     pub ext_blocked_sites: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default = "default_newtab_card_style")]
     pub newtab_card_style: String,
+    #[serde(default)]
+    pub vengine_render_mode: VEngineRenderMode,
+    #[serde(default)]
+    pub velements_density: VElementsDensity,
 }
 
 impl Default for AppStateSnapshot {
@@ -1156,6 +1262,8 @@ impl Default for AppStateSnapshot {
             shield_cosmetic_rules: std::collections::BTreeMap::new(),
             ext_blocked_sites: std::collections::BTreeMap::new(),
             newtab_card_style: default_newtab_card_style(),
+            vengine_render_mode: VEngineRenderMode::default(),
+            velements_density: VElementsDensity::default(),
         }
     }
 }
@@ -1364,5 +1472,33 @@ mod tests {
         assert!(parsed.custom_handle_hex.is_empty());
         assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Spatial 3D");
         assert_eq!(AudioSpatialMode::DolbyCinema.short_label(), "3D");
+    }
+
+    #[test]
+    fn vengine_render_mode_and_velements_density_round_trip_and_default() {
+        for mode in VEngineRenderMode::ALL {
+            let json = serde_json::to_string(&mode).unwrap();
+            assert_eq!(serde_json::from_str::<VEngineRenderMode>(&json).unwrap(), mode);
+            assert_eq!(VEngineRenderMode::from_id(mode.id()), Some(mode));
+            assert!(!mode.label().is_empty());
+            assert!(!mode.short_label().is_empty());
+        }
+        assert_eq!(VEngineRenderMode::from_id("unknown"), None);
+
+        for d in VElementsDensity::ALL {
+            let json = serde_json::to_string(&d).unwrap();
+            assert_eq!(serde_json::from_str::<VElementsDensity>(&json).unwrap(), d);
+            assert_eq!(VElementsDensity::from_id(d.id()), Some(d));
+            assert!(!d.label().is_empty());
+        }
+        assert_eq!(VElementsDensity::from_id("unknown"), None);
+
+        let mut val = serde_json::to_value(AppStateSnapshot::default()).unwrap();
+        let obj = val.as_object_mut().unwrap();
+        obj.remove("vengine_render_mode");
+        obj.remove("velements_density");
+        let parsed: AppStateSnapshot = serde_json::from_value(val).unwrap();
+        assert_eq!(parsed.vengine_render_mode, VEngineRenderMode::HybridMigration);
+        assert_eq!(parsed.velements_density, VElementsDensity::Auto);
     }
 }
