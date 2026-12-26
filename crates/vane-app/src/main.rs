@@ -54,6 +54,7 @@ use vane_engine::{
     FaviconLoader, FxRatesFetcher, ExtensionCardData, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
     SearchSuggester, VColor, VHttpMethod, VNetRequest, VRenderBlock, VRenderDocument,
     VRenderMFetcher, VaneEngine, WallpaperPhoto,
+    compute_card_grid_layout, compute_hero_flex_layout,
 };
 
 const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
@@ -12962,14 +12963,14 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.9 · Made by koiwaumare",
+                                            "Version 1.6.10 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );
                                         ui.add_space(28.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine → VaneSDK v0.1.0 → vModulo (vRenderM, vElements, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
+                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine → VaneSDK v0.2.0 → vModulo (vRenderM, vElements, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
                                             )
                                             .size(12.2)
                                             .color(p.ink_muted),
@@ -12998,7 +12999,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.9 · VaneSDK v0.1.0 · 10 vModulo ({})", self.state.vengine_render_mode.short_label())),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.10 · VaneSDK v0.2.0 · 10 vModulo ({})", self.state.vengine_render_mode.short_label())),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -13520,22 +13521,26 @@ impl VaneApp {
                     ui.scope_builder(bar_builder, |ui| {
                         ui.horizontal_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("VaneOS · VaneSDK v0.1 · vRenderM")
+                                egui::RichText::new("VaneOS · VaneSDK v0.2 · vRenderM")
                                     .size(11.0)
                                     .strong()
                                     .color(p.accent),
                             );
                             if let Some(ref d) = doc_snap {
                                 if d.error.is_none() {
+                                    let hyd = d
+                                        .hydration_source
+                                        .as_deref()
+                                        .map(|h| format!(" · {h}"))
+                                        .unwrap_or_default();
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "· HTTP {} · {}ms · {} DOM · {} CSS · {} img · {} cookies · 0 WebView2",
+                                            "· HTTP {} · {}ms · {} DOM · {} CSS · {} img{hyd} · 0 WebView2",
                                             d.status_code,
                                             d.fetch_ms,
                                             d.dom_nodes,
                                             d.css_rules,
-                                            d.images_loaded,
-                                            d.cookies_count
+                                            d.images_loaded
                                         ))
                                         .size(10.6)
                                         .color(p.ink_muted),
@@ -13608,6 +13613,252 @@ impl VaneApp {
                                                 }
                                                 for blk in &d.blocks {
                                                     match blk {
+                                                        VRenderBlock::MediaHero(hero) => {
+                                                            let (m_rel, i_rel, total_h) = compute_hero_flex_layout(
+                                                                avail_inner_w,
+                                                                16.0 / 9.0,
+                                                                210.0,
+                                                                18.0,
+                                                            );
+                                                            let (box_r, _) = ui.allocate_exact_size(
+                                                                egui::vec2(avail_inner_w, total_h),
+                                                                egui::Sense::hover(),
+                                                            );
+                                                            let media_r = egui::Rect::from_min_size(
+                                                                egui::pos2(box_r.min.x + m_rel.x, box_r.min.y + m_rel.y),
+                                                                egui::vec2(m_rel.width, m_rel.height),
+                                                            );
+                                                            let info_r = egui::Rect::from_min_size(
+                                                                egui::pos2(box_r.min.x + i_rel.x, box_r.min.y + i_rel.y),
+                                                                egui::vec2(i_rel.width, i_rel.height),
+                                                            );
+                                                            // Media Poster Frame (16:9, clickable to launch in Compatibility Host)
+                                                            ui.painter().rect_filled(media_r, 12.0, egui::Color32::from_rgb(0x0F, 0x17, 0x2A));
+                                                            if let Some(tex) = self.native_img_textures.get(&hero.image_url) {
+                                                                ui.painter().image(
+                                                                    tex.id(),
+                                                                    media_r,
+                                                                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                                                    egui::Color32::WHITE,
+                                                                );
+                                                                ui.painter().rect_stroke(
+                                                                    media_r,
+                                                                    12.0,
+                                                                    egui::Stroke::new(1.0_f32, p.border),
+                                                                    egui::StrokeKind::Inside,
+                                                                );
+                                                            }
+                                                            // Subtle centered Play overlay badge
+                                                            let play_c = media_r.center();
+                                                            ui.painter().circle_filled(
+                                                                play_c,
+                                                                26.0,
+                                                                egui::Color32::from_rgba_unmultiplied(15, 23, 42, 188),
+                                                            );
+                                                            ui.painter().circle_stroke(
+                                                                play_c,
+                                                                26.0,
+                                                                egui::Stroke::new(1.5_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 190)),
+                                                            );
+                                                            draw_play_icon(ui.painter(), play_c + egui::vec2(2.0, 0.0), egui::Color32::WHITE);
+                                                            if !hero.duration_badge.is_empty() {
+                                                                let br = egui::Rect::from_min_size(
+                                                                    egui::pos2(media_r.max.x - 56.0, media_r.max.y - 26.0),
+                                                                    egui::vec2(48.0, 19.0),
+                                                                );
+                                                                ui.painter().rect_filled(
+                                                                    br,
+                                                                    5.0,
+                                                                    egui::Color32::from_rgba_unmultiplied(0, 0, 0, 210),
+                                                                );
+                                                                ui.painter().text(
+                                                                    br.center(),
+                                                                    egui::Align2::CENTER_CENTER,
+                                                                    &hero.duration_badge,
+                                                                    egui::FontId::proportional(10.5),
+                                                                    egui::Color32::WHITE,
+                                                                );
+                                                            }
+                                                            let mresp = ui.interact(
+                                                                media_r,
+                                                                ui.id().with(("hero_play", tab_id)),
+                                                                egui::Sense::click(),
+                                                            );
+                                                            if mresp.hovered() {
+                                                                rctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                            }
+                                                            if mresp.on_hover_text(&hero.play_in_compat_label).clicked() {
+                                                                switch_compat = true;
+                                                            }
+                                                            // Metadata Panel
+                                                            let ib = egui::UiBuilder::new().max_rect(info_r);
+                                                            ui.scope_builder(ib, |ui| {
+                                                                ui.vertical(|ui| {
+                                                                    ui.label(
+                                                                        egui::RichText::new(&hero.title)
+                                                                            .size(19.0)
+                                                                            .strong()
+                                                                            .color(page_fg),
+                                                                    );
+                                                                    ui.add_space(6.0);
+                                                                    ui.horizontal_wrapped(|ui| {
+                                                                        if !hero.channel.is_empty() {
+                                                                            egui::Frame::new()
+                                                                                .fill(p.accent_soft)
+                                                                                .corner_radius(999.0)
+                                                                                .inner_margin(egui::Margin::symmetric(9, 3))
+                                                                                .show(ui, |ui| {
+                                                                                    ui.label(
+                                                                                        egui::RichText::new(&hero.channel)
+                                                                                            .size(11.5)
+                                                                                            .strong()
+                                                                                            .color(p.accent),
+                                                                                    );
+                                                                                });
+                                                                        }
+                                                                        if !hero.meta.is_empty() {
+                                                                            ui.label(
+                                                                                egui::RichText::new(&hero.meta)
+                                                                                    .size(12.0)
+                                                                                    .color(p.ink_muted),
+                                                                            );
+                                                                        }
+                                                                    });
+                                                                    if !hero.description.is_empty() {
+                                                                        ui.add_space(8.0);
+                                                                        ui.label(
+                                                                            egui::RichText::new(&hero.description)
+                                                                                .size(12.4)
+                                                                                .color(p.ink_muted),
+                                                                        );
+                                                                    }
+                                                                    ui.add_space(12.0);
+                                                                    if widgets::apple_primary_button(
+                                                                        ui,
+                                                                        &rctx,
+                                                                        &hero.play_in_compat_label,
+                                                                        p,
+                                                                    )
+                                                                    .clicked()
+                                                                    {
+                                                                        switch_compat = true;
+                                                                    }
+                                                                });
+                                                            });
+                                                            ui.add_space(18.0);
+                                                        }
+                                                        VRenderBlock::CardGrid { heading, cards } => {
+                                                            if let Some(ref h) = heading {
+                                                                ui.label(
+                                                                    egui::RichText::new(h)
+                                                                        .size(16.0)
+                                                                        .strong()
+                                                                        .color(page_fg),
+                                                                );
+                                                                ui.add_space(8.0);
+                                                            }
+                                                            let card_h = 208.0_f32;
+                                                            let (rects, total_h) = compute_card_grid_layout(
+                                                                avail_inner_w,
+                                                                cards.len(),
+                                                                212.0,
+                                                                card_h,
+                                                                14.0,
+                                                            );
+                                                            let (grid_r, _) = ui.allocate_exact_size(
+                                                                egui::vec2(avail_inner_w, total_h),
+                                                                egui::Sense::hover(),
+                                                            );
+                                                            for (ci, (card, rel)) in cards.iter().zip(rects.iter()).enumerate() {
+                                                                let cr = egui::Rect::from_min_size(
+                                                                    egui::pos2(grid_r.min.x + rel.x, grid_r.min.y + rel.y),
+                                                                    egui::vec2(rel.width, rel.height),
+                                                                );
+                                                                let cresp = ui.interact(
+                                                                    cr,
+                                                                    ui.id().with(("vrcard", tab_id, ci)),
+                                                                    egui::Sense::click(),
+                                                                );
+                                                                if cresp.hovered() {
+                                                                    rctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                                }
+                                                                let ht = motion::snappy_hover_t(&rctx, cresp.id.with("h"), cresp.hovered());
+                                                                ui.painter().rect_filled(
+                                                                    cr,
+                                                                    10.0,
+                                                                    lerp_color(p.surface, p.surface_hover, ht * 0.65),
+                                                                );
+                                                                ui.painter().rect_stroke(
+                                                                    cr,
+                                                                    10.0,
+                                                                    egui::Stroke::new(1.0_f32, lerp_color(p.border, p.accent, ht * 0.7)),
+                                                                    egui::StrokeKind::Inside,
+                                                                );
+                                                                let thumb_h = (cr.width() * 9.0 / 16.0).round().clamp(96.0, 134.0);
+                                                                let thumb_r = egui::Rect::from_min_size(
+                                                                    cr.min,
+                                                                    egui::vec2(cr.width(), thumb_h),
+                                                                );
+                                                                ui.painter().rect_filled(thumb_r, 10.0, egui::Color32::from_rgb(0x11, 0x18, 0x27));
+                                                                if let Some(tex) = self.native_img_textures.get(&card.image_url) {
+                                                                    ui.painter().image(
+                                                                        tex.id(),
+                                                                        thumb_r,
+                                                                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                                                                        egui::Color32::WHITE,
+                                                                    );
+                                                                }
+                                                                if !card.badge.is_empty() {
+                                                                    let br = egui::Rect::from_min_size(
+                                                                        egui::pos2(thumb_r.max.x - 46.0, thumb_r.max.y - 22.0),
+                                                                        egui::vec2(40.0, 17.0),
+                                                                    );
+                                                                    ui.painter().rect_filled(
+                                                                        br,
+                                                                        4.0,
+                                                                        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 210),
+                                                                    );
+                                                                    ui.painter().text(
+                                                                        br.center(),
+                                                                        egui::Align2::CENTER_CENTER,
+                                                                        &card.badge,
+                                                                        egui::FontId::proportional(9.8),
+                                                                        egui::Color32::WHITE,
+                                                                    );
+                                                                }
+                                                                let txt_x = cr.min.x + 10.0;
+                                                                let max_chars = ((cr.width() - 20.0) / 6.3).max(16.0) as usize;
+                                                                ui.painter().text(
+                                                                    egui::pos2(txt_x, thumb_r.max.y + 18.0),
+                                                                    egui::Align2::LEFT_CENTER,
+                                                                    truncate_chars(&card.title, max_chars),
+                                                                    egui::FontId::proportional(12.2),
+                                                                    page_fg,
+                                                                );
+                                                                if !card.subtitle.is_empty() {
+                                                                    ui.painter().text(
+                                                                        egui::pos2(txt_x, thumb_r.max.y + 38.0),
+                                                                        egui::Align2::LEFT_CENTER,
+                                                                        truncate_chars(&card.subtitle, max_chars),
+                                                                        egui::FontId::proportional(10.8),
+                                                                        p.ink_muted,
+                                                                    );
+                                                                }
+                                                                if !card.meta.is_empty() {
+                                                                    ui.painter().text(
+                                                                        egui::pos2(txt_x, thumb_r.max.y + 54.0),
+                                                                        egui::Align2::LEFT_CENTER,
+                                                                        truncate_chars(&card.meta, max_chars),
+                                                                        egui::FontId::proportional(10.2),
+                                                                        p.ink_muted.gamma_multiply(0.85),
+                                                                    );
+                                                                }
+                                                                if cresp.on_hover_text(&card.title).clicked() {
+                                                                    nav_native = Some(card.href.clone());
+                                                                }
+                                                            }
+                                                            ui.add_space(16.0);
+                                                        }
                                                         VRenderBlock::NavBar { links } => {
                                                             ui.horizontal_wrapped(|ui| {
                                                                 ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);

@@ -1,15 +1,19 @@
-//! **VaneSDK** — Pure-Rust browser platform SDK powering `VaneOS` -> `vEngine`.
+//! **VaneSDK `v0.2.0`** — Pure-Rust browser platform SDK powering `VaneOS` -> `vEngine`.
 //!
 //! Modules:
-//! - `net`: Production WinHTTP TLS 1.2/1.3 + HTTP/2 + Gzip/Deflate + Cookies + DoH + LRU cache
+//! - `net`: WinHTTP TLS 1.2/1.3 + HTTP/2 + Gzip/Deflate + Cookies + DoH + LRU cache
 //! - `dom`: Pure-Rust `vHTML5` arena DOM builder
 //! - `css`: Pure-Rust `vCSS` cascade resolver & color parser
-//! - `media`: Pure-Rust PNG + JPEG image decoder
+//! - `layout`: Real **`taffy`** CSS Flexbox & CSS Grid layout solver
+//! - `media`: Pure-Rust PNG, WebP, GIF (`image`), JPEG (`zune-jpeg`) & SVG (`resvg`) stack
+//! - `hydrate`: SPA hydration (YouTube, Next.js, OpenGraph / JSON-LD)
 //! - `render`: `vRenderM` rich display list & concurrent pipeline
 //! - `plugin`: Official VaneSDK capability manifest & module trait
 
 pub mod css;
 pub mod dom;
+pub mod hydrate;
+pub mod layout;
 pub mod media;
 pub mod net;
 pub mod plugin;
@@ -17,6 +21,8 @@ pub mod render;
 
 pub use css::{parse_css_color, parse_stylesheet, resolve_page_theme, resolve_tree_styles, VColor, VCssRule, VStyle, VTextAlign};
 pub use dom::{decode_html_entities, parse_html, VDomNode, VHtmlTree, VNodeKind};
+pub use hydrate::{try_hydrate, VCardItem, VHydrationResult, VMediaHero};
+pub use layout::{compute_card_grid_layout, compute_hero_flex_layout, VLayoutRect};
 pub use media::{decode_image_rgba, VDecodedImage};
 pub use net::{VHttpMethod, VNetCache, VNetClient, VNetCookieJar, VNetRequest, VNetResponse};
 pub use plugin::{sdk_info, VaneCapability, VaneModule, VaneModuleInfo, VaneSdkInfo, VANE_SDK_VERSION};

@@ -2,6 +2,10 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.10)
+
+- **VaneSDK `v0.2.0` (Milestone 2):** Adds real **`taffy`** CSS Flexbox/Grid layout (`layout.rs`), **`resvg`** SVG vector rasterization + **WebP/GIF** image decoding (`media.rs`), and pure-Rust **SPA Hydration** (`hydrate.rs`) for **YouTube** (`ytInitialPlayerResponse` + `ytInitialData` watch hero, search bar & related video grid), **Next.js** (`__NEXT_DATA__`), and **OpenGraph / JSON-LD** — rendering JS-heavy pages natively with **zero WebView2 host**. See [docs/VANE_SDK.md](docs/VANE_SDK.md).
+
 ## Highlights (v1.6.9)
 
 - **VaneSDK `v0.1.0` (`crates/vane-sdk`):** Vane's own pure-Rust browser SDK (`VaneOS → vEngine → VaneSDK → vModulo`) providing `net` (TLS 1.2/1.3, HTTP/2, desktop UA, Gzip/Deflate + `flate2` fallback, post-redirect URL tracking, RFC 6265 cookie jar, 24 MB LRU cache, Cloudflare DoH diagnostics), `dom` (`vHTML5` arena tree + implicit auto-closing + entity decoding), `css` (`vCSS` cascade + `display: none` pruning + contrast guard), `media` (PNG + pure-Rust JPEG decoder), `render` (concurrent `vRenderM` pipeline with `NavBar`, inline links, images, tables & GET/POST forms), and `plugin` (`VaneModule` trait). See [docs/VANE_SDK.md](docs/VANE_SDK.md).

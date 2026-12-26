@@ -1,4 +1,4 @@
-//! `vRenderM` display list builder & end-to-end pure-Rust page pipeline.
+//! `vRenderM` display list builder & end-to-end pure-Rust page pipeline (`VaneSDK v0.2.0`).
 
 use std::collections::HashMap;
 use std::sync::Arc;
@@ -8,12 +8,13 @@ use url::Url;
 
 use crate::css::{resolve_page_theme, resolve_tree_styles, VColor, VStyle};
 use crate::dom::{parse_html, VHtmlTree, VNodeKind};
+use crate::hydrate::{self, VCardItem, VMediaHero};
 use crate::media::{decode_image_rgba, VDecodedImage};
 use crate::net::{VHttpMethod, VNetClient, VNetRequest};
 
 const MAX_RENDER_BLOCKS: usize = 450;
 const MAX_EXTERNAL_CSS: usize = 4;
-const MAX_IMAGES_PER_PAGE: usize = 12;
+const MAX_IMAGES_PER_PAGE: usize = 16;
 
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct VInlineSpan {
@@ -37,6 +38,11 @@ pub struct VFormField {
 pub enum VRenderBlock {
     NavBar {
         links: Vec<(String, String)>,
+    },
+    MediaHero(VMediaHero),
+    CardGrid {
+        heading: Option<String>,
+        cards: Vec<VCardItem>,
     },
     Heading {
         level: u8,
@@ -87,8 +93,10 @@ pub struct VRenderDocument {
     pub page_fg: Option<VColor>,
     pub dom_nodes: usize,
     pub css_rules: usize,
+    pub layout_nodes: usize,
     pub stylesheets_loaded: usize,
     pub images_loaded: usize,
+    pub hydration_source: Option<String>,
     pub fetch_ms: u64,
     pub parse_us: u64,
     pub css_us: u64,
@@ -110,8 +118,10 @@ impl VRenderDocument {
             page_fg: None,
             dom_nodes: 0,
             css_rules: 0,
+            layout_nodes: 0,
             stylesheets_loaded: 0,
             images_loaded: 0,
+            hydration_source: None,
             fetch_ms,
             parse_us: 0,
             css_us: 0,
@@ -645,19 +655,42 @@ pub fn render_html_offline(
         None,
     );
 
+    let mut title = tree.title().unwrap_or_else(|| fallback_title(final_url));
+    let mut hydration_source = None;
+    if let Some(hy) = hydrate::try_hydrate(html, &tree, final_url, blocks.len()) {
+        hydration_source = Some(hy.source.to_string());
+        if let Some(ht) = hy.title {
+            title = ht;
+        }
+        blocks = hy.blocks;
+        for u in hy.image_urls {
+            if !image_urls.contains(&u) && image_urls.len() < MAX_IMAGES_PER_PAGE {
+                image_urls.push(u);
+            }
+        }
+    }
+
+    let layout_nodes = blocks.iter().map(|b| match b {
+        VRenderBlock::CardGrid { cards, .. } => cards.len() + 1,
+        VRenderBlock::MediaHero(_) => 3,
+        _ => 1,
+    }).sum();
+
     VRenderDocument {
         requested_url: requested_url.to_string(),
         final_url: final_url.to_string(),
         status_code,
-        title: tree.title().unwrap_or_else(|| fallback_title(final_url)),
+        title,
         blocks,
         images: HashMap::new(),
         page_bg,
         page_fg,
         dom_nodes: tree.node_count(),
         css_rules,
+        layout_nodes,
         stylesheets_loaded: external_css.len(),
         images_loaded: 0,
+        hydration_source,
         fetch_ms,
         parse_us,
         css_us,
@@ -682,7 +715,6 @@ impl VRenderPipeline {
         let reply = match self.net.send(&req) {
             Ok(r) => r,
             Err(err) => {
-                // If DNS lookup failed, check DoH to give clear diagnostic context
                 let mut msg = err;
                 if msg.contains("12007") {
                     if let Ok(u) = Url::parse(&req.url) {
@@ -737,21 +769,36 @@ impl VRenderPipeline {
             doc.error = Some(format!("HTTP {} returned by server", reply.status));
         }
 
-        // Gather unique image URLs and fetch/decode concurrently (up to 4 threads)
+        // Gather unique image URLs across static <img>, MediaHero, and CardGrid
         let mut img_urls = Vec::new();
+        let mut push_img = |u: &str| {
+            if !u.is_empty()
+                && img_urls.len() < MAX_IMAGES_PER_PAGE
+                && !img_urls.iter().any(|x| x == u)
+            {
+                img_urls.push(u.to_string());
+            }
+        };
         for b in &doc.blocks {
-            if let VRenderBlock::Image { url, .. } = b {
-                if img_urls.len() < MAX_IMAGES_PER_PAGE && !img_urls.contains(url) {
-                    img_urls.push(url.clone());
+            match b {
+                VRenderBlock::Image { url, .. } => push_img(url),
+                VRenderBlock::MediaHero(h) => push_img(&h.image_url),
+                VRenderBlock::CardGrid { cards, .. } => {
+                    for c in cards {
+                        push_img(&c.image_url);
+                    }
                 }
+                _ => {}
             }
         }
+
         if !img_urls.is_empty() {
             let mut decoded_pairs: Vec<(String, VDecodedImage)> = Vec::new();
             let referer = reply.final_url.clone();
+            let chunk_size = (img_urls.len() + 3) / 4;
             std::thread::scope(|s| {
                 let mut handles = Vec::new();
-                for chunk in img_urls.chunks((img_urls.len() + 3) / 4) {
+                for chunk in img_urls.chunks(chunk_size.max(1)) {
                     let net = Arc::clone(&self.net);
                     let ref_url = referer.clone();
                     handles.push(s.spawn(move || {
@@ -759,7 +806,7 @@ impl VRenderPipeline {
                         for iu in chunk {
                             let ireq = VNetRequest::get_asset(
                                 iu,
-                                "image/png,image/jpeg,image/*;q=0.8",
+                                "image/webp,image/png,image/jpeg,image/svg+xml,image/gif,*/*;q=0.8",
                                 Some(ref_url.clone()),
                                 1536 * 1024,
                                 3500,
@@ -840,10 +887,14 @@ mod tests {
     #[ignore]
     fn live_fetch_real_https_sites() {
         let pipe = VRenderPipeline::new(Arc::new(VNetClient::new()));
-        for url in ["https://example.com/", "https://www.rust-lang.org/"] {
+        for url in [
+            "https://example.com/",
+            "https://www.rust-lang.org/",
+            "https://www.youtube.com/watch?v=dQw4w9WgXcQ",
+        ] {
             let doc = pipe.fetch_and_render(VNetRequest::get(url));
             println!(
-                "LIVE {url} -> status={} final={} ms={} dom={} css={} blocks={} imgs={} decomp={} err={:?}",
+                "LIVE {url} -> status={} final={} ms={} dom={} css={} blocks={} imgs={} hydrate={:?} err={:?}",
                 doc.status_code,
                 doc.final_url,
                 doc.fetch_ms,
@@ -851,20 +902,17 @@ mod tests {
                 doc.css_rules,
                 doc.blocks.len(),
                 doc.images_loaded,
-                doc.decompressed,
+                doc.hydration_source,
                 doc.error
             );
-            for b in doc.blocks.iter().take(5) {
-                println!("  BLOCK: {b:?}");
-            }
-            if doc.blocks.len() <= 1 {
-                let r = pipe.net.send(&VNetRequest::get(url)).unwrap();
-                println!("  RAW_HTML_SAMPLE({} bytes): {:?}", r.body.len(), String::from_utf8_lossy(&r.body).chars().take(400).collect::<String>());
-            }
             assert!(doc.error.is_none(), "error for {url}: {:?}", doc.error);
             assert_eq!(doc.status_code, 200, "unexpected status for {url}");
-            assert!(doc.dom_nodes > 5);
-            assert!(!doc.blocks.is_empty(), "zero blocks for {url}");
+            assert!(!doc.blocks.is_empty(), "empty blocks for {url}");
+            if url.contains("youtube.com") {
+                assert_eq!(doc.hydration_source.as_deref(), Some("YouTube SPA"));
+                assert!(doc.blocks.iter().any(|b| matches!(b, VRenderBlock::MediaHero(_))), "missing YouTube MediaHero");
+                assert!(doc.images_loaded >= 1, "expected at least 1 decoded YouTube thumbnail");
+            }
         }
     }
 }

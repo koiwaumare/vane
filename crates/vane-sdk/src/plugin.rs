@@ -2,15 +2,18 @@
 //!
 //! Hierarchy: `VaneOS` -> `vEngine` -> `VaneSDK` -> `vModulo`.
 
-pub const VANE_SDK_VERSION: &str = "0.1.0";
+pub const VANE_SDK_VERSION: &str = "0.2.0";
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum VaneCapability {
     Network,
     HtmlDom,
     CssCascade,
+    FlexGridLayout,
     RenderDisplayList,
     ImageDecode,
+    SvgRaster,
+    SpaHydration,
     Media,
     Audio,
     Security,
@@ -38,7 +41,7 @@ pub struct VaneSdkInfo {
 pub fn sdk_info() -> VaneSdkInfo {
     VaneSdkInfo {
         sdk_version: VANE_SDK_VERSION,
-        layers: &["net", "dom", "css", "media", "render", "plugin"],
+        layers: &["net", "dom", "css", "layout", "media", "hydrate", "render", "plugin"],
     }
 }
 
@@ -49,12 +52,9 @@ mod tests {
     #[test]
     fn sdk_info_exposes_version_and_core_layers() {
         let info = sdk_info();
-        assert_eq!(info.sdk_version, "0.1.0");
-        assert!(info.layers.contains(&"net"));
-        assert!(info.layers.contains(&"dom"));
-        assert!(info.layers.contains(&"css"));
-        assert!(info.layers.contains(&"media"));
-        assert!(info.layers.contains(&"render"));
-        assert!(info.layers.contains(&"plugin"));
+        assert_eq!(info.sdk_version, "0.2.0");
+        for l in ["net", "dom", "css", "layout", "media", "hydrate", "render", "plugin"] {
+            assert!(info.layers.contains(&l), "missing layer {l}");
+        }
     }
 }

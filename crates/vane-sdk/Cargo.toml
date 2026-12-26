@@ -9,8 +9,10 @@ serde_json.workspace = true
 url.workspace = true
 cookie = "0.18"
 flate2 = "1.1"
-image = { version = "0.25", default-features = false, features = ["png"] }
+image = { version = "0.25", default-features = false, features = ["png", "webp", "gif"] }
 zune-jpeg = "0.5"
+taffy = "0.7"
+resvg = "0.45"
 
 [target.'cfg(windows)'.dependencies]
 windows-sys.workspace = true

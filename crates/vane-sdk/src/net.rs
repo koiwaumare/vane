@@ -53,8 +53,8 @@ impl VNetRequest {
             body: Vec::new(),
             accept: "text/html,application/xhtml+xml,application/xml;q=0.9,image/avif,image/webp,image/png,image/jpeg,*/*;q=0.8".to_string(),
             private_mode: false,
-            timeout_ms: 12_000,
-            max_bytes: 2 * 1024 * 1024,
+            timeout_ms: 14_000,
+            max_bytes: 4 * 1024 * 1024,
         }
     }
 
@@ -81,8 +81,8 @@ impl VNetRequest {
             body: form_encoded.into_bytes(),
             accept: "text/html,application/xhtml+xml,application/xml;q=0.9,*/*;q=0.8".to_string(),
             private_mode: false,
-            timeout_ms: 12_000,
-            max_bytes: 2 * 1024 * 1024,
+            timeout_ms: 14_000,
+            max_bytes: 4 * 1024 * 1024,
         }
     }
 }

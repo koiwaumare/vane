@@ -12,7 +12,8 @@ use std::thread;
 use url::Url;
 
 pub use vane_sdk::{
-    VColor, VDecodedImage, VFormField, VHttpMethod, VInlineSpan, VNetClient, VNetRequest,
+    compute_card_grid_layout, compute_hero_flex_layout, VCardItem, VColor, VDecodedImage,
+    VFormField, VHttpMethod, VInlineSpan, VLayoutRect, VMediaHero, VNetClient, VNetRequest,
     VRenderBlock, VRenderDocument, VRenderPipeline, VANE_SDK_VERSION,
 };
 

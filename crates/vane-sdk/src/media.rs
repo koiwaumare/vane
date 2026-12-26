@@ -1,8 +1,11 @@
-//! Pure-Rust image decoder (`PNG` via `image` + `JPEG` via `zune-jpeg`).
+//! Pure-Rust image & vector stack: `PNG`, `WebP`, `GIF` (`image`), `JPEG` (`zune-jpeg`),
+//! and `SVG` rasterization (`resvg` + `tiny-skia`).
 
 use std::io::Cursor;
 
 use image::{imageops::FilterType, RgbaImage};
+use resvg::tiny_skia::{Pixmap, Transform};
+use resvg::usvg::{Options, Tree};
 use zune_jpeg::zune_core::colorspace::ColorSpace;
 use zune_jpeg::JpegDecoder;
 
@@ -25,6 +28,45 @@ fn downscale_rgba(img: RgbaImage, max_dim: u32) -> RgbaImage {
     let nw = ((w as f32 * scale).round() as u32).max(1);
     let nh = ((h as f32 * scale).round() as u32).max(1);
     image::imageops::resize(&img, nw, nh, FilterType::Triangle)
+}
+
+fn is_svg_payload(url: &str, bytes: &[u8]) -> bool {
+    let lower_u = url.to_ascii_lowercase();
+    if lower_u.contains(".svg") {
+        return true;
+    }
+    let head = &bytes[..bytes.len().min(256)];
+    let txt = String::from_utf8_lossy(head).to_ascii_lowercase();
+    let trimmed = txt.trim_start();
+    trimmed.starts_with("<svg") || (trimmed.starts_with("<?xml") && trimmed.contains("<svg"))
+}
+
+fn rasterize_svg(bytes: &[u8], max_dim: u32) -> Option<(u32, u32, Vec<u8>)> {
+    let opts = Options::default();
+    let tree = Tree::from_data(bytes, &opts).ok()?;
+    let sz = tree.size();
+    let src_w = sz.width().max(1.0);
+    let src_h = sz.height().max(1.0);
+    let cap = max_dim.max(24) as f32;
+    let scale = if src_w.max(src_h) > cap {
+        cap / src_w.max(src_h)
+    } else if src_w.max(src_h) < 24.0 {
+        24.0 / src_w.max(src_h)
+    } else {
+        1.0
+    };
+    let w = (src_w * scale).round().clamp(1.0, cap) as u32;
+    let h = (src_h * scale).round().clamp(1.0, cap) as u32;
+    let mut pixmap = Pixmap::new(w, h)?;
+    let tf = Transform::from_scale(w as f32 / src_w, h as f32 / src_h);
+    resvg::render(&tree, tf, &mut pixmap.as_mut());
+    // Convert premultiplied RGBA from tiny-skia into unpremultiplied RGBA8 for egui
+    let mut rgba = Vec::with_capacity((w as usize) * (h as usize) * 4);
+    for px in pixmap.pixels() {
+        let c = px.demultiply();
+        rgba.extend_from_slice(&[c.red(), c.green(), c.blue(), c.alpha()]);
+    }
+    Some((w, h, rgba))
 }
 
 fn decode_jpeg_bytes(bytes: &[u8]) -> Option<RgbaImage> {
@@ -79,6 +121,15 @@ pub fn decode_image_rgba(url: &str, bytes: &[u8], max_dim: u32) -> Option<VDecod
     if bytes.is_empty() || bytes.len() > MAX_IMAGE_BYTES {
         return None;
     }
+    if is_svg_payload(url, bytes) {
+        let (width, height, rgba) = rasterize_svg(bytes, max_dim)?;
+        return Some(VDecodedImage {
+            url: url.to_string(),
+            width,
+            height,
+            rgba,
+        });
+    }
     let is_jpeg = bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
     let img = if is_jpeg {
         decode_jpeg_bytes(bytes)?
@@ -112,5 +163,16 @@ mod tests {
         assert_eq!(decoded.width, 4);
         assert_eq!(decoded.height, 4);
         assert_eq!(&decoded.rgba[..4], &[37, 99, 235, 255]);
+    }
+
+    #[test]
+    fn rasterizes_svg_into_unpremultiplied_rgba() {
+        let svg = br##"<svg xmlns="http://www.w3.org/2000/svg" width="64" height="32" viewBox="0 0 64 32">
+            <rect width="64" height="32" fill="#2563eb"/>
+        </svg>"##;
+        let decoded = decode_image_rgba("https://example.com/brand.svg", svg, 512).unwrap();
+        assert_eq!(decoded.width, 64);
+        assert_eq!(decoded.height, 32);
+        assert_eq!(&decoded.rgba[..4], &[0x25, 0x63, 0xEB, 255]);
     }
 }

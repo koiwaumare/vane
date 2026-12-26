@@ -4556,10 +4556,11 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     }
 
     let libs = [
-        ("vane-sdk", "0.1.0", "Pure-Rust browser SDK: vNet (TLS 1.3/HTTP2/Cookies/DoH/Gzip), vHTML5, vCSS, vRenderM & PNG/JPEG decoder"),
-        ("vane-app", "1.6.9", "VaneOS desktop shell, vElements adaptive UI, vMotion springs & state orchestration"),
-        ("vane-engine", "1.6.9", "vEngine + vModulo subsystems (vRenderM, vElements, vMedia, vAudio, vNet, vShield, vExtensions)"),
-        ("vane-core", "1.6.9", "Vane Command evaluator, extension permission auditor, notes, vault & atomic store"),
+        ("vane-sdk", "0.2.0", "Pure-Rust browser SDK: vNet, vHTML5, vCSS, taffy Flex/Grid, resvg SVG, WebP/GIF/PNG/JPEG & SPA Hydration"),
+        ("vane-app", "1.6.10", "VaneOS desktop shell, vElements adaptive UI, vMotion springs & state orchestration"),
+        ("vane-engine", "1.6.10", "vEngine + vModulo subsystems (vRenderM, vElements, vMedia, vAudio, vNet, vShield, vExtensions)"),
+        ("vane-core", "1.6.10", "Vane Command evaluator, extension permission auditor, notes, vault & atomic store"),
+        ("taffy / resvg", "0.7 / 0.45", "Pure-Rust CSS Flexbox & Grid layout solver and SVG vector rasterizer (tiny-skia)"),
         ("wry", "0.58.2", "Cross-platform compatibility viewport bridge during vRenderM migration"),
         ("cpal / rustfft", "0.15.3 / 6.4.1", "Live WASAPI loopback audio capture and 2048-pt Hann FFT spectrum analyzer"),
         ("window-vibrancy / material-colors", "0.6.0 / 0.4.2", "Native Mica/Acrylic/Tabbed glass and Material You HCT color roles"),
@@ -4602,12 +4603,12 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
   <section class="group">
     <h2 class="group-title">VaneOS Engine Migration Scorecard</h2>
     <div class="row">
-      <div><p class="row-title">Active Rendering Strategy</p><p class="row-sub">Phase-1 migration powered by VaneSDK v0.1.0 &rarr; pure-Rust vRenderM Native backend</p></div>
+      <div><p class="row-title">Active Rendering Strategy</p><p class="row-sub">Phase-2 migration powered by VaneSDK v0.2.0 (taffy + resvg + SPA Hydration) &rarr; vRenderM Native</p></div>
       <span class="badge on">{}</span>
     </div>
     <div class="row">
       <div><p class="row-title">VaneSDK Pure-Rust Status</p><p class="row-sub">{} of {} vModulo modules pure-Rust · {} active vRenderM Native tab(s) running with zero bridge host</p></div>
-      <span class="badge on" style="font-variant-numeric:tabular-nums;">VaneSDK v0.1.0 Active</span>
+      <span class="badge on" style="font-variant-numeric:tabular-nums;">VaneSDK v0.2.0 Active</span>
     </div>
   </section>
   <section class="group">
