@@ -629,21 +629,25 @@ impl VaneApp {
         };
         let ctx_cef = cc.egui_ctx.clone();
         let initial_dsp_cfg = cef_bridge::build_dsp_config_from_state(&state);
-        let (cef_osr, cef_init_error) = match CefOsrManager::new(
-            &workspace_root.join("profiles"),
-            state.dns_provider,
-            &valid_ext_dirs,
-            Arc::clone(&cef_shield),
-            initial_veil_cfg,
-            state.block_ad_popups,
-            initial_dsp_cfg,
-            Arc::new(move || ctx_cef.request_repaint()),
-        ) {
-            Ok(mgr) => {
-                mgr.attach_spectrum(Arc::clone(&audio_viz));
-                (Some(mgr), None)
+        let (cef_osr, cef_init_error) = if state.engine_backend == VEngineBackend::ChromiumCef {
+            match CefOsrManager::new(
+                &workspace_root.join("profiles"),
+                state.dns_provider,
+                &valid_ext_dirs,
+                Arc::clone(&cef_shield),
+                initial_veil_cfg,
+                state.block_ad_popups,
+                initial_dsp_cfg,
+                Arc::new(move || ctx_cef.request_repaint()),
+            ) {
+                Ok(mgr) => {
+                    mgr.attach_spectrum(Arc::clone(&audio_viz));
+                    (Some(mgr), None)
+                }
+                Err(err) => (None, Some(err)),
             }
-            Err(err) => (None, Some(err)),
+        } else {
+            (None, None)
         };
         let custom_color_rgb = theme::parse_hex_rgb(&state.custom_accent_hex).unwrap_or([0x25, 0x63, 0xEB]);
         let ctx_engine = cc.egui_ctx.clone();
@@ -1009,8 +1013,12 @@ impl VaneApp {
                 self.engine.invalidate_extension_contexts();
                 self.engine.sync_extensions(&self.extensions);
                 self.extensions_dirty = true;
-                self.cef_extensions_restart_needed = true;
-                self.set_notice("Extension removed. Restart Vane to unload from vEngine OSR.", false);
+                if self.cef_osr.is_some() {
+                    self.cef_extensions_restart_needed = true;
+                    self.set_notice("Extension removed. Restart Vane to unload from vEngine OSR.", false);
+                } else {
+                    self.set_notice("Extension removed smoothly. Reload tabs to apply.", false);
+                }
                 self.refresh_open_internal_tabs();
                 self.persist();
             }
@@ -1038,6 +1046,9 @@ impl VaneApp {
         if self.tab_force_native.contains(&tab_id) {
             return true;
         }
+        if self.state.engine_backend == VEngineBackend::WebView2 {
+            return false;
+        }
         if self.tab_force_compat.contains(&tab_id) {
             return false;
         }
@@ -1049,7 +1060,7 @@ impl VaneApp {
     }
 
     fn should_render_cef_osr(&self, tab_id: u64, url: &str) -> bool {
-        if self.cef_osr.is_none() {
+        if self.state.engine_backend != VEngineBackend::ChromiumCef || self.cef_osr.is_none() {
             return false;
         }
         let lower = url.trim().to_ascii_lowercase();
@@ -2728,7 +2739,9 @@ impl VaneApp {
         if found {
             self.engine.sync_extensions(&self.extensions);
             self.extensions_dirty = true;
-            self.cef_extensions_restart_needed = true;
+            if self.cef_osr.is_some() {
+                self.cef_extensions_restart_needed = true;
+            }
             self.refresh_open_internal_tabs();
             self.persist();
         }
@@ -3988,8 +4001,12 @@ impl VaneApp {
                             self.engine.invalidate_extension_contexts();
                             self.engine.sync_extensions(&self.extensions);
                             self.extensions_dirty = true;
-                            self.cef_extensions_restart_needed = true;
-                            self.set_notice(format!("Loaded unpacked extension: {folder_name} (restart to load in vEngine)"), false);
+                            if self.cef_osr.is_some() {
+                                self.cef_extensions_restart_needed = true;
+                                self.set_notice(format!("Loaded unpacked extension: {folder_name} (restart to load in vEngine)"), false);
+                            } else {
+                                self.set_notice(format!("Loaded unpacked extension: {folder_name}"), false);
+                            }
                         }
                         Err(e) => self.set_notice(format!("Load unpacked failed: {e}"), true),
                     }
@@ -4529,9 +4546,41 @@ impl VaneApp {
                     self.persist();
                 }
                 EngineEvent::TrackerBlocked { tab_id, rule } => {
+                    let site_key = self
+                        .tab_index(tab_id)
+                        .and_then(|i| extract_host(&self.state.tabs[i].url))
+                        .unwrap_or_else(|| "web".to_string())
+                        .to_ascii_lowercase();
+                    let lower_r = rule.to_ascii_lowercase();
+                    let cat_idx = if lower_r.starts_with("youtube:")
+                        || lower_r.contains("ad-")
+                        || lower_r.contains("ads")
+                        || lower_r.contains("doubleclick")
+                    {
+                        0usize
+                    } else {
+                        1usize
+                    };
+                    let entry = self
+                        .state
+                        .shield_site_stats
+                        .entry(site_key)
+                        .or_insert([0; 4]);
+                    entry[cat_idx] = entry[cat_idx].saturating_add(1);
                     self.record_blocked(tab_id, rule);
                 }
                 EngineEvent::PopupBlocked { tab_id, rule } => {
+                    let site_key = self
+                        .tab_index(tab_id)
+                        .and_then(|i| extract_host(&self.state.tabs[i].url))
+                        .unwrap_or_else(|| "web".to_string())
+                        .to_ascii_lowercase();
+                    let entry = self
+                        .state
+                        .shield_site_stats
+                        .entry(site_key)
+                        .or_insert([0; 4]);
+                    entry[2] = entry[2].saturating_add(1);
                     self.record_blocked(tab_id, rule.clone());
                     self.set_notice(format!("Blocked ad popup ({rule})."), false);
                 }
@@ -5482,7 +5531,9 @@ impl eframe::App for VaneApp {
                 self.engine.invalidate_extension_contexts();
                 self.engine.sync_extensions(&self.extensions);
                 self.extensions_dirty = true;
-                self.cef_extensions_restart_needed = true;
+                if self.cef_osr.is_some() {
+                    self.cef_extensions_restart_needed = true;
+                }
                 if ev.extension_id == vane_engine::UBLOCK_LITE_CWS_ID {
                     self.adblock_status.update_available = false;
                     self.adblock_status.message = format!(
@@ -13355,47 +13406,81 @@ impl VaneApp {
                                     .filter(|t| !is_vane_url(&t.url) && !self.should_render_native(t.id, &t.url))
                                     .count();
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("vEngine Backend (VaneOS → CEF 158 Windowless OSR)").strong());
+                                    ui.label(egui::RichText::new("Browser Engine Backend").strong());
                                     ui.label(
                                         egui::RichText::new(
-                                            "Real Blink + V8 + Skia + VP9/AV1 rendering via branded vEngineWorker.exe subprocesses, pre-socket vShield, and direct PCM vAudio DSP.",
+                                            "Stable (WebView2) delivers full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and crisp native DPI. Experimental vEngine (CEF 158 + VaneSDK v0.5.0) stays preserved and opt-in while stabilizing.",
                                         )
                                         .size(11.8)
                                         .color(p.ink_muted),
                                     );
                                     ui.add_space(6.0);
-                                    let cur_vm = match self.state.vengine_render_mode {
-                                        VEngineRenderMode::HybridMigration => 0,
-                                        VEngineRenderMode::NativeFirst => 1,
-                                        VEngineRenderMode::StandaloneVRenderM => 2,
+                                    let cur_be = match self.state.engine_backend {
+                                        VEngineBackend::WebView2 => 0,
+                                        VEngineBackend::ChromiumCef => 1,
                                     };
                                     if let Some(pick) = widgets::apple_segmented(
                                         ui,
                                         win_ctx,
-                                        egui::Id::new("seg_vengine_mode"),
-                                        &["CEF OSR (Recommended)", "CEF + DRM Auto", "Pure CEF Only"],
-                                        cur_vm,
+                                        egui::Id::new("seg_engine_backend"),
+                                        &["Stable (WebView2)", "Experimental vEngine (CEF + SDK)"],
+                                        cur_be,
                                         p,
                                     ) {
-                                        self.state.vengine_render_mode = VEngineRenderMode::ALL[pick];
+                                        self.state.engine_backend = VEngineBackend::ALL[pick];
                                         self.tab_force_native.clear();
                                         self.tab_force_compat.clear();
                                         self.refresh_open_internal_tabs();
                                         self.persist();
                                         root_dirty = true;
-                                        feedback_msg = Some(format!(
-                                            "Render mode: {}",
-                                            self.state.vengine_render_mode.label()
-                                        ));
+                                        feedback_msg = Some(
+                                            "Restart Vane to switch engine backend".to_string(),
+                                        );
                                     }
-                                    ui.add_space(4.0);
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "Active web tabs: {native_cnt} vEngine CEF OSR · {compat_cnt} DRM Host"
-                                        ))
-                                        .size(11.2)
-                                        .color(p.ink_muted),
-                                    );
+                                    if self.state.engine_backend == VEngineBackend::ChromiumCef {
+                                        ui.add_space(8.0);
+                                        let cur_vm = match self.state.vengine_render_mode {
+                                            VEngineRenderMode::HybridMigration => 0,
+                                            VEngineRenderMode::NativeFirst => 1,
+                                            VEngineRenderMode::StandaloneVRenderM => 2,
+                                        };
+                                        if let Some(pick) = widgets::apple_segmented(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("seg_vengine_mode"),
+                                            &["CEF OSR (Recommended)", "CEF + DRM Auto", "Pure CEF Only"],
+                                            cur_vm,
+                                            p,
+                                        ) {
+                                            self.state.vengine_render_mode = VEngineRenderMode::ALL[pick];
+                                            self.tab_force_native.clear();
+                                            self.tab_force_compat.clear();
+                                            self.refresh_open_internal_tabs();
+                                            self.persist();
+                                            root_dirty = true;
+                                            feedback_msg = Some(format!(
+                                                "Render mode: {}",
+                                                self.state.vengine_render_mode.label()
+                                            ));
+                                        }
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "Active web tabs: {native_cnt} vEngine CEF OSR · {compat_cnt} DRM Host"
+                                            ))
+                                            .size(11.2)
+                                            .color(p.ink_muted),
+                                        );
+                                    } else {
+                                        ui.add_space(4.0);
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "Active: Stable WebView2 · VaneShield 3-layer YouTube adblock + Vane Veil active",
+                                            )
+                                            .size(11.2)
+                                            .color(p.ink_muted),
+                                        );
+                                    }
                                     if let Some(ref err) = self.cef_init_error {
                                         ui.label(
                                             egui::RichText::new(format!("CEF init notice: {err}"))
@@ -13999,7 +14084,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.17 · VaneSDK v0.5.0 + CEF 158 OSR ({})", self.state.vengine_render_mode.short_label())),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.18 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),

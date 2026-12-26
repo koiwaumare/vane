@@ -804,6 +804,34 @@ impl VaneShieldEngine {
         }
         Some(YOUTUBE_ADBLOCK_JS.to_string())
     }
+
+    /// Builds an origin-guarded YouTube 3-layer ad-blocking + cosmetic CSS init script
+    /// for WebView2 (`with_initialization_script_for_main_only`), forwarding live block
+    /// events through `window.ipc.postMessage("vane_blocked:youtube:" + reason)`.
+    pub fn youtube_adblock_init_script_for_webview() -> String {
+        let mut css = YOUTUBE_COSMETIC_SELECTORS.join(", ");
+        css.push_str(" { display: none !important; visibility: hidden !important; }");
+        let css_json = serde_json::to_string(&css).unwrap_or_else(|_| "\"\"".to_string());
+        let yt_js = YOUTUBE_ADBLOCK_JS.replace(
+            "console.log(\"__VANE_SHIELD_YT__:\" + reason);",
+            "if (window.ipc && window.ipc.postMessage) { window.ipc.postMessage(\"vane_blocked:youtube:\" + reason); } else { console.log(\"__VANE_SHIELD_YT__:\" + reason); }",
+        );
+        format!(
+            r#"(function(){{
+  if (!/(^|\.)youtube\.com$/i.test(location.hostname)) return;
+  try {{
+    var s = document.getElementById("__vane_yt_cosmetics__");
+    if (!s) {{
+      s = document.createElement("style");
+      s.id = "__vane_yt_cosmetics__";
+      s.textContent = {css_json};
+      (document.head || document.documentElement).appendChild(s);
+    }}
+  }} catch (_) {{}}
+  {yt_js}
+}})();"#,
+        )
+    }
 }
 
 fn is_youtube_host(norm_host: &str) -> bool {

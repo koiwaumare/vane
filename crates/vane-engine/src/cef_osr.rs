@@ -110,7 +110,7 @@ pub fn rewrite_google_url_for_veil(raw_url: &str, region: VeilRegion) -> Option<
     ))
 }
 
-fn build_veil_spoof_js(region: VeilRegion) -> Option<String> {
+pub(crate) fn build_veil_spoof_js(region: VeilRegion) -> Option<String> {
     let (lat, lon) = region.coords()?;
     let tz = region.timezone();
     Some(format!(

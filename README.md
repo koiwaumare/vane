@@ -2,6 +2,12 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.18)
+
+- **Stable WebView2 Default + Opt-In Experimental `vEngine` (CEF 158 + `VaneSDK v0.5.0`):** Defaults to **Stable (WebView2)** for full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and rock-solid performance — while keeping the entire `vEngine` CEF 158 OSR + `VaneSDK v0.5.0` stack compiled, preserved, and selectable anytime in **Settings → Tabs & Performance → Browser Engine Backend**.
+- **WebView2 `VaneShield` YouTube Adblock & `Vane Veil`:** Brings `VaneShieldEngine`'s 3-layer YouTube ad-blocking (`youtube_adblock_init_script_for_webview` + categorized `vane://shield` counters) and `Vane Veil` private-only region/proxy spoofing directly into WebView2 tabs.
+- **Clean Extension Management:** Suppresses CEF restart-required banners when running on Stable WebView2 (extensions reload live).
+
 ## Highlights (v1.6.17)
 
 - **True Video-Only Vane Picture-in-Picture (PiP):** Uses full DOM ancestor stacking-context isolation (`data-vane-pip-ancestor="1"` + `data-vane-pip-video="1"`) to hide every YouTube navbar, Subscribe button, and page overlay with zero leakage, automatically tracks SPA video switches, and cleanly restores the desktop layout on exit.

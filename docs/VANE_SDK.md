@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.18` (`VaneSDK v0.5.0`)** sets **Stable WebView2** as the default runtime for full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and crisp ClearType DPI — while **preserving 100% of experimental `vEngine` CEF 158 OSR + `VaneSDK v0.5.0` intact** as an opt-in backend in Settings (**Tabs & Performance → Browser Engine Backend**). Both **`VaneShield` 3-layer YouTube ad-blocking** (`youtube_adblock_init_script_for_webview`) and **`Vane Veil` private-only region/proxy spoofing** run seamlessly on Stable WebView2 too.
+
 **`v1.6.17` (`VaneSDK v0.5.0`)** redesigns **Vane Picture-in-Picture (PiP)** for pure video-only rendering:
 - **DOM Ancestor Stacking-Context Isolation (`media_set_pip_layout`):** Walks from the active `<video>` up to `document.body`, tags ancestors with `data-vane-pip-ancestor="1"`, hides every other element cleanly with zero YouTube navbar/UI leakage, tracks SPA video switches via a 500ms interval, and dispatches `window.dispatchEvent(new Event('resize'))` on exit.
 - **Minimalist Apple/Arc Floating PiP & Main-Tab Placeholder:** Pure edge-to-edge video when idle; clean hover-only top scrim (title + circular **Back to Tab** & **Close** buttons with 8px gap), centered transport cluster (**Prev / Play-Pause / Next**), and slim bottom scrubber + **Mute** circle; main tab displays a calm **"Playing in Picture-in-Picture"** placeholder card with **"Return Video to Tab"** while keeping CEF sized at native PiP resolution.
