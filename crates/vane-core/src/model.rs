@@ -57,6 +57,10 @@ fn default_stage_depth() -> u16 {
     55
 }
 
+fn default_surround_mask() -> u8 {
+    0x3F
+}
+
 fn default_perm_ask() -> String {
     "ask".to_string()
 }
@@ -849,6 +853,10 @@ pub struct AppStateSnapshot {
     pub audio_sub_bass: i8,
     #[serde(default)]
     pub audio_lr_balance: i8,
+    #[serde(default = "default_surround_mask")]
+    pub audio_surround_mask: u8,
+    #[serde(default = "default_true")]
+    pub audio_headphone_mode: bool,
     #[serde(default)]
     pub auto_refresh_secs: u64,
     #[serde(default)]
@@ -979,6 +987,8 @@ impl Default for AppStateSnapshot {
             audio_tweeter_air: 0,
             audio_sub_bass: 0,
             audio_lr_balance: 0,
+            audio_surround_mask: 0x3F,
+            audio_headphone_mode: true,
             auto_refresh_secs: 0,
             wallpaper_last_date: String::new(),
             devtools_dock_bottom: false,

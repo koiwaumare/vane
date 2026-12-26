@@ -250,6 +250,7 @@ struct VaneApp {
     recently_closed_urls: Vec<String>,
     dirty_internal_tabs: BTreeSet<u64>,
     tab_loading_since: HashMap<u64, Instant>,
+    tab_load_retried: BTreeSet<u64>,
     fullscreen_tab: Option<u64>,
     pre_fullscreen_maximized: bool,
     news_fetcher: NewsFetcher,
@@ -686,6 +687,7 @@ impl VaneApp {
             recently_closed_urls: Vec::new(),
             dirty_internal_tabs: BTreeSet::new(),
             tab_loading_since: HashMap::new(),
+            tab_load_retried: BTreeSet::new(),
             fullscreen_tab: None,
             pre_fullscreen_maximized: false,
             news_fetcher,
@@ -859,6 +861,8 @@ impl VaneApp {
             self.state.audio_tweeter_air,
             self.state.audio_sub_bass,
             self.state.audio_lr_balance,
+            self.state.audio_surround_mask,
+            self.state.audio_headphone_mode,
         );
     }
 
@@ -2064,6 +2068,7 @@ impl VaneApp {
         self.engine.close_tab(tab_id);
         self.tab_media.remove(&tab_id);
         self.tab_loading_since.remove(&tab_id);
+        self.tab_load_retried.remove(&tab_id);
         if self.last_media_tab == Some(tab_id) {
             self.last_media_tab = None;
         }
@@ -2246,6 +2251,7 @@ impl VaneApp {
             tab.touch();
             (tab.zoom, tab.is_private, web)
         };
+        self.tab_load_retried.remove(&tab_id);
         if is_web {
             self.tab_loading_since.insert(tab_id, Instant::now());
         } else {
@@ -3153,6 +3159,7 @@ impl VaneApp {
                 }
                 EngineEvent::LoadFinished { tab_id, url } => {
                     self.tab_loading_since.remove(&tab_id);
+                    self.tab_load_retried.remove(&tab_id);
                     let (is_private, page_title) =
                         if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
                             tab.loading = false;
@@ -11505,20 +11512,53 @@ impl VaneApp {
                                     if self.acoustics_stage_tex.is_none() {
                                         self.acoustics_stage_tex = icons::load_stage_3d_texture(win_ctx);
                                     }
-                                    let (map_r, _) = ui.allocate_exact_size(egui::vec2(vis_w, 172.0), egui::Sense::hover());
-                                    icons::draw_speaker_stage_map(
-                                        ui.painter(),
+                                    let (map_r, _) = ui.allocate_exact_size(egui::vec2(vis_w, 186.0), egui::Sense::hover());
+                                    if icons::show_interactive_3d_stage(
+                                        ui,
+                                        win_ctx,
                                         map_r,
                                         self.acoustics_stage_tex.as_ref(),
                                         &self.audio_viz_bands,
-                                        self.state.audio_spatial_width,
-                                        self.state.audio_stage_depth,
+                                        &mut self.state.audio_spatial_width,
+                                        &mut self.state.audio_stage_depth,
                                         self.state.audio_tweeter_air,
                                         self.state.audio_sub_bass,
-                                        self.state.audio_lr_balance,
+                                        &mut self.state.audio_lr_balance,
+                                        &mut self.state.audio_surround_mask,
+                                        self.state.audio_headphone_mode,
                                         self.audio_live_level,
                                         p,
-                                    );
+                                    ) {
+                                        changed_audio = true;
+                                    }
+                                    ui.add_space(6.0);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
+                                        for (bit, lbl) in [(0u8, "FL"), (2, "C"), (1, "FR"), (4, "SL"), (5, "SR"), (3, "SUB")] {
+                                            let on = (self.state.audio_surround_mask & (1u8 << bit)) != 0;
+                                            if widgets::vane_chip_button(ui, win_ctx, lbl, on, p).clicked() {
+                                                self.state.audio_surround_mask ^= 1u8 << bit;
+                                                changed_audio = true;
+                                            }
+                                        }
+                                        ui.add_space(6.0);
+                                        if widgets::vane_chip_button(ui, win_ctx, "Headphones", self.state.audio_headphone_mode, p).clicked() && !self.state.audio_headphone_mode {
+                                            self.state.audio_headphone_mode = true;
+                                            changed_audio = true;
+                                        }
+                                        if widgets::vane_chip_button(ui, win_ctx, "Speakers", !self.state.audio_headphone_mode, p).clicked() && self.state.audio_headphone_mode {
+                                            self.state.audio_headphone_mode = false;
+                                            changed_audio = true;
+                                        }
+                                        if widgets::vane_chip_button(ui, win_ctx, "Reset", false, p).clicked() {
+                                            self.state.audio_surround_mask = 0x3F;
+                                            self.state.audio_spatial_width = 100;
+                                            self.state.audio_stage_depth = 55;
+                                            self.state.audio_lr_balance = 0;
+                                            self.state.audio_headphone_mode = true;
+                                            changed_audio = true;
+                                        }
+                                    });
                                     ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         ui.label(egui::RichText::new(format!("Stage Depth: {}%", self.state.audio_stage_depth)).size(11.6));
@@ -12077,7 +12117,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.4 · Made by koiwaumare",
+                                            "Version 1.6.5 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );
@@ -14125,7 +14165,13 @@ impl VaneApp {
             return;
         }
         if let Some(started) = self.tab_loading_since.get(&focused_id) {
-            if started.elapsed() >= Duration::from_secs(12) {
+            let elapsed = started.elapsed();
+            if elapsed >= Duration::from_secs(7) && self.tab_load_retried.insert(focused_id) {
+                self.tab_loading_since.insert(focused_id, Instant::now());
+                self.reload_tab_fresh(focused_id, frame);
+                return;
+            }
+            if elapsed >= Duration::from_secs(12) {
                 self.state.tabs[idx].loading = false;
                 self.tab_loading_since.remove(&focused_id);
                 return;

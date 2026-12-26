@@ -731,160 +731,297 @@ pub fn load_stage_3d_texture(ctx: &egui::Context) -> Option<egui::TextureHandle>
     Some(ctx.load_texture("vane_stage_3d_bg", img, egui::TextureOptions::LINEAR))
 }
 
-/// Photorealistic 3D Speaker & Vocal Stage Simulator combining the embedded studio
-/// backdrop with real-time 32-band WASAPI FFT reactive subwoofer, vocal spotlight,
-/// and tweeter wavefront overlays.
+/// Boom 3D-style interactive 6-channel virtual surround room over the photorealistic
+/// studio backdrop. Supports:
+/// - Clicking any of the 6 speaker orbs (FL, FR, C/VOCAL, SUB, SL, SR) to toggle ON/OFF
+/// - Dragging C/VOCAL horizontally for L/R Balance & vertically for Stage Depth
+/// - Dragging FL/FR horizontally to widen/narrow the stereo soundstage
+/// Returns `true` when any audio parameter was modified by user interaction.
 #[allow(clippy::too_many_arguments)]
-pub fn draw_speaker_stage_map(
-    painter: &egui::Painter,
+pub fn show_interactive_3d_stage(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
     rect: egui::Rect,
     stage_bg: Option<&egui::TextureHandle>,
     bands: &[f32; 32],
-    width_pct: u16,
-    stage_depth: u16,
+    width_pct: &mut u16,
+    stage_depth: &mut u16,
     tweeter_air: i8,
     sub_bass: i8,
-    lr_balance: i8,
+    lr_balance: &mut i8,
+    surround_mask: &mut u8,
+    headphone_mode: bool,
     live_level: f32,
     p: Palette,
-) {
+) -> bool {
+    let resp = ui.allocate_rect(rect, egui::Sense::click_and_drag());
+    let painter = ui.painter();
+    let drag_id = egui::Id::new("vane_stage_3d_drag_target");
+    let mut changed = false;
+
+    let w = rect.width().max(1.0);
+    let h = rect.height().max(1.0);
+    let cx = rect.center().x;
+
+    let w_t = (*width_pct as f32 / 200.0).clamp(0.0, 1.0);
+    let depth_t = (*stage_depth as f32 / 100.0).clamp(0.0, 1.0);
+    let bal_t = (*lr_balance as f32 / 100.0).clamp(-1.0, 1.0);
+
+    let spk_y = rect.min.y + h * 0.36;
+    let fl_pos = Pos2::new(rect.min.x + w * (0.115 + (1.0 - w_t) * 0.085), spk_y);
+    let fr_pos = Pos2::new(rect.max.x - w * (0.115 + (1.0 - w_t) * 0.085), spk_y);
+    let sub_pos = Pos2::new(cx, rect.min.y + h * 0.56);
+    let voc_pos = Pos2::new(
+        cx + bal_t * (w * 0.19),
+        rect.min.y + h * 0.80 - (depth_t - 0.5) * 26.0,
+    );
+    let sl_pos = Pos2::new(rect.min.x + w * 0.23, rect.max.y - 34.0);
+    let sr_pos = Pos2::new(rect.max.x - w * 0.23, rect.max.y - 34.0);
+
+    let channels: [(u8, Pos2, &str, Color32, f32); 6] = [
+        (0, fl_pos, "FL", Color32::from_rgb(125, 211, 252), 18.0),
+        (1, fr_pos, "FR", Color32::from_rgb(125, 211, 252), 18.0),
+        (2, voc_pos, "VOCAL", Color32::from_rgb(52, 211, 153), 21.0),
+        (3, sub_pos, "SUB", Color32::from_rgb(244, 114, 182), 17.0),
+        (4, sl_pos, "SL", Color32::from_rgb(167, 139, 250), 16.0),
+        (5, sr_pos, "SR", Color32::from_rgb(167, 139, 250), 16.0),
+    ];
+
+    let active_drag: u8 = ctx.data(|d| d.get_temp(drag_id).unwrap_or(0));
+    if resp.drag_started() {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            let hit = if pos.distance(voc_pos) <= 26.0 {
+                1u8
+            } else if pos.distance(fl_pos) <= 24.0 {
+                2u8
+            } else if pos.distance(fr_pos) <= 24.0 {
+                3u8
+            } else {
+                0u8
+            };
+            ctx.data_mut(|d| d.insert_temp(drag_id, hit));
+        }
+    }
+    if resp.dragged() && active_drag != 0 {
+        if let Some(pos) = resp.interact_pointer_pos() {
+            match active_drag {
+                1 => {
+                    let nb = (((pos.x - cx) / (w * 0.19)) * 100.0).round().clamp(-100.0, 100.0) as i8;
+                    let nd = (50.0 + ((rect.min.y + h * 0.80 - pos.y) / 26.0) * 100.0)
+                        .round()
+                        .clamp(0.0, 100.0) as u16;
+                    if nb != *lr_balance || nd != *stage_depth {
+                        *lr_balance = nb;
+                        *stage_depth = nd;
+                        changed = true;
+                    }
+                }
+                2 | 3 => {
+                    let dist = (pos.x - cx).abs();
+                    let t = (1.0 - ((dist / w) - 0.115) / 0.085).clamp(0.0, 1.0);
+                    let nw = (t * 200.0).round().clamp(0.0, 200.0) as u16;
+                    if nw != *width_pct {
+                        *width_pct = nw;
+                        changed = true;
+                    }
+                }
+                _ => {}
+            }
+            ctx.set_cursor_icon(egui::CursorIcon::Grabbing);
+        }
+    }
+    if resp.drag_stopped() {
+        ctx.data_mut(|d| d.remove::<u8>(drag_id));
+    }
+
+    let hover_pos = resp.hover_pos();
+    let mut hovered_bit: Option<u8> = None;
+    if let Some(hp) = hover_pos {
+        for &(bit, pos, _, _, rad) in &channels {
+            if hp.distance(pos) <= rad + 5.0 {
+                hovered_bit = Some(bit);
+                break;
+            }
+        }
+        if hovered_bit.is_some() && active_drag == 0 {
+            ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+        }
+    }
+
+    if resp.clicked() {
+        if let Some(cp) = resp.interact_pointer_pos() {
+            for &(bit, pos, _, _, rad) in &channels {
+                if cp.distance(pos) <= rad + 6.0 {
+                    *surround_mask ^= 1u8 << bit;
+                    changed = true;
+                    break;
+                }
+            }
+        }
+    }
+
+    // Recompute visual positions after any drag mutation
+    let w_t = (*width_pct as f32 / 200.0).clamp(0.0, 1.0);
+    let depth_t = (*stage_depth as f32 / 100.0).clamp(0.0, 1.0);
+    let bal_t = (*lr_balance as f32 / 100.0).clamp(-1.0, 1.0);
+    let fl_pos = Pos2::new(rect.min.x + w * (0.115 + (1.0 - w_t) * 0.085), spk_y);
+    let fr_pos = Pos2::new(rect.max.x - w * (0.115 + (1.0 - w_t) * 0.085), spk_y);
+    let voc_pos = Pos2::new(
+        cx + bal_t * (w * 0.19),
+        rect.min.y + h * 0.80 - (depth_t - 0.5) * 26.0,
+    );
+
     let bg = Color32::from_rgb(0x0D, 0x11, 0x18);
     painter.rect_filled(rect, 12.0, bg);
-
-    // Draw embedded photorealistic 3D studio backdrop clipped cleanly inside rounded card
     if let Some(tex) = stage_bg {
         let uv = egui::Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
         painter.image(tex.id(), rect, uv, Color32::WHITE);
-        // Subtle atmospheric depth vignette scrim for crisp foreground legibility
-        painter.rect_filled(rect, 12.0, Color32::from_rgba_unmultiplied(8, 12, 20, 62));
+        painter.rect_filled(rect, 12.0, Color32::from_rgba_unmultiplied(8, 12, 20, 74));
     }
 
     let bass_e = (bands[0..5].iter().sum::<f32>() / 5.0).max(live_level * 0.6).clamp(0.0, 1.0);
     let mid_e = (bands[8..18].iter().sum::<f32>() / 10.0).max(live_level * 0.5).clamp(0.0, 1.0);
     let high_e = (bands[22..32].iter().sum::<f32>() / 10.0).max(live_level * 0.35).clamp(0.0, 1.0);
 
-    let cx = rect.center().x;
-    let depth_t = (stage_depth as f32 / 100.0).clamp(0.0, 1.0);
-    let w_t = (width_pct as f32 / 200.0).clamp(0.25, 1.0);
-    let bal_t = (lr_balance as f32 / 100.0).clamp(-1.0, 1.0);
-    let l_gain = (1.0 - bal_t.max(0.0)).clamp(0.22, 1.0);
-    let r_gain = (1.0 + bal_t.min(0.0)).clamp(0.22, 1.0);
+    let is_on = |bit: u8| -> bool { (*surround_mask & (1u8 << bit)) != 0 };
+    let l_gain = (1.0 - bal_t.max(0.0)).clamp(0.25, 1.0);
+    let r_gain = (1.0 + bal_t.min(0.0)).clamp(0.25, 1.0);
 
-    // Volumetric overhead vocal spotlight cone (reacts to mid-range energy + stage depth)
-    let voc_x = cx + bal_t * (rect.width() * 0.16);
-    let voc_y = rect.max.y - 26.0 - depth_t * (rect.height() * 0.30);
-    let voc_pos = Pos2::new(voc_x, voc_y);
-    let beam_alpha = (22.0 + mid_e * 52.0).clamp(16.0, 84.0) as u8;
-    let beam_top = Pos2::new(cx, rect.min.y);
-    painter.add(egui::Shape::convex_polygon(
-        vec![
-            beam_top + Vec2::new(-18.0, 0.0),
-            beam_top + Vec2::new(18.0, 0.0),
-            Pos2::new(voc_pos.x + 58.0, voc_pos.y + 18.0),
-            Pos2::new(voc_pos.x - 58.0, voc_pos.y + 18.0),
-        ],
-        Color32::from_rgba_unmultiplied(110, 231, 183, beam_alpha / 3),
-        Stroke::NONE,
-    ));
-
-    // Subwoofer cabinet front-center bass shockwave rings (aligned with studio sub)
-    let sub_pos = Pos2::new(cx, rect.max.y - 46.0);
-    let sub_drive = (1.0 + (sub_bass as f32 * 0.035) + bass_e * 0.72).clamp(0.65, 1.9);
-    for ring_i in 0..3 {
-        let rr = (14.0 + ring_i as f32 * 13.0) * sub_drive;
-        let alpha = ((52.0 - ring_i as f32 * 14.0) * (0.45 + bass_e * 0.9)).clamp(8.0, 120.0) as u8;
-        painter.circle_stroke(
-            sub_pos,
-            rr,
-            Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(244, 114, 182, alpha)),
-        );
+    // Subtle acoustic sound-field tether arcs connecting active surround speakers to center stage
+    let arc_col = Color32::from_rgba_unmultiplied(203, 213, 225, 42);
+    for (bit, pos) in [(0, fl_pos), (1, fr_pos), (3, sub_pos), (4, sl_pos), (5, sr_pos)] {
+        if is_on(bit) {
+            painter.line_segment([pos, voc_pos], Stroke::new(1.0_f32, arc_col));
+        }
     }
-    painter.circle_filled(
-        sub_pos,
-        7.5 + bass_e * 4.5,
-        Color32::from_rgba_unmultiplied(244, 114, 182, (46.0 + bass_e * 95.0) as u8),
-    );
-    painter.circle_stroke(sub_pos, 6.2, Stroke::new(1.3_f32, Color32::from_rgb(249, 168, 212)));
 
-    // Left & Right studio monitor tweeter wavefront arcs (aligned with L/R monitor speakers)
-    let spk_l = Pos2::new(rect.min.x + rect.width() * (0.115 + (1.0 - w_t) * 0.03), rect.min.y + rect.height() * 0.41);
-    let spk_r = Pos2::new(rect.max.x - rect.width() * (0.115 + (1.0 - w_t) * 0.03), rect.min.y + rect.height() * 0.41);
-    let tw_boost = ((0.55 + tweeter_air as f32 * 0.045) + high_e * 0.85).clamp(0.3, 1.7);
-    for (pos, g, dir, lbl) in [(spk_l, l_gain, 1.0_f32, "L"), (spk_r, r_gain, -1.0_f32, "R")] {
-        let glow_a = ((55.0 + high_e * 95.0) * g * tw_boost.min(1.3)).clamp(18.0, 185.0) as u8;
-        painter.circle_filled(pos, 16.0 * g + high_e * 7.0, p.accent.gamma_multiply(0.22 * g));
-        painter.circle_stroke(
-            pos,
-            9.5,
-            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(125, 211, 252, glow_a)),
-        );
-        // Radiating acoustic wavefront arcs toward listener
+    // Layered soft radial vocal spotlight glow (replaces flat harsh green triangle)
+    if is_on(2) {
+        let glow_strength = (0.75 + mid_e * 0.75).clamp(0.6, 1.5);
+        for (rad, a) in [(54.0, 8u8), (40.0, 12u8), (28.0, 16u8), (18.0, 24u8)] {
+            painter.circle_filled(
+                voc_pos,
+                rad * glow_strength,
+                Color32::from_rgba_unmultiplied(52, 211, 153, a),
+            );
+        }
+    }
+
+    // Subwoofer back-wall matte cabinet shockwave rings (cleanly separated above VOCAL)
+    let sub_on = is_on(3);
+    if sub_on {
+        let sub_drive = (1.0 + (sub_bass as f32 * 0.032) + bass_e * 0.65).clamp(0.68, 1.75);
+        for ring_i in 0..3 {
+            let rr = (12.0 + ring_i as f32 * 10.5) * sub_drive;
+            let alpha = ((46.0 - ring_i as f32 * 12.0) * (0.42 + bass_e * 0.85)).clamp(8.0, 110.0) as u8;
+            painter.circle_stroke(
+                sub_pos,
+                rr,
+                Stroke::new(1.15_f32, Color32::from_rgba_unmultiplied(244, 114, 182, alpha)),
+            );
+        }
+    }
+
+    // FL / FR studio monitor tweeter wavefront arcs
+    let tw_boost = ((0.55 + tweeter_air as f32 * 0.04) + high_e * 0.8).clamp(0.35, 1.55);
+    for (bit, pos, g, dir) in [(0u8, fl_pos, l_gain, 1.0_f32), (1u8, fr_pos, r_gain, -1.0_f32)] {
+        if !is_on(bit) {
+            continue;
+        }
+        painter.circle_filled(pos, 15.0 * g + high_e * 6.0, p.accent.gamma_multiply(0.20 * g));
         for wi in 1..=3 {
-            let rad = 16.0 + wi as f32 * 13.0 * tw_boost.clamp(0.7, 1.25);
-            let wa = ((75.0 - wi as f32 * 18.0) * g * (0.4 + high_e * 0.9)).clamp(10.0, 130.0) as u8;
+            let rad = 14.0 + wi as f32 * 11.0 * tw_boost.clamp(0.7, 1.2);
+            let wa = ((68.0 - wi as f32 * 16.0) * g * (0.4 + high_e * 0.9)).clamp(10.0, 120.0) as u8;
             let pts: Vec<Pos2> = (0..=14)
                 .map(|k| {
-                    let ang = -0.62 + (k as f32 / 14.0) * 1.24;
+                    let ang = -0.58 + (k as f32 / 14.0) * 1.16;
                     Pos2::new(pos.x + dir * ang.cos() * rad, pos.y + ang.sin() * rad)
                 })
                 .collect();
             painter.add(egui::Shape::line(
                 pts,
-                Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(125, 211, 252, wa)),
+                Stroke::new(1.15_f32, Color32::from_rgba_unmultiplied(125, 211, 252, wa)),
             ));
         }
+    }
+
+    // Render all 6 interactive speaker orbs cleanly (non-overlapping)
+    let draw_channels: [(u8, Pos2, &str, Color32, f32); 6] = [
+        (0, fl_pos, "FL", Color32::from_rgb(125, 211, 252), 9.0),
+        (1, fr_pos, "FR", Color32::from_rgb(125, 211, 252), 9.0),
+        (3, sub_pos, "SUB", Color32::from_rgb(244, 114, 182), 8.5),
+        (4, sl_pos, "SL", Color32::from_rgb(167, 139, 250), 8.0),
+        (5, sr_pos, "SR", Color32::from_rgb(167, 139, 250), 8.0),
+        (2, voc_pos, "VOCAL", Color32::from_rgb(52, 211, 153), 10.0),
+    ];
+    for &(bit, pos, lbl, col, rad) in &draw_channels {
+        let on = is_on(bit);
+        let hov = hovered_bit == Some(bit);
+        if hov {
+            painter.circle_stroke(pos, rad + 6.5, Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 145)));
+        }
+        if on {
+            painter.circle_filled(pos, rad - 1.5, col.gamma_multiply(0.35));
+            painter.circle_filled(pos, (rad * 0.48).max(3.5), col);
+            painter.circle_stroke(pos, rad, Stroke::new(1.4_f32, col));
+        } else {
+            painter.circle_filled(pos, rad, Color32::from_rgba_unmultiplied(15, 23, 42, 185));
+            painter.circle_stroke(pos, rad, Stroke::new(1.1_f32, Color32::from_rgba_unmultiplied(148, 163, 184, 130)));
+            let d = rad * 0.55;
+            painter.line_segment(
+                [Pos2::new(pos.x - d, pos.y - d), Pos2::new(pos.x + d, pos.y + d)],
+                Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(248, 113, 113, 190)),
+            );
+        }
+        let lbl_dy = if bit == 3 { -(rad + 9.0) } else if bit == 0 || bit == 1 { -(rad + 9.0) } else { rad + 9.5 };
         painter.text(
-            pos + Vec2::new(0.0, -16.0),
+            pos + Vec2::new(0.0, lbl_dy),
             egui::Align2::CENTER_CENTER,
             lbl,
-            egui::FontId::proportional(9.5),
-            Color32::from_rgb(224, 242, 254),
+            egui::FontId::proportional(8.8),
+            if on { Color32::from_rgb(241, 245, 249) } else { Color32::from_rgb(148, 163, 184) },
         );
     }
 
-    // Vocal / Singer stage focal node with soft emerald halo
-    let voc_rad = 12.0 + mid_e * 11.0;
-    painter.circle_filled(
-        voc_pos,
-        voc_rad + 9.0,
-        Color32::from_rgba_unmultiplied(52, 211, 153, (32.0 + mid_e * 78.0) as u8),
-    );
-    painter.circle_filled(voc_pos, 5.8, Color32::from_rgb(52, 211, 153));
-    painter.circle_stroke(voc_pos, 8.2, Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(167, 243, 208, 175)));
-    painter.text(
-        voc_pos + Vec2::new(0.0, 15.0),
-        egui::Align2::CENTER_CENTER,
-        "VOCAL",
-        egui::FontId::proportional(8.8),
-        Color32::from_rgb(209, 250, 229),
-    );
-
-    // Subtle crisp glass rim border + audiophile corner HUD tags
+    // Crisp rim border + top HUD badges + bottom hint
     painter.rect_stroke(
         rect,
         12.0,
         Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(226, 232, 240, 48)),
         egui::StrokeKind::Inside,
     );
-    let badge_l = egui::Rect::from_min_size(Pos2::new(rect.min.x + 10.0, rect.min.y + 8.0), Vec2::new(104.0, 18.0));
-    painter.rect_filled(badge_l, 9.0, Color32::from_rgba_unmultiplied(15, 23, 42, 168));
+    let mode_lbl = if headphone_mode { "3D STAGE · HRTF" } else { "3D STAGE · SPEAKERS" };
+    let badge_l = egui::Rect::from_min_size(Pos2::new(rect.min.x + 10.0, rect.min.y + 8.0), Vec2::new(124.0, 18.0));
+    painter.rect_filled(badge_l, 9.0, Color32::from_rgba_unmultiplied(15, 23, 42, 178));
     painter.text(
         badge_l.center(),
         egui::Align2::CENTER_CENTER,
-        "3D STAGE · HRTF",
-        egui::FontId::proportional(8.8),
+        mode_lbl,
+        egui::FontId::proportional(8.6),
         Color32::from_rgb(226, 232, 240),
     );
-    let hud_r_txt = format!("W:{width_pct}%  D:{stage_depth}%");
-    let badge_r = egui::Rect::from_min_size(Pos2::new(rect.max.x - 104.0, rect.min.y + 8.0), Vec2::new(94.0, 18.0));
-    painter.rect_filled(badge_r, 9.0, Color32::from_rgba_unmultiplied(15, 23, 42, 168));
+    let ch_cnt = (*surround_mask & 0x3F).count_ones();
+    let hud_r_txt = format!("W:{}% D:{}% · {}/6 CH", *width_pct, *stage_depth, ch_cnt);
+    let badge_r = egui::Rect::from_min_size(Pos2::new(rect.max.x - 134.0, rect.min.y + 8.0), Vec2::new(124.0, 18.0));
+    painter.rect_filled(badge_r, 9.0, Color32::from_rgba_unmultiplied(15, 23, 42, 178));
     painter.text(
         badge_r.center(),
         egui::Align2::CENTER_CENTER,
         hud_r_txt,
-        egui::FontId::proportional(8.8),
+        egui::FontId::proportional(8.6),
         Color32::from_rgb(186, 230, 253),
     );
+    let hint_r = egui::Rect::from_center_size(Pos2::new(cx, rect.max.y - 10.5), Vec2::new(236.0, 16.0));
+    painter.rect_filled(hint_r, 8.0, Color32::from_rgba_unmultiplied(15, 23, 42, 152));
+    painter.text(
+        hint_r.center(),
+        egui::Align2::CENTER_CENTER,
+        "Drag L/R or Vocal · Click any speaker to toggle",
+        egui::FontId::proportional(8.4),
+        Color32::from_rgba_unmultiplied(203, 213, 225, 220),
+    );
+
+    changed
 }
 
 pub fn draw_settings_icon(painter: &egui::Painter, c: Pos2, kind: SettingsIcon, color: Color32) {

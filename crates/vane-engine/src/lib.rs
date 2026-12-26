@@ -910,7 +910,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   // vEngine Acoustics: 10-band EQ + 400% Preamp + 3-Way Active Speaker Crossover (Subwoofer / HRTF Binaural Vocal Stage / Tweeter Air) + Natural Damped Early-Reflection Convolver + Mastering Limiter
   const SONIC_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   let vaneAudioCtx = null;
-  let vaneAudioCfg = { boost: 100, mode: 'off', eq: [0,0,0,0,0,0,0,0,0,0], width: 100, ambience: 0, stageDepth: 55, tweeterAir: 0, subBass: 0, lrBalance: 0 };
+  let vaneAudioCfg = { boost: 100, mode: 'off', eq: [0,0,0,0,0,0,0,0,0,0], width: 100, ambience: 0, stageDepth: 55, tweeterAir: 0, subBass: 0, lrBalance: 0, surroundMask: 63, headphoneMode: true };
   let vaneSonicAnalyser = null;
   const vaneImpulseCache = {};
   const vaneNodeMap = new WeakMap();
@@ -1046,7 +1046,18 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       const sideLp = vaneAudioCtx.createBiquadFilter(); sideLp.type = 'highshelf'; sideLp.frequency.value = 4200; sideLp.gain.value = 1.5;
       const spkL = makePanner(vaneAudioCtx, -1.65, 0.05, -0.95);
       const spkR = makePanner(vaneAudioCtx, 1.65, 0.05, -0.95);
+      const flGain = vaneAudioCtx.createGain(); flGain.gain.value = 1.0;
+      const frGain = vaneAudioCtx.createGain(); frGain.gain.value = 1.0;
       const spkGain = vaneAudioCtx.createGain(); spkGain.gain.value = 0.92;
+
+      // Dedicated Rear Surround Panners (SL / SR) with realistic room delay (14ms / 19ms)
+      const rearDelayL = vaneAudioCtx.createDelay(0.08); rearDelayL.delayTime.value = 0.014;
+      const rearDelayR = vaneAudioCtx.createDelay(0.08); rearDelayR.delayTime.value = 0.019;
+      const rearFilter = vaneAudioCtx.createBiquadFilter(); rearFilter.type = 'bandpass'; rearFilter.frequency.value = 1400; rearFilter.Q.value = 0.5;
+      const rearL = makePanner(vaneAudioCtx, -1.55, 0.10, 1.15);
+      const rearR = makePanner(vaneAudioCtx, 1.55, 0.10, 1.15);
+      const slGain = vaneAudioCtx.createGain(); slGain.gain.value = 0.62;
+      const srGain = vaneAudioCtx.createGain(); srGain.gain.value = 0.62;
 
       // Subtle Haas cross-feed early reflection wideners
       const delayL = vaneAudioCtx.createDelay(0.05); delayL.delayTime.value = 0.011;
@@ -1095,7 +1106,15 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       split.connect(sideL, 0); split.connect(sideR, 1);
       sideL.connect(sideHp); sideR.connect(sideHp); sideHp.connect(sideLp);
       sideLp.connect(spkL); sideLp.connect(spkR);
-      spkL.connect(spkGain); spkR.connect(spkGain); spkGain.connect(stageGain);
+      spkL.connect(flGain); flGain.connect(spkGain);
+      spkR.connect(frGain); frGain.connect(spkGain);
+      spkGain.connect(stageGain);
+
+      // Rear Surround bus (SL / SR)
+      split.connect(rearDelayL, 0); split.connect(rearDelayR, 1);
+      rearDelayL.connect(rearL); rearDelayR.connect(rearR);
+      rearL.connect(slGain); slGain.connect(stageGain);
+      rearR.connect(srGain); srGain.connect(stageGain);
 
       // Subtle Haas cross-feed on stage mode
       split.connect(delayL, 0); split.connect(delayR, 1);
@@ -1115,7 +1134,8 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
 
       const chain = {
         gain, bands, tweeterShelf, subGain, dryGain, stageGain,
-        midPresence, vocalPanner, vocalGain, spkL, spkR, spkGain,
+        midPresence, vocalPanner, vocalGain, spkL, spkR, flGain, frGain, spkGain,
+        rearL, rearR, slGain, srGain, rearFilter,
         haasWet, conv, ambWet, balance, makeup, limiter, lastMode: ''
       };
       vaneNodeMap.set(el, chain);
@@ -1144,12 +1164,24 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     const tweeterAir = Math.max(-12, Math.min(12, Number(vaneAudioCfg.tweeterAir ?? 0)));
     const subBass = Math.max(-12, Math.min(12, Number(vaneAudioCfg.subBass ?? 0)));
     const lrBal = Math.max(-100, Math.min(100, Number(vaneAudioCfg.lrBalance ?? 0)));
-    const isFlat = boost === 100 && mode === 'off' && widthPct === 100 && ambPct === 0 && tweeterAir === 0 && subBass === 0 && lrBal === 0;
+    const surroundMask = Number.isFinite(Number(vaneAudioCfg.surroundMask)) ? (Number(vaneAudioCfg.surroundMask) & 63) : 63;
+    const headphoneMode = vaneAudioCfg.headphoneMode !== false;
+    const chFL = (surroundMask & 1) !== 0 ? 1.0 : 0.0;
+    const chFR = (surroundMask & 2) !== 0 ? 1.0 : 0.0;
+    const chC  = (surroundMask & 4) !== 0 ? 1.0 : 0.0;
+    const chSUB = (surroundMask & 8) !== 0 ? 1.0 : 0.0;
+    const chSL = (surroundMask & 16) !== 0 ? 1.0 : 0.0;
+    const chSR = (surroundMask & 32) !== 0 ? 1.0 : 0.0;
+    const isFlat = boost === 100 && mode === 'off' && widthPct === 100 && ambPct === 0 && tweeterAir === 0 && subBass === 0 && lrBal === 0 && surroundMask === 63;
     if(isFlat && !vaneNodeMap.has(el)) return;
     const chain = ensureAudioChain(el);
     if(!chain || !vaneAudioCtx) return;
     resumeAudioCtx();
     const now = vaneAudioCtx.currentTime;
+    const pModel = headphoneMode ? 'HRTF' : 'equalpower';
+    [chain.vocalPanner, chain.spkL, chain.spkR, chain.rearL, chain.rearR].forEach(function(pn){
+      try { if(pn && pn.panningModel !== pModel) pn.panningModel = pModel; } catch(_){}
+    });
     chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.025);
     const eqVals = (mode === 'custom' && customEq) ? customEq : presetEqFor(mode);
     chain.bands.forEach(function(b, i){
@@ -1167,16 +1199,27 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
 
     const wScale = Math.max(0.4, widthPct / 100.0);
     const zDepth = -0.65 - (stageDepth / 100.0) * 2.15;
-    setPannerPos(chain.vocalPanner, 0, 0.16, zDepth, now);
+    const vX = (lrBal / 100.0) * 0.9;
+    setPannerPos(chain.vocalPanner, vX, 0.16, zDepth, now);
     setPannerPos(chain.spkL, -1.35 * wScale, 0.06, -0.75 - (stageDepth / 100.0) * 0.85, now);
     setPannerPos(chain.spkR, 1.35 * wScale, 0.06, -0.75 - (stageDepth / 100.0) * 0.85, now);
+    setPannerPos(chain.rearL, -1.55 * wScale, 0.10, 1.15, now);
+    setPannerPos(chain.rearR, 1.55 * wScale, 0.10, 1.15, now);
+
+    // Individual 6-channel virtual surround speaker gains
+    chain.flGain.gain.setTargetAtTime(chFL, now, 0.03);
+    chain.frGain.gain.setTargetAtTime(chFR, now, 0.03);
+    chain.vocalGain.gain.setTargetAtTime(0.88 * chC, now, 0.03);
+    const rearLevel = (mode === 'live_stage' || mode === 'concert_hall') ? 0.56 : (mode === 'dolby_cinema' ? 0.48 : 0.30);
+    chain.slGain.gain.setTargetAtTime(rearLevel * chSL, now, 0.035);
+    chain.srGain.gain.setTargetAtTime(rearLevel * chSR, now, 0.035);
 
     // Sub driver gain (linear dB + mode contour)
     const subExtra = mode === 'bass_boost' ? 4.5 : mode === 'dolby_cinema' ? 2.5 : mode === 'live_stage' ? 1.5 : 0.0;
-    const subLin = (subBass === 0 && subExtra === 0 && mode === 'off') ? 0.0 : Math.pow(10, (subBass + subExtra) / 20.0) * 0.42;
+    const subLin = ((subBass === 0 && subExtra === 0 && mode === 'off') || chSUB === 0) ? 0.0 : Math.pow(10, (subBass + subExtra) / 20.0) * 0.42;
     chain.subGain.gain.setTargetAtTime(subLin, now, 0.04);
 
-    let dryW = 1.0, stgW = 0.0, wet = 0.0, amb = ambPct / 100.0 * 0.48, mk = 1.04, vocPres = 0.0;
+    let dryW = surroundMask !== 63 ? 0.18 : 1.0, stgW = surroundMask !== 63 ? 0.92 : 0.0, wet = 0.0, amb = ambPct / 100.0 * 0.48, mk = 1.04, vocPres = 0.0;
     chain.limiter.threshold.setTargetAtTime(-3.0, now, 0.05);
     if(mode === 'dolby_cinema'){ dryW = 0.45; stgW = 0.95; wet = 0.34; amb = Math.max(amb, 0.24); mk = 1.34; vocPres = 2.0; }
     else if(mode === 'concert_hall'){ dryW = 0.38; stgW = 1.05; wet = 0.42; amb = Math.max(amb, 0.44); mk = 1.40; vocPres = 2.2; }
@@ -1212,7 +1255,9 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
         stageDepth: Number(obj.stageDepth ?? 55),
         tweeterAir: Number(obj.tweeterAir ?? 0),
         subBass: Number(obj.subBass ?? 0),
-        lrBalance: Number(obj.lrBalance ?? 0)
+        lrBalance: Number(obj.lrBalance ?? 0),
+        surroundMask: Number.isFinite(Number(obj.surroundMask)) ? (Number(obj.surroundMask) & 63) : 63,
+        headphoneMode: obj.headphoneMode !== false
       };
       resumeAudioCtx();
       document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
@@ -1908,6 +1953,7 @@ pub struct VaneEngine {
     staging_dir: PathBuf,
     active_staging_dir: PathBuf,
     cdp_port: u16,
+    cdp_port_plain: u16,
     devtools_hwnd: Option<isize>,
     devtools_clipper_hwnd: Option<isize>,
     devtools_tab_id: Option<u64>,
@@ -2086,17 +2132,25 @@ impl VaneEngine {
         let (tx, rx) = mpsc::channel();
         let data_dir = workspace_root.join("profiles").join("webview2");
         let staging_dir = workspace_root.join("profiles").join("active-extensions");
-        let cdp_port = std::net::TcpListener::bind("127.0.0.1:0")
-            .and_then(|l| l.local_addr())
+        let l1 = std::net::TcpListener::bind("127.0.0.1:0").ok();
+        let l2 = std::net::TcpListener::bind("127.0.0.1:0").ok();
+        let cdp_port = l1
+            .as_ref()
+            .and_then(|l| l.local_addr().ok())
             .map(|a| a.port())
             .unwrap_or(9229);
+        let cdp_port_plain = l2
+            .as_ref()
+            .and_then(|l| l.local_addr().ok())
+            .map(|a| a.port())
+            .unwrap_or(9230);
+        drop((l1, l2));
         let mut chromium_args = format!(
             "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess,AudioServiceSandbox \
 --enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication,ApplicationAudioCaptureWin \
 --enable-gpu-rasterization --enable-zero-copy --enable-quic \
 --enable-accelerated-video-decode --disable-background-timer-throttling \
---autoplay-policy=no-user-gesture-required \
---remote-debugging-port={cdp_port} --remote-allow-origins=*"
+--autoplay-policy=no-user-gesture-required"
         );
         if let Some(tpl) = dns_provider.doh_template() {
             chromium_args.push_str(&format!(
@@ -2117,6 +2171,7 @@ impl VaneEngine {
             active_staging_dir: staging_dir.clone(),
             staging_dir,
             cdp_port,
+            cdp_port_plain,
             devtools_hwnd: None,
             devtools_clipper_hwnd: None,
             devtools_tab_id: None,
@@ -2218,7 +2273,10 @@ impl VaneEngine {
                 }
                 Err(_) => 0,
             };
-        let use_ext = enabled_count > 0;
+        let is_internal = is_vane_url(url) || url == "about:blank";
+        // Isolate internal vane:// pages onto context_plain so extension-injected
+        // contexts never interfere with NavigateToString -> Navigate transitions.
+        let use_ext = !is_internal && enabled_count > 0;
         let ctx_kind: u8 = if is_private {
             2
         } else if use_ext {
@@ -2254,7 +2312,6 @@ impl VaneEngine {
             WebViewBuilder::new_with_web_context(&mut self.context_plain)
         };
 
-        let is_internal = is_vane_url(url) || url == "about:blank";
         let mut builder = if is_internal {
             let (title, html) = build_internal_page_html(url, internal_data);
             self.internal_tabs.insert(tab_id);
@@ -2607,8 +2664,21 @@ impl VaneEngine {
 
         #[cfg(target_os = "windows")]
         {
+            let browser_args = if is_private {
+                self.chromium_args.clone()
+            } else if use_ext {
+                format!(
+                    "{} --remote-debugging-port={} --remote-allow-origins=*",
+                    self.chromium_args, self.cdp_port
+                )
+            } else {
+                format!(
+                    "{} --remote-debugging-port={} --remote-allow-origins=*",
+                    self.chromium_args, self.cdp_port_plain
+                )
+            };
             builder = builder
-                .with_additional_browser_args(&self.chromium_args)
+                .with_additional_browser_args(&browser_args)
                 .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
                 .with_theme(if internal_data.dark_mode {
                     Theme::Dark
@@ -2657,8 +2727,25 @@ impl VaneEngine {
         zoom: f64,
         is_private: bool,
     ) -> Result<(), String> {
+        let was_internal = self.internal_tabs.contains(&tab_id);
+        let target_internal = is_vane_url(url) || url == "about:blank";
+        if was_internal != target_internal {
+            // Recreate the WebView instead of calling ICoreWebView2::Navigate on a
+            // NavigateToString (data:text/html) WebView, which can stall in WebView2.
+            return self.open_tab(
+                tab_id,
+                url,
+                parent,
+                rect,
+                extensions,
+                shield,
+                internal_data,
+                zoom,
+                is_private,
+            );
+        }
         if let Some(view) = self.views.get(&tab_id) {
-            if is_vane_url(url) || url == "about:blank" {
+            if target_internal {
                 let (title, html) = build_internal_page_html(url, internal_data);
                 self.internal_tabs.insert(tab_id);
                 let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
@@ -2717,19 +2804,22 @@ impl VaneEngine {
         is_private: bool,
     ) -> Result<(), String> {
         let enabled_count = extensions.iter().filter(|e| e.enabled && e.path.exists()).count();
+        let target_internal = is_vane_url(url) || url == "about:blank";
+        let was_internal = self.internal_tabs.contains(&tab_id);
         let desired_kind: u8 = if is_private {
             2
-        } else if enabled_count > 0 {
+        } else if !target_internal && enabled_count > 0 {
             1
         } else {
             0
         };
-        // Avoid tearing down the WebView HWND unless extension WebContext actually changed
-        if self.view_context_kind.get(&tab_id).copied() == Some(desired_kind)
+        // Avoid tearing down the WebView HWND unless internal/web or extension WebContext changed
+        if was_internal == target_internal
+            && self.view_context_kind.get(&tab_id).copied() == Some(desired_kind)
             && self.views.contains_key(&tab_id)
         {
             if let Some(view) = self.views.get(&tab_id) {
-                if is_vane_url(url) || url == "about:blank" {
+                if target_internal {
                     let (title, html) = build_internal_page_html(url, internal_data);
                     self.internal_tabs.insert(tab_id);
                     let _ = view.load_html(&html);
@@ -2820,7 +2910,7 @@ impl VaneEngine {
     }
 
     pub fn set_sonic_all(&self, boost_pct: u16, mode_id: &str, eq: &[f32; 10], width: u16, ambience: u16) {
-        self.set_sonic_stage(boost_pct, mode_id, eq, width, ambience, 55, 0, 0, 0);
+        self.set_sonic_stage(boost_pct, mode_id, eq, width, ambience, 55, 0, 0, 0, 0x3F, true);
     }
 
     #[allow(clippy::too_many_arguments)]
@@ -2835,6 +2925,8 @@ impl VaneEngine {
         tweeter_air: i8,
         sub_bass: i8,
         lr_balance: i8,
+        surround_mask: u8,
+        headphone_mode: bool,
     ) {
         let payload = serde_json::json!({
             "boost": boost_pct.clamp(100, 400),
@@ -2846,6 +2938,8 @@ impl VaneEngine {
             "tweeterAir": tweeter_air.clamp(-12, 12),
             "subBass": sub_bass.clamp(-12, 12),
             "lrBalance": lr_balance.clamp(-100, 100),
+            "surroundMask": surround_mask & 0x3F,
+            "headphoneMode": headphone_mode,
         });
         let script = format!("if(window.__vaneSetSonic)window.__vaneSetSonic({payload});");
         for view in self.views.values() {
