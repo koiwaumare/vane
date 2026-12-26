@@ -663,6 +663,19 @@ impl VaneApp {
         engine.sync_extensions(&extensions);
         engine.set_download_dir(effective_download_dir(&state.download_dir));
         engine.set_ask_download_location(state.ask_download_location);
+        engine.set_sonic_stage(
+            state.audio_boost_pct,
+            state.audio_spatial_mode.id(),
+            &state.audio_eq_bands,
+            state.audio_spatial_width,
+            state.audio_ambience,
+            state.audio_stage_depth,
+            state.audio_tweeter_air,
+            state.audio_sub_bass,
+            state.audio_lr_balance,
+            state.audio_surround_mask,
+            state.audio_headphone_mode,
+        );
 
         let webview2_version =
             webview2_runtime_version().unwrap_or_else(|e| format!("Unavailable ({e})"));
@@ -998,6 +1011,38 @@ impl VaneApp {
         );
         if let Some(ref cef) = self.cef_osr {
             cef.update_dsp_config(cef_bridge::build_dsp_config_from_state(&self.state));
+        }
+    }
+
+    fn sync_sonic_tab(&self, tab_id: u64) {
+        self.engine.set_sonic_stage_tab(
+            tab_id,
+            self.state.audio_boost_pct,
+            self.state.audio_spatial_mode.id(),
+            &self.state.audio_eq_bands,
+            self.state.audio_spatial_width,
+            self.state.audio_ambience,
+            self.state.audio_stage_depth,
+            self.state.audio_tweeter_air,
+            self.state.audio_sub_bass,
+            self.state.audio_lr_balance,
+            self.state.audio_surround_mask,
+            self.state.audio_headphone_mode,
+        );
+        if let Some(ref cef) = self.cef_osr {
+            cef.update_dsp_config(cef_bridge::build_dsp_config_from_state(&self.state));
+        }
+    }
+
+    fn maybe_trigger_auto_pip(&mut self, prev_id: u64, next_id: u64) {
+        if prev_id != next_id && self.state.auto_pip_on_switch {
+            let enter = self
+                .tab_media
+                .get(&prev_id)
+                .is_some_and(|m| m.playing && m.has_video && !m.in_pip);
+            if enter {
+                self.media_enter_pip(prev_id);
+            }
         }
     }
 
@@ -2806,6 +2851,8 @@ impl VaneApp {
         self.state.tabs.push(tab);
         self.auto_group_tab_by_rules(id);
         if focus {
+            let prev_id = self.focused_tab_id();
+            self.maybe_trigger_auto_pip(prev_id, id);
             // Opening a new tab ALWAYS shows that new tab full-width, keeping any existing split pair intact!
             self.state.split_view.enabled = false;
             self.state.split_view.secondary_tab_id = None;
@@ -2895,15 +2942,7 @@ impl VaneApp {
 
     fn switch_to_tab(&mut self, id: u64) {
         let prev_id = self.focused_tab_id();
-        if prev_id != id && self.state.auto_pip_on_switch {
-            let enter = self
-                .tab_media
-                .get(&prev_id)
-                .is_some_and(|m| m.playing && m.has_video && !m.in_pip);
-            if enter {
-                self.media_enter_pip(prev_id);
-            }
-        }
+        self.maybe_trigger_auto_pip(prev_id, id);
         if prev_id != id {
             let exit = self.tab_media.get(&id).is_some_and(|m| m.in_pip)
                 || self.pip_tab_id == Some(id);
@@ -3657,11 +3696,8 @@ impl VaneApp {
             self.persist();
         } else if let Some(pct_str) = cmd.strip_prefix("audio_boost:") {
             if let Ok(pct) = pct_str.parse::<u16>() {
-                self.state.audio_boost_pct = pct.clamp(100, 300);
-                self.engine.set_audio_enhance_all(
-                    self.state.audio_boost_pct,
-                    self.state.audio_spatial_mode.id(),
-                );
+                self.state.audio_boost_pct = pct.clamp(100, 400);
+                self.sync_sonic_all();
                 self.refresh_open_internal_tabs();
                 self.persist();
             }
@@ -3671,13 +3707,7 @@ impl VaneApp {
                 if let Some(preset) = mode.preset_eq_bands() {
                     self.state.audio_eq_bands = preset;
                 }
-                self.engine.set_sonic_all(
-                    self.state.audio_boost_pct,
-                    mode.id(),
-                    &self.state.audio_eq_bands,
-                    self.state.audio_spatial_width,
-                    self.state.audio_ambience,
-                );
+                self.sync_sonic_all();
                 self.refresh_open_internal_tabs();
                 self.persist();
             }
@@ -4378,28 +4408,12 @@ impl VaneApp {
                     if !is_private {
                         self.record_history(&url, page_title.as_deref());
                     }
-                    if self.state.audio_boost_pct != 100
-                        || self.state.audio_spatial_mode != AudioSpatialMode::Off
-                    {
-                        self.engine.set_audio_enhance(
-                            tab_id,
-                            self.state.audio_boost_pct,
-                            self.state.audio_spatial_mode.id(),
-                        );
-                    }
+                    self.sync_sonic_tab(tab_id);
                 }
                 EngineEvent::MediaStateChanged { tab_id, media } => {
                     if media.playing || media.active {
                         self.last_media_tab = Some(tab_id);
-                        if self.state.audio_boost_pct != 100
-                            || self.state.audio_spatial_mode != AudioSpatialMode::Off
-                        {
-                            self.engine.set_audio_enhance(
-                                tab_id,
-                                self.state.audio_boost_pct,
-                                self.state.audio_spatial_mode.id(),
-                            );
-                        }
+                        self.sync_sonic_tab(tab_id);
                     }
                     self.tab_media.insert(tab_id, media);
                 }
@@ -14084,7 +14098,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.18 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.19 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),

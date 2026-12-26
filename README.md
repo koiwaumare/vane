@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.19)
+
+- **Working Auto-PiP & Manual PiP on Stable WebView2:** Invokes `requestPictureInPicture()` with real Blink user activation (`ICoreWebView2::CallDevToolsProtocolMethod("Runtime.evaluate", { userGesture: true })`), enables `AutoPictureInPictureForVideoPlayback` + `mediaSession` handler, triggers Auto-PiP on both tab switching and opening new tabs, and keeps PiP source WebViews active offscreen (`-32000, -32000`) so PiP never aborts or freezes.
+- **Fixed Vane Acoustics Studio DSP:** Syncs all 11 sonic parameters across startup, `LoadFinished`, `MediaStateChanged`, and new tabs (`window.__vaneInitialSonic`), wakes `AudioContext` via user gesture, fixes M/S stereo width polarity inversion (`sideInv`), splits binaural ITD crossfeed into dual `cfLpL`/`cfLpR` lowpass filters, honors custom 10-band EQ in `isFlat`, guards cross-origin media elements (`canAttachMediaEl`), and aligns WebView2 preset EQ curves with `AudioSpatialMode::preset_eq_bands()`.
+
 ## Highlights (v1.6.18)
 
 - **Stable WebView2 Default + Opt-In Experimental `vEngine` (CEF 158 + `VaneSDK v0.5.0`):** Defaults to **Stable (WebView2)** for full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and rock-solid performance — while keeping the entire `vEngine` CEF 158 OSR + `VaneSDK v0.5.0` stack compiled, preserved, and selectable anytime in **Settings → Tabs & Performance → Browser Engine Backend**.

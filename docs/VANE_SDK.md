@@ -2,6 +2,11 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.19` (`VaneSDK v0.5.0`)** fixes **Auto-PiP** and **Vane Acoustics** on Stable WebView2:
+- **User-Gesture CDP Execution (`eval_with_user_gesture`):** Uses `ICoreWebView2::CallDevToolsProtocolMethod("Runtime.evaluate", { userGesture: true })` so sidebar/tab-switch PiP requests (`requestPictureInPicture()`) and `AudioContext::resume()` always execute with real Blink transient user activation.
+- **Offscreen PiP Keep-Alive & Auto-PiP on New Tab:** Keeps hidden WebViews active offscreen (`-32000, -32000`) during PiP entry grace and active PiP playback, enables `AutoPictureInPictureForVideoPlayback` + `mediaSession` `enterpictureinpicture` handler, and triggers Auto-PiP on both `switch_to_tab` and `open_new_tab_with_privacy`.
+- **Full Vane Acoustics DSP Parity:** Persists and syncs all 11 sonic parameters across startup, `LoadFinished`, `MediaStateChanged`, and new tabs (`window.__vaneInitialSonic`), fixes M/S stereo width polarity inversion (`sideInv`), splits binaural ITD crossfeed into dual `cfLpL`/`cfLpR` lowpass filters, checks `hasCustomEq` in `isFlat`, guards cross-origin media elements (`canAttachMediaEl`), and aligns preset EQ curves with `AudioSpatialMode::preset_eq_bands()`.
+
 **`v1.6.18` (`VaneSDK v0.5.0`)** sets **Stable WebView2** as the default runtime for full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and crisp ClearType DPI — while **preserving 100% of experimental `vEngine` CEF 158 OSR + `VaneSDK v0.5.0` intact** as an opt-in backend in Settings (**Tabs & Performance → Browser Engine Backend**). Both **`VaneShield` 3-layer YouTube ad-blocking** (`youtube_adblock_init_script_for_webview`) and **`Vane Veil` private-only region/proxy spoofing** run seamlessly on Stable WebView2 too.
 
 **`v1.6.17` (`VaneSDK v0.5.0`)** redesigns **Vane Picture-in-Picture (PiP)** for pure video-only rendering:

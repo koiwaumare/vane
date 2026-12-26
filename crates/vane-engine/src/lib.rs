@@ -856,6 +856,76 @@ fn to_wry_rect(rect: ContentRect) -> Rect {
     }
 }
 
+/// Evaluates JS inside WebView2 with genuine Blink transient user activation
+/// (`userGesture: true`) via `ICoreWebView2::CallDevToolsProtocolMethod`.
+/// Required for `requestPictureInPicture()` and `AudioContext::resume()` invoked from Rust UI.
+#[cfg(target_os = "windows")]
+fn eval_with_user_gesture(view: &WebView, expression: &str) -> bool {
+    use webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2CallDevToolsProtocolMethodCompletedHandler;
+    use windows_core::PCWSTR;
+
+    let params = serde_json::json!({
+        "expression": expression,
+        "userGesture": true,
+        "awaitPromise": false,
+        "returnByValue": false,
+    })
+    .to_string();
+    let method_w: Vec<u16> = "Runtime.evaluate\0".encode_utf16().collect();
+    let params_w: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
+    unsafe {
+        let Ok(core) = view.controller().CoreWebView2() else {
+            return false;
+        };
+        core.CallDevToolsProtocolMethod(
+            PCWSTR(method_w.as_ptr()),
+            PCWSTR(params_w.as_ptr()),
+            Option::<&ICoreWebView2CallDevToolsProtocolMethodCompletedHandler>::None,
+        )
+        .is_ok()
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn eval_with_user_gesture(_view: &WebView, _expression: &str) -> bool {
+    false
+}
+
+fn eval_js_gesture_or_fallback(view: &WebView, expression: &str) {
+    if !eval_with_user_gesture(view, expression) {
+        let _ = view.evaluate_script(expression);
+    }
+}
+
+fn build_sonic_payload_json(
+    boost_pct: u16,
+    mode_id: &str,
+    eq: &[f32; 10],
+    width: u16,
+    ambience: u16,
+    stage_depth: u16,
+    tweeter_air: i8,
+    sub_bass: i8,
+    lr_balance: i8,
+    surround_mask: u8,
+    headphone_mode: bool,
+) -> String {
+    serde_json::json!({
+        "boost": boost_pct.clamp(100, 400),
+        "mode": mode_id,
+        "eq": eq,
+        "width": width.clamp(0, 200),
+        "ambience": ambience.clamp(0, 100),
+        "stageDepth": stage_depth.clamp(0, 100),
+        "tweeterAir": tweeter_air.clamp(-12, 12),
+        "subBass": sub_bass.clamp(-12, 12),
+        "lrBalance": lr_balance.clamp(-100, 100),
+        "surroundMask": surround_mask & 0x3F,
+        "headphoneMode": headphone_mode,
+    })
+    .to_string()
+}
+
 const MEDIA_BRIDGE_JS: &str = r#"(function(){
   if(window.__vaneMediaHooked) return;
   window.__vaneMediaHooked = true;
@@ -870,8 +940,22 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     const vids = Array.from(document.querySelectorAll('video'));
     let chosen = vids.find(v => !v.paused && !v.ended && v.readyState > 0);
     if(!chosen) chosen = vids.sort((a,b) => (b.clientWidth*b.clientHeight) - (a.clientWidth*a.clientHeight)).find(v => v.readyState > 0);
+    if(chosen){
+      try {
+        chosen.autoPictureInPicture = true;
+        chosen.disablePictureInPicture = false;
+        chosen.removeAttribute('disablePictureInPicture');
+      } catch(_){}
+    }
     return chosen || null;
   }
+  try {
+    if(navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function'){
+      navigator.mediaSession.setActionHandler('enterpictureinpicture', function(){
+        if(window.__vaneMediaEnterPip) window.__vaneMediaEnterPip();
+      });
+    }
+  } catch(_){}
   function report(){
     try {
       const m = getMedia();
@@ -950,9 +1034,21 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     try {
       if(document.pictureInPictureElement) return;
       const v = getVideo();
-      if(v && !v.paused && !v.ended && typeof v.requestPictureInPicture === 'function'){
-        try { v.disablePictureInPicture = false; v.removeAttribute('disablePictureInPicture'); } catch(_){}
-        v.requestPictureInPicture().catch(()=>{});
+      if(v && v.readyState > 0 && typeof v.requestPictureInPicture === 'function'){
+        try { v.autoPictureInPicture = true; v.disablePictureInPicture = false; v.removeAttribute('disablePictureInPicture'); } catch(_){}
+        const tryReq = function(retry){
+          try {
+            const p = v.requestPictureInPicture();
+            if(p && typeof p.then === 'function'){
+              p.then(function(){ setTimeout(report, 60); }).catch(function(){
+                if(retry && !v.paused && !document.pictureInPictureElement){
+                  setTimeout(function(){ tryReq(false); }, 200);
+                }
+              });
+            }
+          } catch(_){}
+        };
+        tryReq(true);
         setTimeout(report, 200);
       }
     } catch(_){}
@@ -969,10 +1065,48 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   // vEngine Acoustics: 10-band EQ + 400% Preamp + 3-Way Active Speaker Crossover (Subwoofer / HRTF Binaural Vocal Stage / Tweeter Air) + Natural Damped Early-Reflection Convolver + Mastering Limiter
   const SONIC_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   let vaneAudioCtx = null;
-  let vaneAudioCfg = { boost: 100, mode: 'off', eq: [0,0,0,0,0,0,0,0,0,0], width: 100, ambience: 0, stageDepth: 55, tweeterAir: 0, subBass: 0, lrBalance: 0, surroundMask: 63, headphoneMode: true };
+  const _initSonic = (window.__vaneInitialSonic && typeof window.__vaneInitialSonic === 'object') ? window.__vaneInitialSonic : null;
+  let vaneAudioCfg = {
+    boost: _initSonic ? (Number(_initSonic.boost) || 100) : 100,
+    mode: _initSonic ? String(_initSonic.mode || 'off') : 'off',
+    eq: (_initSonic && Array.isArray(_initSonic.eq) && _initSonic.eq.length === 10) ? _initSonic.eq : [0,0,0,0,0,0,0,0,0,0],
+    width: _initSonic ? Number(_initSonic.width ?? 100) : 100,
+    ambience: _initSonic ? Number(_initSonic.ambience ?? 0) : 0,
+    stageDepth: _initSonic ? Number(_initSonic.stageDepth ?? 55) : 55,
+    tweeterAir: _initSonic ? Number(_initSonic.tweeterAir ?? 0) : 0,
+    subBass: _initSonic ? Number(_initSonic.subBass ?? 0) : 0,
+    lrBalance: _initSonic ? Number(_initSonic.lrBalance ?? 0) : 0,
+    surroundMask: (_initSonic && Number.isFinite(Number(_initSonic.surroundMask))) ? (Number(_initSonic.surroundMask) & 63) : 63,
+    headphoneMode: _initSonic ? (_initSonic.headphoneMode !== false) : true
+  };
   let vaneSonicAnalyser = null;
   const vaneImpulseCache = {};
   const vaneNodeMap = new WeakMap();
+  function canAttachMediaEl(el){
+    try {
+      const src = el.currentSrc || el.getAttribute('src') || '';
+      if(!src) return true;
+      if(src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('mediasource:')) return true;
+      if(el.crossOrigin) return true;
+      const u = new URL(src, location.href);
+      return u.origin === location.origin;
+    } catch(_){
+      return true;
+    }
+  }
+  function isCurrentSonicFlat(){
+    const boost = Math.max(100, Math.min(400, Number(vaneAudioCfg.boost) || 100));
+    const mode = String(vaneAudioCfg.mode || 'off');
+    const customEq = Array.isArray(vaneAudioCfg.eq) && vaneAudioCfg.eq.length === 10 ? vaneAudioCfg.eq : null;
+    const hasCustomEq = !!(customEq && customEq.some(function(v){ return Math.abs(Number(v) || 0) > 0.05; }));
+    const widthPct = Math.max(0, Math.min(200, Number(vaneAudioCfg.width ?? 100)));
+    const ambPct = Math.max(0, Math.min(100, Number(vaneAudioCfg.ambience ?? 0)));
+    const tweeterAir = Math.max(-12, Math.min(12, Number(vaneAudioCfg.tweeterAir ?? 0)));
+    const subBass = Math.max(-12, Math.min(12, Number(vaneAudioCfg.subBass ?? 0)));
+    const lrBal = Math.max(-100, Math.min(100, Number(vaneAudioCfg.lrBalance ?? 0)));
+    const surroundMask = Number.isFinite(Number(vaneAudioCfg.surroundMask)) ? (Number(vaneAudioCfg.surroundMask) & 63) : 63;
+    return boost === 100 && mode === 'off' && !hasCustomEq && widthPct === 100 && ambPct === 0 && tweeterAir === 0 && subBass === 0 && lrBal === 0 && surroundMask === 63;
+  }
   function resumeAudioCtx(){
     try {
       if(vaneAudioCtx && vaneAudioCtx.state === 'suspended'){
@@ -1052,10 +1186,20 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   }
   function ensureAudioChain(el){
     if(vaneNodeMap.has(el)) return vaneNodeMap.get(el);
+    if(!canAttachMediaEl(el)) return null;
     try {
       const AC = window.AudioContext || window.webkitAudioContext;
       if(!AC) return null;
-      if(!vaneAudioCtx) vaneAudioCtx = new AC();
+      if(!vaneAudioCtx){
+        vaneAudioCtx = new AC();
+        vaneAudioCtx.onstatechange = function(){
+          if(vaneAudioCtx && vaneAudioCtx.state === 'running'){
+            document.querySelectorAll('video,audio').forEach(function(m){
+              if(vaneNodeMap.has(m)) applyAudioEnhanceToEl(m);
+            });
+          }
+        };
+      }
       resumeAudioCtx();
       try {
         const lis = vaneAudioCtx.listener;
@@ -1100,10 +1244,11 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       const vocalPanner = makePanner(vaneAudioCtx, 0, 0.16, -1.25);
       const vocalGain = vaneAudioCtx.createGain(); vocalGain.gain.value = 0.85;
 
-      // True Mid/Side Stereo Width Panners (clean L/R spread with zero comb filtering)
+      // True Mid/Side Stereo Width Panners (clean +Side/-Side polarity spread with zero comb filtering)
       const sideL = vaneAudioCtx.createGain(); sideL.gain.value = 0.55;
       const sideR = vaneAudioCtx.createGain(); sideR.gain.value = -0.55;
       const sideHp = vaneAudioCtx.createBiquadFilter(); sideHp.type = 'highpass'; sideHp.frequency.value = 150; sideHp.Q.value = 0.707;
+      const sideInv = vaneAudioCtx.createGain(); sideInv.gain.value = -1.0;
       const spkL = makePanner(vaneAudioCtx, -1.45, 0.06, -0.95);
       const spkR = makePanner(vaneAudioCtx, 1.45, 0.06, -0.95);
       const flGain = vaneAudioCtx.createGain(); flGain.gain.value = 1.0;
@@ -1122,7 +1267,8 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       // Physically accurate Binaural ITD Crossfeed (380 microseconds lowpass-damped at 700Hz — NO metallic comb squeak!)
       const delayL = vaneAudioCtx.createDelay(0.02); delayL.delayTime.value = 0.00038;
       const delayR = vaneAudioCtx.createDelay(0.02); delayR.delayTime.value = 0.00038;
-      const cfLp = vaneAudioCtx.createBiquadFilter(); cfLp.type = 'lowpass'; cfLp.frequency.value = 700; cfLp.Q.value = 0.6;
+      const cfLpL = vaneAudioCtx.createBiquadFilter(); cfLpL.type = 'lowpass'; cfLpL.frequency.value = 700; cfLpL.Q.value = 0.6;
+      const cfLpR = vaneAudioCtx.createBiquadFilter(); cfLpR.type = 'lowpass'; cfLpR.frequency.value = 700; cfLpR.Q.value = 0.6;
       const haasMerge = vaneAudioCtx.createChannelMerger(2);
       const haasWet = vaneAudioCtx.createGain(); haasWet.gain.value = 0.0;
 
@@ -1168,7 +1314,8 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
 
       split.connect(sideL, 0); split.connect(sideR, 1);
       sideL.connect(sideHp); sideR.connect(sideHp);
-      sideHp.connect(spkL); sideHp.connect(spkR);
+      sideHp.connect(spkL);
+      sideHp.connect(sideInv); sideInv.connect(spkR);
       spkL.connect(flGain); flGain.connect(spkGain);
       spkR.connect(frGain); frGain.connect(spkGain);
       spkGain.connect(stageGain);
@@ -1180,10 +1327,10 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       rearL.connect(slGain); slGain.connect(stageGain);
       rearR.connect(srGain); srGain.connect(stageGain);
 
-      // Warm binaural ITD crossfeed (380us, 700Hz damped)
+      // Dual-channel warm binaural ITD crossfeed (380us, 700Hz damped: L->R & R->L)
       split.connect(delayL, 0); split.connect(delayR, 1);
-      delayL.connect(cfLp); delayR.connect(cfLp);
-      cfLp.connect(haasMerge, 0, 1); cfLp.connect(haasMerge, 0, 0);
+      delayL.connect(cfLpL); delayR.connect(cfLpR);
+      cfLpL.connect(haasMerge, 0, 1); cfLpR.connect(haasMerge, 0, 0);
       haasMerge.connect(haasWet); haasWet.connect(stageGain);
 
       stageGain.connect(balance);
@@ -1210,19 +1357,20 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     }
   }
   function presetEqFor(mode){
-    if(mode === 'dolby_cinema') return [4.5, 3.8, 1.5, -1.0, -0.5, 0.8, 1.8, 2.2, 2.8, 3.0];
-    if(mode === 'concert_hall') return [3.2, 2.5, 1.2, 0.0, -0.3, 0.6, 1.5, 2.0, 2.4, 2.2];
-    if(mode === 'studio_clarity') return [-1.5, -0.8, -0.5, 0.0, 1.2, 2.4, 2.8, 2.4, 2.0, 1.8];
-    if(mode === 'live_stage') return [3.8, 2.8, 1.0, -0.6, 0.6, 1.6, 2.4, 2.5, 2.6, 2.2];
-    if(mode === 'bass_boost') return [5.5, 4.8, 3.2, 1.5, 0.0, -0.6, 0.4, 1.0, 1.4, 1.2];
-    if(mode === 'acoustic_lounge') return [2.5, 2.0, 1.2, 1.0, 0.8, 1.2, 1.6, 1.0, 0.8, 0.6];
-    if(mode === 'night_mode') return [-1.5, 0.0, 1.0, 1.8, 2.4, 2.2, 1.2, -0.4, -1.2, -2.0];
+    if(mode === 'dolby_cinema') return [6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5.0, 6.0, 6.5];
+    if(mode === 'concert_hall') return [4.5, 3.5, 2.0, 0.5, 0.0, 1.5, 3.0, 4.5, 5.5, 5.0];
+    if(mode === 'studio_clarity') return [-2.5, -1.5, -1.0, 0.0, 2.0, 4.5, 6.0, 5.5, 4.5, 3.5];
+    if(mode === 'live_stage') return [5.5, 4.0, 1.5, -1.0, 1.0, 3.0, 4.5, 5.5, 6.0, 5.0];
+    if(mode === 'bass_boost') return [10.5, 9.5, 6.5, 3.0, 0.0, -1.0, 0.5, 1.5, 2.5, 2.0];
+    if(mode === 'acoustic_lounge') return [3.0, 2.5, 1.5, 2.0, 1.5, 2.5, 3.5, 2.5, 2.0, 1.5];
+    if(mode === 'night_mode') return [-2.0, 0.0, 1.5, 2.5, 3.5, 3.5, 2.0, 0.0, -1.5, -2.5];
     return [0,0,0,0,0,0,0,0,0,0];
   }
   function applyAudioEnhanceToEl(el){
     const boost = Math.max(100, Math.min(400, Number(vaneAudioCfg.boost) || 100));
     const mode = String(vaneAudioCfg.mode || 'off');
     const customEq = Array.isArray(vaneAudioCfg.eq) && vaneAudioCfg.eq.length === 10 ? vaneAudioCfg.eq : null;
+    const hasCustomEq = !!(customEq && customEq.some(function(v){ return Math.abs(Number(v) || 0) > 0.05; }));
     const widthPct = Math.max(0, Math.min(200, Number(vaneAudioCfg.width ?? 100)));
     const ambPct = Math.max(0, Math.min(100, Number(vaneAudioCfg.ambience ?? 0)));
     const stageDepth = Math.max(0, Math.min(100, Number(vaneAudioCfg.stageDepth ?? 55)));
@@ -1237,19 +1385,36 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     const chSUB = (surroundMask & 8) !== 0 ? 1.0 : 0.0;
     const chSL = (surroundMask & 16) !== 0 ? 1.0 : 0.0;
     const chSR = (surroundMask & 32) !== 0 ? 1.0 : 0.0;
-    const isFlat = boost === 100 && mode === 'off' && widthPct === 100 && ambPct === 0 && tweeterAir === 0 && subBass === 0 && lrBal === 0 && surroundMask === 63;
+    const isFlat = boost === 100 && mode === 'off' && !hasCustomEq && widthPct === 100 && ambPct === 0 && tweeterAir === 0 && subBass === 0 && lrBal === 0 && surroundMask === 63;
     if(isFlat && !vaneNodeMap.has(el)) return;
     const chain = ensureAudioChain(el);
     if(!chain || !vaneAudioCtx) return;
     resumeAudioCtx();
     const now = vaneAudioCtx.currentTime;
+    const smooth = 0.07;
+    if(isFlat){
+      chain.gain.gain.setTargetAtTime(1.0, now, smooth);
+      chain.bands.forEach(function(b){ b.gain.setTargetAtTime(0.0, now, smooth); });
+      chain.warmBody.gain.setTargetAtTime(0.0, now, smooth);
+      chain.deHarsh.gain.setTargetAtTime(0.0, now, smooth);
+      chain.tweeterShelf.gain.setTargetAtTime(0.0, now, smooth);
+      chain.subGain.gain.setTargetAtTime(0.0, now, smooth);
+      chain.dryGain.gain.setTargetAtTime(1.0, now, smooth);
+      chain.stageGain.gain.setTargetAtTime(0.0, now, smooth);
+      chain.haasWet.gain.setTargetAtTime(0.0, now, smooth);
+      chain.ambWet.gain.setTargetAtTime(0.0, now, smooth);
+      chain.midPresence.gain.setTargetAtTime(0.0, now, smooth);
+      chain.makeup.gain.setTargetAtTime(1.0, now, smooth);
+      chain.limiter.threshold.setTargetAtTime(-3.0, now, smooth);
+      if(chain.balance && chain.balance.pan){ chain.balance.pan.setTargetAtTime(0.0, now, smooth); }
+      return;
+    }
     const pModel = headphoneMode ? 'HRTF' : 'equalpower';
     [chain.vocalPanner, chain.spkL, chain.spkR, chain.rearL, chain.rearR].forEach(function(pn){
       try { if(pn && pn.panningModel !== pModel) pn.panningModel = pModel; } catch(_){}
     });
-    const smooth = 0.07;
     chain.gain.gain.setTargetAtTime(boost / 100.0, now, 0.05);
-    const eqVals = (mode === 'custom' && customEq) ? customEq : presetEqFor(mode);
+    const eqVals = (hasCustomEq || mode === 'custom') && customEq ? customEq : presetEqFor(mode);
     chain.bands.forEach(function(b, i){
       const g = Math.max(-12, Math.min(12, Number(eqVals[i]) || 0));
       b.gain.setTargetAtTime(g, now, smooth);
@@ -1361,10 +1526,12 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       }
     } catch(_){}
   }, 90);
-  document.addEventListener('play', function(ev){
-    const t = ev.target;
-    if(t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) applyAudioEnhanceToEl(t);
-  }, true);
+  ['play','playing','loadeddata'].forEach(function(evName){
+    document.addEventListener(evName, function(ev){
+      const t = ev.target;
+      if(t && (t.tagName === 'VIDEO' || t.tagName === 'AUDIO')) applyAudioEnhanceToEl(t);
+    }, true);
+  });
   window.__vaneExtractPageContext = function(){
     try {
       const sel = window.getSelection ? String(window.getSelection()).trim() : '';
@@ -1389,12 +1556,9 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       setTimeout(report, 80);
     }
   };
-  document.addEventListener('play', report, true);
-  document.addEventListener('pause', report, true);
-  document.addEventListener('volumechange', report, true);
-  document.addEventListener('ended', report, true);
-  document.addEventListener('enterpictureinpicture', report, true);
-  document.addEventListener('leavepictureinpicture', report, true);
+  ['play','playing','loadedmetadata','loadeddata','canplay','pause','volumechange','ended','enterpictureinpicture','leavepictureinpicture'].forEach(function(evName){
+    document.addEventListener(evName, report, true);
+  });
   let lastFs = false;
   function reportFs(){
     try {
@@ -1411,7 +1575,14 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   document.addEventListener('webkitfullscreenchange', reportFs, true);
   document.addEventListener('mozfullscreenchange', reportFs, true);
   setInterval(reportFs, 250);
-  setInterval(report, 1000);
+  setInterval(function(){
+    report();
+    if(!isCurrentSonicFlat()){
+      document.querySelectorAll('video,audio').forEach(function(m){
+        if(!m.paused && !m.ended && !vaneNodeMap.has(m)) applyAudioEnhanceToEl(m);
+      });
+    }
+  }, 1000);
   setInterval(function(){
     try {
       if(window.ipc && window.ipc.postMessage){
@@ -2049,6 +2220,9 @@ pub struct VaneEngine {
     last_rects: HashMap<u64, ContentRect>,
     last_visible: HashMap<u64, bool>,
     last_resize_sync: Option<std::time::Instant>,
+    pip_grace_until: HashMap<u64, std::time::Instant>,
+    pip_active_tabs: Arc<Mutex<HashSet<u64>>>,
+    last_sonic_json: Mutex<Option<String>>,
     tx: Sender<EngineEvent>,
     rx: Receiver<EngineEvent>,
     repaint: Arc<dyn Fn() + Send + Sync>,
@@ -2223,7 +2397,7 @@ impl VaneEngine {
         drop((l1, l2));
         let mut chromium_args = format!(
             "--site-per-process --disable-features=msWebOOUI,msPdfOOUI,msSmartScreenProtection,AudioServiceOutOfProcess,AudioServiceSandbox \
---enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,GlobalMediaControls,MediaSessionService,WebAuthentication,ApplicationAudioCaptureWin \
+--enable-features=ParallelDownloading,BackForwardCache,SmoothScrolling,DocumentPictureInPictureAPI,AutoPictureInPictureForVideoPlayback,GlobalMediaControls,MediaSessionService,WebAuthentication,ApplicationAudioCaptureWin \
 --enable-gpu-rasterization --enable-zero-copy --enable-quic \
 --enable-accelerated-video-decode --disable-background-timer-throttling \
 --autoplay-policy=no-user-gesture-required"
@@ -2267,6 +2441,9 @@ impl VaneEngine {
             last_rects: HashMap::new(),
             last_visible: HashMap::new(),
             last_resize_sync: None,
+            pip_grace_until: HashMap::new(),
+            pip_active_tabs: Arc::new(Mutex::new(HashSet::new())),
+            last_sonic_json: Mutex::new(None),
             tx,
             rx,
             repaint: Arc::from(repaint),
@@ -2374,6 +2551,7 @@ impl VaneEngine {
         let dl_dir_ref = self.download_dir.clone();
         let dl_ask_ref = self.ask_download_location.clone();
         let dl_id_ref = self.next_download_id.clone();
+        let pip_active_ref = self.pip_active_tabs.clone();
         let tx_dl_done = self.tx.clone();
         let rp_dl_done = self.repaint.clone();
 
@@ -2563,6 +2741,13 @@ impl VaneEngine {
                                 .and_then(|v| v.as_f64())
                                 .unwrap_or(0.0),
                         };
+                        if let Ok(mut set) = pip_active_ref.lock() {
+                            if media.in_pip {
+                                set.insert(tab_id);
+                            } else {
+                                set.remove(&tab_id);
+                            }
+                        }
                         let _ = tx_ipc.send(EngineEvent::MediaStateChanged { tab_id, media });
                         rp_ipc();
                     }
@@ -2733,6 +2918,12 @@ impl VaneEngine {
         // Always install MEDIA_BRIDGE_JS (includes fullscreen detection) even on
         // internal tabs so navigating from vane://newtab to YouTube/Netflix/etc.
         // still gets fullscreen + media controls without recreating the WebView.
+        if let Ok(guard) = self.last_sonic_json.lock() {
+            if let Some(ref json) = *guard {
+                let init_sonic = format!("window.__vaneInitialSonic = {json};");
+                builder = builder.with_initialization_script_for_main_only(init_sonic, false);
+            }
+        }
         builder = builder
             .with_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
             .with_initialization_script_for_main_only(MEDIA_BRIDGE_JS, false)
@@ -2982,24 +3173,42 @@ impl VaneEngine {
         }
     }
 
-    pub fn media_toggle_pip(&self, tab_id: u64) {
+    pub fn media_toggle_pip(&mut self, tab_id: u64) {
+        self.pip_grace_until.insert(
+            tab_id,
+            std::time::Instant::now() + std::time::Duration::from_millis(1200),
+        );
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view
-                .evaluate_script("if(window.__vaneMediaTogglePip)window.__vaneMediaTogglePip();");
+            eval_js_gesture_or_fallback(
+                view,
+                "if(window.__vaneMediaTogglePip)window.__vaneMediaTogglePip();",
+            );
         }
     }
 
-    pub fn media_enter_pip(&self, tab_id: u64) {
+    pub fn media_enter_pip(&mut self, tab_id: u64) {
+        self.pip_grace_until.insert(
+            tab_id,
+            std::time::Instant::now() + std::time::Duration::from_millis(1200),
+        );
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view
-                .evaluate_script("if(window.__vaneMediaEnterPip)window.__vaneMediaEnterPip();");
+            eval_js_gesture_or_fallback(
+                view,
+                "if(window.__vaneMediaEnterPip)window.__vaneMediaEnterPip();",
+            );
         }
     }
 
-    pub fn media_exit_pip(&self, tab_id: u64) {
+    pub fn media_exit_pip(&mut self, tab_id: u64) {
+        self.pip_grace_until.remove(&tab_id);
+        if let Ok(mut set) = self.pip_active_tabs.lock() {
+            set.remove(&tab_id);
+        }
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view
-                .evaluate_script("if(window.__vaneMediaExitPip)window.__vaneMediaExitPip();");
+            eval_js_gesture_or_fallback(
+                view,
+                "if(window.__vaneMediaExitPip)window.__vaneMediaExitPip();",
+            );
         }
     }
 
@@ -3027,6 +3236,44 @@ impl VaneEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
+    pub fn set_sonic_stage_tab(
+        &self,
+        tab_id: u64,
+        boost_pct: u16,
+        mode_id: &str,
+        eq: &[f32; 10],
+        width: u16,
+        ambience: u16,
+        stage_depth: u16,
+        tweeter_air: i8,
+        sub_bass: i8,
+        lr_balance: i8,
+        surround_mask: u8,
+        headphone_mode: bool,
+    ) {
+        let payload = build_sonic_payload_json(
+            boost_pct,
+            mode_id,
+            eq,
+            width,
+            ambience,
+            stage_depth,
+            tweeter_air,
+            sub_bass,
+            lr_balance,
+            surround_mask,
+            headphone_mode,
+        );
+        if let Ok(mut guard) = self.last_sonic_json.lock() {
+            *guard = Some(payload.clone());
+        }
+        let script = format!("if(window.__vaneSetSonic)window.__vaneSetSonic({payload});");
+        if let Some(view) = self.views.get(&tab_id) {
+            eval_js_gesture_or_fallback(view, &script);
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     pub fn set_sonic_stage(
         &self,
         boost_pct: u16,
@@ -3041,22 +3288,25 @@ impl VaneEngine {
         surround_mask: u8,
         headphone_mode: bool,
     ) {
-        let payload = serde_json::json!({
-            "boost": boost_pct.clamp(100, 400),
-            "mode": mode_id,
-            "eq": eq,
-            "width": width.clamp(0, 200),
-            "ambience": ambience.clamp(0, 100),
-            "stageDepth": stage_depth.clamp(0, 100),
-            "tweeterAir": tweeter_air.clamp(-12, 12),
-            "subBass": sub_bass.clamp(-12, 12),
-            "lrBalance": lr_balance.clamp(-100, 100),
-            "surroundMask": surround_mask & 0x3F,
-            "headphoneMode": headphone_mode,
-        });
+        let payload = build_sonic_payload_json(
+            boost_pct,
+            mode_id,
+            eq,
+            width,
+            ambience,
+            stage_depth,
+            tweeter_air,
+            sub_bass,
+            lr_balance,
+            surround_mask,
+            headphone_mode,
+        );
+        if let Ok(mut guard) = self.last_sonic_json.lock() {
+            *guard = Some(payload.clone());
+        }
         let script = format!("if(window.__vaneSetSonic)window.__vaneSetSonic({payload});");
         for view in self.views.values() {
-            let _ = view.evaluate_script(&script);
+            eval_js_gesture_or_fallback(view, &script);
         }
     }
 
@@ -3712,6 +3962,19 @@ impl VaneEngine {
         smart_memory: bool,
     ) {
         self.last_resize_sync = None;
+        let now = std::time::Instant::now();
+        self.pip_grace_until.retain(|_, until| now < *until);
+        let pip_active_snapshot: HashSet<u64> = self
+            .pip_active_tabs
+            .lock()
+            .map(|g| g.clone())
+            .unwrap_or_default();
+        let offscreen = ContentRect {
+            x: -32000,
+            y: -32000,
+            width: 320,
+            height: 180,
+        };
         for (&id, view) in &self.views {
             if let Some((_, rect)) = visible_panes.iter().find(|(pid, _)| *pid == id) {
                 let became_visible = self.last_visible.get(&id).copied() != Some(true);
@@ -3732,6 +3995,26 @@ impl VaneEngine {
                         let _ = view.set_bounds(to_wry_rect(*rect));
                     }
                     self.last_rects.insert(id, *rect);
+                }
+            } else if pip_active_snapshot.contains(&id) || self.pip_grace_until.contains_key(&id) {
+                // Keep hidden WebView renderer active offscreen while PiP is entering or playing
+                // so Chromium never aborts or freezes the floating Picture-in-Picture window.
+                if self.last_visible.get(&id).copied() != Some(true) {
+                    let _ = view.set_visible(true);
+                    #[cfg(target_os = "windows")]
+                    let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
+                    self.last_visible.insert(id, true);
+                }
+                if self.last_rects.get(&id).copied() != Some(offscreen) {
+                    #[cfg(target_os = "windows")]
+                    {
+                        set_bounds_sync(view, offscreen);
+                    }
+                    #[cfg(not(target_os = "windows"))]
+                    {
+                        let _ = view.set_bounds(to_wry_rect(offscreen));
+                    }
+                    self.last_rects.insert(id, offscreen);
                 }
             } else if self.last_visible.get(&id).copied() != Some(false) {
                 let _ = view.set_visible(false);
@@ -3759,6 +4042,10 @@ impl VaneEngine {
         self.internal_tabs.remove(&tab_id);
         self.last_rects.remove(&tab_id);
         self.last_visible.remove(&tab_id);
+        self.pip_grace_until.remove(&tab_id);
+        if let Ok(mut set) = self.pip_active_tabs.lock() {
+            set.remove(&tab_id);
+        }
         let _ = self.tx.send(EngineEvent::FullScreenChanged {
             tab_id,
             active: false,
@@ -3805,6 +4092,10 @@ impl VaneEngine {
         self.internal_tabs.clear();
         self.last_rects.clear();
         self.last_visible.clear();
+        self.pip_grace_until.clear();
+        if let Ok(mut set) = self.pip_active_tabs.lock() {
+            set.clear();
+        }
     }
 }
 
@@ -3951,6 +4242,23 @@ mod tests {
         assert!(MEDIA_BRIDGE_JS.contains("limiter.knee.value = 18"));
         assert!(MEDIA_BRIDGE_JS.contains("warmBody"));
         assert!(!MEDIA_BRIDGE_JS.contains("delayR.delayTime.value = 0.016"));
+    }
+
+    #[test]
+    fn acoustics_dsp_has_true_ms_stereo_inverter_and_dual_crossfeed() {
+        assert!(MEDIA_BRIDGE_JS.contains("sideInv"));
+        assert!(MEDIA_BRIDGE_JS.contains("cfLpL"));
+        assert!(MEDIA_BRIDGE_JS.contains("cfLpR"));
+        assert!(MEDIA_BRIDGE_JS.contains("hasCustomEq"));
+        assert!(MEDIA_BRIDGE_JS.contains("canAttachMediaEl"));
+        assert!(MEDIA_BRIDGE_JS.contains("__vaneInitialSonic"));
+    }
+
+    #[test]
+    fn auto_pip_hooks_present_in_media_bridge() {
+        assert!(MEDIA_BRIDGE_JS.contains("autoPictureInPicture"));
+        assert!(MEDIA_BRIDGE_JS.contains("enterpictureinpicture"));
+        assert!(MEDIA_BRIDGE_JS.contains("__vaneMediaEnterPip"));
     }
 
     #[test]
