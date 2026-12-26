@@ -723,12 +723,23 @@ pub fn draw_audio_mode_icon(
     }
 }
 
-/// Interactive top-down 3D Speaker & Vocal Stage Simulator visualizing Left/Right
-/// Speakers, Tweeter Air arcs, Mono Subwoofer, and Singer Vocal Stage position.
+/// Loads the embedded photorealistic 3D acoustic studio backdrop once into an egui texture.
+pub fn load_stage_3d_texture(ctx: &egui::Context) -> Option<egui::TextureHandle> {
+    const STAGE_PNG: &[u8] = include_bytes!("../../../assets/audio/stage_3d.png");
+    let (w, h, rgba) = vane_engine::decode_png_rgba_full(STAGE_PNG)?;
+    let img = egui::ColorImage::from_rgba_unmultiplied([w as usize, h as usize], &rgba);
+    Some(ctx.load_texture("vane_stage_3d_bg", img, egui::TextureOptions::LINEAR))
+}
+
+/// Photorealistic 3D Speaker & Vocal Stage Simulator combining the embedded studio
+/// backdrop with real-time 32-band WASAPI FFT reactive subwoofer, vocal spotlight,
+/// and tweeter wavefront overlays.
 #[allow(clippy::too_many_arguments)]
 pub fn draw_speaker_stage_map(
     painter: &egui::Painter,
     rect: egui::Rect,
+    stage_bg: Option<&egui::TextureHandle>,
+    bands: &[f32; 32],
     width_pct: u16,
     stage_depth: u16,
     tweeter_air: i8,
@@ -737,70 +748,143 @@ pub fn draw_speaker_stage_map(
     live_level: f32,
     p: Palette,
 ) {
-    let bg = if p.frame_bg.r() < 80 {
-        Color32::from_rgb(0x0E, 0x13, 0x1E)
-    } else {
-        Color32::from_rgb(0x13, 0x1A, 0x29)
-    };
-    painter.rect_filled(rect, 11.0, bg);
-    painter.rect_stroke(rect, 11.0, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(180, 205, 255, 38)), egui::StrokeKind::Inside);
+    let bg = Color32::from_rgb(0x0D, 0x11, 0x18);
+    painter.rect_filled(rect, 12.0, bg);
+
+    // Draw embedded photorealistic 3D studio backdrop clipped cleanly inside rounded card
+    if let Some(tex) = stage_bg {
+        let uv = egui::Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(1.0, 1.0));
+        painter.image(tex.id(), rect, uv, Color32::WHITE);
+        // Subtle atmospheric depth vignette scrim for crisp foreground legibility
+        painter.rect_filled(rect, 12.0, Color32::from_rgba_unmultiplied(8, 12, 20, 62));
+    }
+
+    let bass_e = (bands[0..5].iter().sum::<f32>() / 5.0).max(live_level * 0.6).clamp(0.0, 1.0);
+    let mid_e = (bands[8..18].iter().sum::<f32>() / 10.0).max(live_level * 0.5).clamp(0.0, 1.0);
+    let high_e = (bands[22..32].iter().sum::<f32>() / 10.0).max(live_level * 0.35).clamp(0.0, 1.0);
 
     let cx = rect.center().x;
-    let listener = Pos2::new(cx, rect.max.y - 22.0);
     let depth_t = (stage_depth as f32 / 100.0).clamp(0.0, 1.0);
     let w_t = (width_pct as f32 / 200.0).clamp(0.25, 1.0);
     let bal_t = (lr_balance as f32 / 100.0).clamp(-1.0, 1.0);
+    let l_gain = (1.0 - bal_t.max(0.0)).clamp(0.22, 1.0);
+    let r_gain = (1.0 + bal_t.min(0.0)).clamp(0.22, 1.0);
 
-    // Stage floor arc
-    let arc_pts: Vec<Pos2> = (0..=24)
-        .map(|i| {
-            let a = -std::f32::consts::PI * 0.85 + (i as f32 / 24.0) * std::f32::consts::PI * 0.70;
-            Pos2::new(cx + a.cos() * (rect.width() * 0.44), listener.y + a.sin() * (rect.height() * 0.62))
-        })
-        .collect();
-    painter.add(egui::Shape::line(arc_pts, Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 24))));
+    // Volumetric overhead vocal spotlight cone (reacts to mid-range energy + stage depth)
+    let voc_x = cx + bal_t * (rect.width() * 0.16);
+    let voc_y = rect.max.y - 26.0 - depth_t * (rect.height() * 0.30);
+    let voc_pos = Pos2::new(voc_x, voc_y);
+    let beam_alpha = (22.0 + mid_e * 52.0).clamp(16.0, 84.0) as u8;
+    let beam_top = Pos2::new(cx, rect.min.y);
+    painter.add(egui::Shape::convex_polygon(
+        vec![
+            beam_top + Vec2::new(-18.0, 0.0),
+            beam_top + Vec2::new(18.0, 0.0),
+            Pos2::new(voc_pos.x + 58.0, voc_pos.y + 18.0),
+            Pos2::new(voc_pos.x - 58.0, voc_pos.y + 18.0),
+        ],
+        Color32::from_rgba_unmultiplied(110, 231, 183, beam_alpha / 3),
+        Stroke::NONE,
+    ));
 
-    let pulse = 1.0 + live_level.clamp(0.0, 1.0) * 0.35;
-    let l_gain = (1.0 - bal_t.max(0.0)).clamp(0.25, 1.0);
-    let r_gain = (1.0 + bal_t.min(0.0)).clamp(0.25, 1.0);
+    // Subwoofer cabinet front-center bass shockwave rings (aligned with studio sub)
+    let sub_pos = Pos2::new(cx, rect.max.y - 46.0);
+    let sub_drive = (1.0 + (sub_bass as f32 * 0.035) + bass_e * 0.72).clamp(0.65, 1.9);
+    for ring_i in 0..3 {
+        let rr = (14.0 + ring_i as f32 * 13.0) * sub_drive;
+        let alpha = ((52.0 - ring_i as f32 * 14.0) * (0.45 + bass_e * 0.9)).clamp(8.0, 120.0) as u8;
+        painter.circle_stroke(
+            sub_pos,
+            rr,
+            Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(244, 114, 182, alpha)),
+        );
+    }
+    painter.circle_filled(
+        sub_pos,
+        7.5 + bass_e * 4.5,
+        Color32::from_rgba_unmultiplied(244, 114, 182, (46.0 + bass_e * 95.0) as u8),
+    );
+    painter.circle_stroke(sub_pos, 6.2, Stroke::new(1.3_f32, Color32::from_rgb(249, 168, 212)));
 
-    // Left & Right HRTF speakers + tweeter air glow
-    let spk_y = rect.min.y + 34.0 + (1.0 - depth_t) * 20.0;
-    let spk_dx = rect.width() * (0.20 + 0.24 * w_t);
-    let spk_l = Pos2::new(cx - spk_dx, spk_y);
-    let spk_r = Pos2::new(cx + spk_dx, spk_y);
-    let tw_alpha = ((55.0 + tweeter_air as f32 * 4.0) * pulse).clamp(24.0, 175.0) as u8;
-    for (pos, g, lbl) in [(spk_l, l_gain, "L"), (spk_r, r_gain, "R")] {
-        let glow_r = 16.0 * g * pulse;
-        painter.circle_filled(pos, glow_r, p.accent.gamma_multiply(0.18 * g));
-        painter.circle_stroke(pos, 10.0, Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(150, 195, 255, tw_alpha)));
-        painter.circle_filled(pos, 5.5, p.accent.gamma_multiply(g));
-        painter.text(pos + Vec2::new(0.0, -15.0), egui::Align2::CENTER_CENTER, lbl, egui::FontId::proportional(9.5), Color32::from_rgb(205, 220, 245));
+    // Left & Right studio monitor tweeter wavefront arcs (aligned with L/R monitor speakers)
+    let spk_l = Pos2::new(rect.min.x + rect.width() * (0.115 + (1.0 - w_t) * 0.03), rect.min.y + rect.height() * 0.41);
+    let spk_r = Pos2::new(rect.max.x - rect.width() * (0.115 + (1.0 - w_t) * 0.03), rect.min.y + rect.height() * 0.41);
+    let tw_boost = ((0.55 + tweeter_air as f32 * 0.045) + high_e * 0.85).clamp(0.3, 1.7);
+    for (pos, g, dir, lbl) in [(spk_l, l_gain, 1.0_f32, "L"), (spk_r, r_gain, -1.0_f32, "R")] {
+        let glow_a = ((55.0 + high_e * 95.0) * g * tw_boost.min(1.3)).clamp(18.0, 185.0) as u8;
+        painter.circle_filled(pos, 16.0 * g + high_e * 7.0, p.accent.gamma_multiply(0.22 * g));
+        painter.circle_stroke(
+            pos,
+            9.5,
+            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(125, 211, 252, glow_a)),
+        );
+        // Radiating acoustic wavefront arcs toward listener
+        for wi in 1..=3 {
+            let rad = 16.0 + wi as f32 * 13.0 * tw_boost.clamp(0.7, 1.25);
+            let wa = ((75.0 - wi as f32 * 18.0) * g * (0.4 + high_e * 0.9)).clamp(10.0, 130.0) as u8;
+            let pts: Vec<Pos2> = (0..=14)
+                .map(|k| {
+                    let ang = -0.62 + (k as f32 / 14.0) * 1.24;
+                    Pos2::new(pos.x + dir * ang.cos() * rad, pos.y + ang.sin() * rad)
+                })
+                .collect();
+            painter.add(egui::Shape::line(
+                pts,
+                Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(125, 211, 252, wa)),
+            ));
+        }
+        painter.text(
+            pos + Vec2::new(0.0, -16.0),
+            egui::Align2::CENTER_CENTER,
+            lbl,
+            egui::FontId::proportional(9.5),
+            Color32::from_rgb(224, 242, 254),
+        );
     }
 
-    // Subwoofer node (front center low)
-    let sub_pos = Pos2::new(cx, rect.min.y + 20.0);
-    let sub_rad = (9.0 + (sub_bass as f32 * 0.45).max(-2.0)) * pulse;
-    painter.circle_filled(sub_pos, sub_rad + 6.0, Color32::from_rgba_unmultiplied(244, 114, 182, (28.0 + live_level * 60.0) as u8));
-    painter.circle_stroke(sub_pos, 7.5, Stroke::new(1.3_f32, Color32::from_rgb(244, 114, 182)));
-    painter.text(sub_pos + Vec2::new(22.0, 0.0), egui::Align2::LEFT_CENTER, "SUB", egui::FontId::proportional(8.8), Color32::from_rgb(210, 180, 200));
+    // Vocal / Singer stage focal node with soft emerald halo
+    let voc_rad = 12.0 + mid_e * 11.0;
+    painter.circle_filled(
+        voc_pos,
+        voc_rad + 9.0,
+        Color32::from_rgba_unmultiplied(52, 211, 153, (32.0 + mid_e * 78.0) as u8),
+    );
+    painter.circle_filled(voc_pos, 5.8, Color32::from_rgb(52, 211, 153));
+    painter.circle_stroke(voc_pos, 8.2, Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(167, 243, 208, 175)));
+    painter.text(
+        voc_pos + Vec2::new(0.0, 15.0),
+        egui::Align2::CENTER_CENTER,
+        "VOCAL",
+        egui::FontId::proportional(8.8),
+        Color32::from_rgb(209, 250, 229),
+    );
 
-    // Vocal / Singer stage focal node
-    let voc_y = rect.min.y + 28.0 + (1.0 - depth_t) * (rect.height() * 0.34);
-    let voc_pos = Pos2::new(cx + bal_t * 24.0, voc_y);
-    painter.circle_filled(voc_pos, 18.0 * pulse, Color32::from_rgba_unmultiplied(52, 211, 153, (30.0 + live_level * 65.0) as u8));
-    painter.circle_filled(voc_pos, 6.2, Color32::from_rgb(52, 211, 153));
-    painter.text(voc_pos + Vec2::new(0.0, 14.0), egui::Align2::CENTER_CENTER, "VOCAL", egui::FontId::proportional(8.8), Color32::from_rgb(167, 243, 208));
-
-    // Dashed sound rays to listener
-    for src in [spk_l, spk_r, voc_pos] {
-        painter.line_segment([src, listener], Stroke::new(0.9_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 28)));
-    }
-
-    // Listener head
-    painter.circle_filled(listener, 7.0, Color32::WHITE);
-    painter.circle_stroke(listener, 9.5, Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 90)));
-    painter.text(listener + Vec2::new(0.0, 13.5), egui::Align2::CENTER_CENTER, "YOU", egui::FontId::proportional(8.5), Color32::from_rgb(180, 194, 220));
+    // Subtle crisp glass rim border + audiophile corner HUD tags
+    painter.rect_stroke(
+        rect,
+        12.0,
+        Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(226, 232, 240, 48)),
+        egui::StrokeKind::Inside,
+    );
+    let badge_l = egui::Rect::from_min_size(Pos2::new(rect.min.x + 10.0, rect.min.y + 8.0), Vec2::new(104.0, 18.0));
+    painter.rect_filled(badge_l, 9.0, Color32::from_rgba_unmultiplied(15, 23, 42, 168));
+    painter.text(
+        badge_l.center(),
+        egui::Align2::CENTER_CENTER,
+        "3D STAGE · HRTF",
+        egui::FontId::proportional(8.8),
+        Color32::from_rgb(226, 232, 240),
+    );
+    let hud_r_txt = format!("W:{width_pct}%  D:{stage_depth}%");
+    let badge_r = egui::Rect::from_min_size(Pos2::new(rect.max.x - 104.0, rect.min.y + 8.0), Vec2::new(94.0, 18.0));
+    painter.rect_filled(badge_r, 9.0, Color32::from_rgba_unmultiplied(15, 23, 42, 168));
+    painter.text(
+        badge_r.center(),
+        egui::Align2::CENTER_CENTER,
+        hud_r_txt,
+        egui::FontId::proportional(8.8),
+        Color32::from_rgb(186, 230, 253),
+    );
 }
 
 pub fn draw_settings_icon(painter: &egui::Painter, c: Pos2, kind: SettingsIcon, color: Color32) {

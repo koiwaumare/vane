@@ -623,48 +623,94 @@ html[data-theme="dark"] .newtab-wrap {{
   display: flex;
   align-items: center;
   justify-content: center;
-  gap: 6px;
-  margin-top: 16px;
+  gap: 10px;
+  margin-top: 20px;
   flex-wrap: wrap;
 }}
-.news-pg-btn {{
-  min-width: 34px;
-  height: 32px;
-  padding: 0 11px;
+.news-pager-seg {{
+  display: inline-flex;
+  align-items: center;
+  gap: 2px;
+  padding: 4px;
   border-radius: 999px;
-  border: 1px solid var(--nt-line);
-  background: var(--nt-tile);
-  color: var(--nt-ink);
+  background: rgba(255, 255, 255, 0.84);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+}}
+html[data-theme="dark"] .news-pager-seg {{
+  background: rgba(28, 30, 38, 0.82);
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.10);
+}}
+.news-pg-btn {{
+  min-width: 30px;
+  height: 28px;
+  padding: 0 10px;
+  border-radius: 999px;
+  border: none;
+  background: transparent;
+  color: #1C1C1E;
   font-size: 12.2px;
   font-weight: 500;
   cursor: pointer;
-  transition: background 120ms ease, color 120ms ease, border-color 120ms ease;
+  transition: background 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms ease, transform 120ms ease;
+}}
+html[data-theme="dark"] .news-pg-btn {{
+  color: #F5F5F7;
 }}
 .news-pg-btn:hover {{
-  border-color: var(--accent);
+  background: rgba(118, 118, 128, 0.14);
+}}
+.news-pg-btn:active {{
+  transform: scale(0.94);
 }}
 .news-pg-btn.active {{
-  background: var(--accent);
-  color: var(--accent-on);
-  border-color: var(--accent);
+  background: #1C1C1E;
+  color: #FFFFFF;
   font-weight: 600;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18);
+}}
+html[data-theme="dark"] .news-pg-btn.active {{
+  background: #F5F5F7;
+  color: #111318;
 }}
 .news-more-btn {{
-  height: 32px;
-  padding: 0 16px;
+  height: 36px;
+  padding: 0 18px;
   border-radius: 999px;
-  border: 1px solid var(--accent);
-  background: var(--accent-soft);
-  color: var(--accent);
-  font-size: 12.2px;
-  font-weight: 600;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  border: 1px solid rgba(255, 255, 255, 0.72);
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  color: #1C1C1E;
+  font-size: 12.4px;
+  font-weight: 500;
+  letter-spacing: -0.01em;
   cursor: pointer;
-  margin-left: 6px;
-  transition: background 120ms ease, transform 120ms ease;
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background 140ms ease, box-shadow 140ms ease;
+}}
+html[data-theme="dark"] .news-more-btn {{
+  background: rgba(28, 30, 38, 0.84);
+  border-color: rgba(255, 255, 255, 0.16);
+  color: #F5F5F7;
+  box-shadow: 0 6px 22px rgba(0, 0, 0, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }}
 .news-more-btn:hover {{
-  background: var(--accent);
-  color: var(--accent-on);
+  background: rgba(255, 255, 255, 0.96);
+  transform: translateY(-1px);
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.18);
+}}
+html[data-theme="dark"] .news-more-btn:hover {{
+  background: rgba(42, 45, 56, 0.94);
+}}
+.news-more-btn:active {{
+  transform: scale(0.96);
 }}
 .news-card.pg-hidden {{
   display: none !important;
@@ -706,22 +752,34 @@ html[data-theme="dark"] .newtab-wrap {{
   flex-shrink: 0;
 }}
 .glass-pill {{
-  background: transparent;
-  color: var(--accent);
-  border: 1px solid var(--accent);
+  background: rgba(255, 255, 255, 0.84);
+  -webkit-backdrop-filter: blur(20px) saturate(180%);
+  backdrop-filter: blur(20px) saturate(180%);
+  color: #1C1C1E;
+  border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 9999px;
   padding: 6px 14px;
-  font-size: 12.5px;
-  font-weight: 400;
+  font-size: 12.2px;
+  font-weight: 500;
   cursor: pointer;
   white-space: nowrap;
-  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), background 120ms ease;
+  box-shadow: 0 2px 10px rgba(15, 23, 42, 0.08);
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background 140ms ease;
+}}
+html[data-theme="dark"] .glass-pill {{
+  background: rgba(34, 36, 46, 0.84);
+  color: #F5F5F7;
+  border-color: rgba(255, 255, 255, 0.16);
 }}
 .glass-pill:hover {{
-  background: var(--accent-soft);
+  background: rgba(255, 255, 255, 0.96);
+  transform: translateY(-1px);
+}}
+html[data-theme="dark"] .glass-pill:hover {{
+  background: rgba(48, 52, 64, 0.94);
 }}
 .glass-pill:active {{
-  transform: scale(0.95);
+  transform: scale(0.96);
 }}
 /* Apple grouped/inset list for Recently Visited (per ios.md) */
 .recent-list {{
@@ -966,22 +1024,41 @@ html[data-theme="dark"] .sf-row {{
 .customize-btn {{
   position: fixed;
   right: 18px;
-  bottom: 16px;
-  background: var(--nt-tile);
-  color: var(--nt-ink);
-  border: 1px solid var(--nt-line);
+  bottom: 18px;
+  height: 36px;
+  background: rgba(255, 255, 255, 0.86);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  color: #1C1C1E;
+  border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: 999px;
-  padding: 7px 14px;
-  font-size: 12px;
+  padding: 0 15px;
+  font-size: 12.4px;
   font-weight: 500;
+  letter-spacing: -0.01em;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
+  gap: 7px;
   cursor: pointer;
-  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.08);
+  box-shadow: 0 6px 22px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background 140ms ease, box-shadow 140ms ease;
+}}
+html[data-theme="dark"] .customize-btn {{
+  background: rgba(28, 30, 38, 0.84);
+  color: #F5F5F7;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 8px 26px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }}
 .customize-btn:hover {{
-  border-color: var(--accent);
+  background: rgba(255, 255, 255, 0.96);
+  transform: translateY(-1px);
+  box-shadow: 0 8px 26px rgba(15, 23, 42, 0.18);
+}}
+html[data-theme="dark"] .customize-btn:hover {{
+  background: rgba(42, 45, 56, 0.94);
+}}
+.customize-btn:active {{
+  transform: scale(0.96);
 }}
 .customize-pop {{
   display: none;
@@ -1240,16 +1317,18 @@ html[data-theme="dark"] .sf-row {{
 .newtab-wrap.has-wp .news-region-sel,
 .newtab-wrap.has-wp .sf-seg,
 .newtab-wrap.has-wp .customize-btn {{
-  background: rgba(255, 255, 255, 0.94);
-  color: #141821;
-  border-color: rgba(255, 255, 255, 0.65);
-  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.16);
+  background: rgba(255, 255, 255, 0.88);
+  -webkit-backdrop-filter: blur(22px) saturate(180%);
+  backdrop-filter: blur(22px) saturate(180%);
+  color: #1C1C1E;
+  border-color: rgba(255, 255, 255, 0.72);
+  box-shadow: 0 4px 18px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }}
 html[data-theme="dark"] .newtab-wrap.has-wp .seg-btn,
 html[data-theme="dark"] .newtab-wrap.has-wp .news-region-sel,
 html[data-theme="dark"] .newtab-wrap.has-wp .sf-seg,
 html[data-theme="dark"] .newtab-wrap.has-wp .customize-btn {{
-  background: rgba(28, 30, 38, 0.92);
+  background: rgba(28, 30, 38, 0.84);
   color: #F5F5F7;
   border-color: rgba(255, 255, 255, 0.18);
 }}
@@ -2650,18 +2729,23 @@ button.row:hover {{
       }});
       newsPager.innerHTML = "";
       if (totalPages > 1) {{
+        const seg = document.createElement("div");
+        seg.className = "news-pager-seg";
         for (let p = 1; p <= totalPages; p++) {{
           const b = document.createElement("button");
           b.type = "button";
           b.className = "news-pg-btn" + (!showAll && p === curPage ? " active" : "");
           b.textContent = String(p);
           b.addEventListener("click", function() {{ showAll = false; curPage = p; renderNewsPage(); }});
-          newsPager.appendChild(b);
+          seg.appendChild(b);
         }}
+        newsPager.appendChild(seg);
         const more = document.createElement("button");
         more.type = "button";
         more.className = "news-more-btn";
-        more.textContent = showAll ? "Show Page 1" : "Show More News";
+        more.innerHTML = showAll
+          ? 'Show Less <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+          : 'Show More <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
         more.addEventListener("click", function() {{ showAll = !showAll; curPage = 1; renderNewsPage(); }});
         newsPager.appendChild(more);
       }}
@@ -4112,7 +4196,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.6.3 · Made by koiwaumare · Chromium {}</p>
+        <p class="page-sub">Vane 1.6.4 · Made by koiwaumare · Chromium {}</p>
       </div>
     </div>
   </div>

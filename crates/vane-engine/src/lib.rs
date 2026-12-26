@@ -58,6 +58,12 @@ pub fn decode_icon_png_rgba(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
     };
     Some((resized.width(), resized.height(), resized.into_raw()))
 }
+
+/// Decodes an embedded PNG asset at native resolution into RGBA8 pixels.
+pub fn decode_png_rgba_full(bytes: &[u8]) -> Option<(u32, u32, Vec<u8>)> {
+    let img = image::load_from_memory(bytes).ok()?.into_rgba8();
+    Some((img.width(), img.height(), img.into_raw()))
+}
 pub use news::{
     NewsFetcher, NewsItem, WallpaperPhoto, NEWS_CATEGORIES, NEWS_REGIONS,
 };
