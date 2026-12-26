@@ -52,7 +52,8 @@ use vane_engine::{
     AdblockUpdateChecker,
     AdblockUpdateStatus, AudioSpectrumCapture, CapturedFrame, ContentRect, ContextMenuInfo, CwsInstallEvent, CwsInstaller, EngineEvent,
     FaviconLoader, FxRatesFetcher, ExtensionCardData, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
-    SearchSuggester, VRenderMFetcher, VaneEngine, VaneNativeBlock, VaneNativeDocument, WallpaperPhoto,
+    SearchSuggester, VColor, VHttpMethod, VNetRequest, VRenderBlock, VRenderDocument,
+    VRenderMFetcher, VaneEngine, WallpaperPhoto,
 };
 
 const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
@@ -307,7 +308,9 @@ struct VaneApp {
     last_recovery_check: Instant,
     tab_last_recovered: HashMap<u64, Instant>,
     vrenderm_fetcher: VRenderMFetcher,
-    native_docs: HashMap<u64, VaneNativeDocument>,
+    native_docs: HashMap<u64, VRenderDocument>,
+    native_img_textures: HashMap<String, egui::TextureHandle>,
+    native_form_inputs: HashMap<(u64, usize, String), String>,
     native_loading_url: HashMap<u64, String>,
     tab_force_native: BTreeSet<u64>,
     tab_force_compat: BTreeSet<u64>,
@@ -766,6 +769,8 @@ impl VaneApp {
             tab_last_recovered: HashMap::new(),
             vrenderm_fetcher: VRenderMFetcher::new(),
             native_docs: HashMap::new(),
+            native_img_textures: HashMap::new(),
+            native_form_inputs: HashMap::new(),
             native_loading_url: HashMap::new(),
             tab_force_native: BTreeSet::new(),
             tab_force_compat: BTreeSet::new(),
@@ -4369,12 +4374,32 @@ impl eframe::App for VaneApp {
                 self.refresh_open_internal_tabs();
             }
         }
-        // Poll pure-Rust vRenderM Native backend responses
+        // Poll VaneSDK vRenderM Native backend responses (+ upload decoded PNG/JPEG GPU textures)
         for (ntab_id, doc) in self.vrenderm_fetcher.poll() {
             let final_url = doc.final_url.clone();
             let req_url = doc.requested_url.clone();
             let title = doc.title.clone();
             let is_err = doc.error.is_some();
+            if self.native_img_textures.len() > 128 {
+                self.native_img_textures.clear();
+            }
+            for (img_url, im) in &doc.images {
+                if !self.native_img_textures.contains_key(img_url) && im.width > 0 && im.height > 0 {
+                    let expected = (im.width as usize) * (im.height as usize) * 4;
+                    if im.rgba.len() == expected {
+                        let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                            [im.width as usize, im.height as usize],
+                            &im.rgba,
+                        );
+                        let tex = ctx.load_texture(
+                            format!("vrenderm_img:{img_url}"),
+                            color_img,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.native_img_textures.insert(img_url.clone(), tex);
+                    }
+                }
+            }
             if self
                 .native_loading_url
                 .get(&ntab_id)
@@ -4386,6 +4411,9 @@ impl eframe::App for VaneApp {
             if let Some(idx) = self.tab_index(ntab_id) {
                 if self.state.tabs[idx].url == req_url || self.state.tabs[idx].url == final_url {
                     self.state.tabs[idx].loading = false;
+                    if !is_err && !final_url.is_empty() && final_url != self.state.tabs[idx].url {
+                        self.state.tabs[idx].url = final_url.clone();
+                    }
                     if !title.is_empty() {
                         self.state.tabs[idx].title = title.clone();
                     }
@@ -12934,14 +12962,14 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.8 · Made by koiwaumare",
+                                            "Version 1.6.9 · Made by koiwaumare",
                                             egui::FontId::proportional(11.5),
                                             p.accent,
                                         );
                                         ui.add_space(28.0);
                                         ui.label(
                                             egui::RichText::new(
-                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine → vModulo (vRenderM, vElements, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
+                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine → VaneSDK v0.1.0 → vModulo (vRenderM, vElements, vMedia, vAudio,\nvMotion, vNet, vShield, vVault, vExtensions, vWorkspace) with strict site isolation.",
                                             )
                                             .size(12.2)
                                             .color(p.ink_muted),
@@ -12970,7 +12998,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.8 · 10 vModulo subsystems ({})", self.state.vengine_render_mode.short_label())),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.9 · VaneSDK v0.1.0 · 10 vModulo ({})", self.state.vengine_render_mode.short_label())),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -13444,23 +13472,41 @@ impl VaneApp {
                     .native_loading_url
                     .get(&tab_id)
                     .is_some_and(|u| u == &tab_url);
+                let is_priv_tab = self
+                    .tab_index(tab_id)
+                    .is_some_and(|i| self.state.tabs[i].is_private);
                 if need_fetch && !already_loading {
                     self.native_loading_url.insert(tab_id, tab_url.clone());
                     if let Some(idx) = self.tab_index(tab_id) {
                         self.state.tabs[idx].loading = true;
                     }
-                    self.vrenderm_fetcher.fetch(tab_id, tab_url.clone());
+                    self.vrenderm_fetcher
+                        .fetch_with_privacy(tab_id, tab_url.clone(), is_priv_tab);
                 }
                 let mut nav_native: Option<String> = None;
+                let mut form_submit: Option<VNetRequest> = None;
                 let mut reload_native = false;
                 let mut switch_compat = false;
                 let doc_snap = self.native_docs.get(&tab_id).cloned();
                 let is_loading = self.native_loading_url.get(&tab_id).is_some_and(|u| u == &tab_url);
                 let builder = egui::UiBuilder::new().max_rect(egui_rect);
                 let rctx = ui.ctx().clone();
+                let to_egui = |c: VColor| egui::Color32::from_rgba_unmultiplied(c.r, c.g, c.b, c.a);
+                let page_bg = doc_snap
+                    .as_ref()
+                    .and_then(|d| d.page_bg)
+                    .map(to_egui)
+                    .unwrap_or(p.canvas);
+                let raw_fg = doc_snap.as_ref().and_then(|d| d.page_fg);
+                let page_fg = match (doc_snap.as_ref().and_then(|d| d.page_bg), raw_fg) {
+                    (Some(bg), Some(fg)) if bg.contrast_ratio(fg) >= 3.5 => to_egui(fg),
+                    (Some(bg), _) if bg.luminance() > 0.5 => egui::Color32::from_rgb(0x18, 0x18, 0x1B),
+                    (Some(_), _) => egui::Color32::from_rgb(0xF4, 0xF4, 0xF5),
+                    _ => p.ink,
+                };
                 ui.scope_builder(builder, |ui| {
-                    ui.painter().rect_filled(egui_rect, 0.0, p.canvas);
-                    // Slim vRenderM Native top bar
+                    ui.painter().rect_filled(egui_rect, 0.0, page_bg);
+                    // Slim VaneSDK vRenderM Native top bar
                     let bar_r = egui::Rect::from_min_size(
                         egui_rect.min,
                         egui::vec2(egui_rect.width(), 34.0),
@@ -13474,7 +13520,7 @@ impl VaneApp {
                     ui.scope_builder(bar_builder, |ui| {
                         ui.horizontal_centered(|ui| {
                             ui.label(
-                                egui::RichText::new("VaneOS · vRenderM Native")
+                                egui::RichText::new("VaneOS · VaneSDK v0.1 · vRenderM")
                                     .size(11.0)
                                     .strong()
                                     .color(p.accent),
@@ -13483,10 +13529,15 @@ impl VaneApp {
                                 if d.error.is_none() {
                                     ui.label(
                                         egui::RichText::new(format!(
-                                            "· {} DOM · {} boxes · {}µs · {}ms · 0 WebView2",
-                                            d.dom_nodes, d.layout_boxes, d.parse_us, d.fetch_ms
+                                            "· HTTP {} · {}ms · {} DOM · {} CSS · {} img · {} cookies · 0 WebView2",
+                                            d.status_code,
+                                            d.fetch_ms,
+                                            d.dom_nodes,
+                                            d.css_rules,
+                                            d.images_loaded,
+                                            d.cookies_count
                                         ))
-                                        .size(10.8)
+                                        .size(10.6)
                                         .color(p.ink_muted),
                                     );
                                 }
@@ -13511,16 +13562,19 @@ impl VaneApp {
                             .id_salt(("vrenderm_scroll", tab_id))
                             .auto_shrink([false, false])
                             .show(ui, |ui| {
-                                let pad_x = ((body_r.width() - 820.0) * 0.5).max(28.0);
+                                let content_max_w = 920.0_f32;
+                                let pad_x = ((body_r.width() - content_max_w) * 0.5).max(28.0);
+                                let avail_inner_w = (body_r.width() - pad_x * 2.0).max(240.0);
                                 egui::Frame::new()
                                     .inner_margin(egui::Margin::symmetric(pad_x as i8, 22))
                                     .show(ui, |ui| {
+                                        ui.set_max_width(avail_inner_w);
                                         if is_loading && doc_snap.is_none() {
                                             ui.add_space(40.0);
                                             ui.horizontal(|ui| {
                                                 ui.spinner();
                                                 ui.label(
-                                                    egui::RichText::new(format!("Fetching via vNet -> vRenderM: {tab_url}"))
+                                                    egui::RichText::new(format!("Fetching via VaneSDK vNet: {tab_url}"))
                                                         .size(13.5)
                                                         .color(p.ink_muted),
                                                 );
@@ -13528,7 +13582,7 @@ impl VaneApp {
                                         } else if let Some(ref d) = doc_snap {
                                             if let Some(ref err) = d.error {
                                                 ui.add_space(28.0);
-                                                ui.label(egui::RichText::new("vRenderM could not render this page").size(18.0).strong().color(p.ink));
+                                                ui.label(egui::RichText::new("vRenderM could not render this page").size(18.0).strong().color(page_fg));
                                                 ui.add_space(6.0);
                                                 ui.label(egui::RichText::new(err).color(p.error));
                                                 ui.add_space(12.0);
@@ -13554,42 +13608,210 @@ impl VaneApp {
                                                 }
                                                 for blk in &d.blocks {
                                                     match blk {
-                                                        VaneNativeBlock::Heading { level, text } => {
+                                                        VRenderBlock::NavBar { links } => {
+                                                            ui.horizontal_wrapped(|ui| {
+                                                                ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                                                for (lbl, href) in links {
+                                                                    if widgets::vane_chip_button(ui, &rctx, lbl, false, p)
+                                                                        .on_hover_text(href)
+                                                                        .clicked()
+                                                                    {
+                                                                        nav_native = Some(href.clone());
+                                                                    }
+                                                                }
+                                                            });
+                                                            ui.add_space(10.0);
+                                                        }
+                                                        VRenderBlock::Heading { level, text, color } => {
                                                             let sz = match level {
-                                                                1 => 26.0,
-                                                                2 => 20.0,
-                                                                3 => 16.5,
-                                                                _ => 14.5,
+                                                                1 => 27.0,
+                                                                2 => 21.0,
+                                                                3 => 17.0,
+                                                                4 => 15.0,
+                                                                _ => 13.5,
                                                             };
+                                                            let fg = color.map(to_egui).unwrap_or(page_fg);
                                                             ui.add_space(if *level == 1 { 8.0 } else { 10.0 });
-                                                            ui.label(egui::RichText::new(text).size(sz).strong().color(p.ink));
+                                                            ui.label(egui::RichText::new(text).size(sz).strong().color(fg));
                                                             ui.add_space(4.0);
                                                         }
-                                                        VaneNativeBlock::Paragraph(text) => {
-                                                            ui.label(egui::RichText::new(text).size(14.0).color(p.ink));
+                                                        VRenderBlock::Paragraph { spans, color, bg } => {
+                                                            let base_fg = color.map(to_egui).unwrap_or(page_fg);
+                                                            let mut draw_spans = |ui: &mut egui::Ui| {
+                                                                ui.horizontal_wrapped(|ui| {
+                                                                    ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
+                                                                    for sp in spans {
+                                                                        let mut rt = egui::RichText::new(&sp.text).size(14.0);
+                                                                        if sp.bold { rt = rt.strong(); }
+                                                                        if sp.italic { rt = rt.italics(); }
+                                                                        if sp.code { rt = rt.monospace().size(12.6); }
+                                                                        if let Some(ref href) = sp.href {
+                                                                            rt = rt.color(p.accent);
+                                                                            if ui.add(egui::Link::new(rt)).on_hover_text(href).clicked() {
+                                                                                nav_native = Some(href.clone());
+                                                                            }
+                                                                        } else {
+                                                                            rt = rt.color(sp.color.map(to_egui).unwrap_or(base_fg));
+                                                                            ui.label(rt);
+                                                                        }
+                                                                    }
+                                                                });
+                                                            };
+                                                            if let Some(bgc) = bg {
+                                                                egui::Frame::new()
+                                                                    .fill(to_egui(*bgc))
+                                                                    .corner_radius(6.0)
+                                                                    .inner_margin(egui::Margin::symmetric(10, 6))
+                                                                    .show(ui, draw_spans);
+                                                            } else {
+                                                                draw_spans(ui);
+                                                            }
                                                             ui.add_space(6.0);
                                                         }
-                                                        VaneNativeBlock::Link { text, href } => {
-                                                            if ui
-                                                                .add(egui::Hyperlink::from_label_and_url(
-                                                                    egui::RichText::new(text).size(13.8).color(p.accent),
-                                                                    href,
-                                                                ))
-                                                                .on_hover_text(href)
-                                                                .clicked()
-                                                            {
-                                                                nav_native = Some(href.clone());
+                                                        VRenderBlock::Image { url, alt, link_href, .. } => {
+                                                            if let Some(tex) = self.native_img_textures.get(url) {
+                                                                let sz = tex.size_vec2();
+                                                                let max_w = avail_inner_w.min(680.0);
+                                                                let scale = if sz.x > max_w { max_w / sz.x.max(1.0) } else { 1.0 };
+                                                                let draw_sz = egui::vec2(sz.x * scale, sz.y * scale);
+                                                                let resp = ui.add(
+                                                                    egui::Image::new((tex.id(), draw_sz))
+                                                                        .corner_radius(6.0)
+                                                                        .sense(if link_href.is_some() { egui::Sense::click() } else { egui::Sense::hover() }),
+                                                                );
+                                                                if let Some(ref href) = link_href {
+                                                                    if resp.on_hover_text(href).clicked() {
+                                                                        nav_native = Some(href.clone());
+                                                                    }
+                                                                } else if !alt.is_empty() {
+                                                                    resp.on_hover_text(alt);
+                                                                }
+                                                            } else if !alt.is_empty() {
+                                                                ui.label(egui::RichText::new(format!("[Image: {alt}]")).size(11.8).italics().color(p.ink_muted));
                                                             }
-                                                            ui.add_space(3.0);
+                                                            ui.add_space(6.0);
                                                         }
-                                                        VaneNativeBlock::ListItem(text) => {
+                                                        VRenderBlock::Form { id, action, method, fields, submit_label } => {
+                                                            egui::Frame::new()
+                                                                .fill(p.surface)
+                                                                .corner_radius(10.0)
+                                                                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                                                                .inner_margin(egui::Margin::same(12))
+                                                                .show(ui, |ui| {
+                                                                    let mut do_submit = false;
+                                                                    ui.horizontal_wrapped(|ui| {
+                                                                        for f in fields {
+                                                                            if f.field_type == "hidden" {
+                                                                                continue;
+                                                                            }
+                                                                            let key = (tab_id, *id, f.name.clone());
+                                                                            let entry = self
+                                                                                .native_form_inputs
+                                                                                .entry(key)
+                                                                                .or_insert_with(|| f.value.clone());
+                                                                            let edit = if f.field_type == "password" {
+                                                                                egui::TextEdit::singleline(entry)
+                                                                                    .password(true)
+                                                                                    .hint_text(&f.placeholder)
+                                                                                    .desired_width(220.0)
+                                                                            } else {
+                                                                                egui::TextEdit::singleline(entry)
+                                                                                    .hint_text(if f.placeholder.is_empty() { &f.name } else { &f.placeholder })
+                                                                                    .desired_width(240.0)
+                                                                            };
+                                                                            let resp = ui.add(edit);
+                                                                            if resp.lost_focus() && ui.input(|i| i.key_pressed(egui::Key::Enter)) {
+                                                                                do_submit = true;
+                                                                            }
+                                                                        }
+                                                                        if widgets::apple_primary_button(ui, &rctx, submit_label, p).clicked() {
+                                                                            do_submit = true;
+                                                                        }
+                                                                    });
+                                                                    if do_submit {
+                                                                        let mut ser = vane_sdk::url_form_encode_pairs(
+                                                                            fields.iter().map(|f| {
+                                                                                let val = if f.field_type == "hidden" {
+                                                                                    f.value.clone()
+                                                                                } else {
+                                                                                    self.native_form_inputs
+                                                                                        .get(&(tab_id, *id, f.name.clone()))
+                                                                                        .cloned()
+                                                                                        .unwrap_or_else(|| f.value.clone())
+                                                                                };
+                                                                                (f.name.clone(), val)
+                                                                            }),
+                                                                        );
+                                                                        let req = match method {
+                                                                            VHttpMethod::Post => VNetRequest::post_form(action.clone(), ser, Some(tab_url.clone())),
+                                                                            VHttpMethod::Get => {
+                                                                                let sep = if action.contains('?') { '&' } else { '?' };
+                                                                                let target = if ser.is_empty() {
+                                                                                    action.clone()
+                                                                                } else {
+                                                                                    format!("{action}{sep}{ser}")
+                                                                                };
+                                                                                ser.clear();
+                                                                                let mut r = VNetRequest::get(target);
+                                                                                r.referer = Some(tab_url.clone());
+                                                                                r
+                                                                            }
+                                                                        };
+                                                                        form_submit = Some(req);
+                                                                    }
+                                                                });
+                                                            ui.add_space(8.0);
+                                                        }
+                                                        VRenderBlock::ListItem { ordered_idx, spans } => {
                                                             ui.horizontal_wrapped(|ui| {
-                                                                ui.label(egui::RichText::new("•").color(p.accent).strong());
-                                                                ui.label(egui::RichText::new(text).size(13.6).color(p.ink));
+                                                                let marker = match ordered_idx {
+                                                                    Some(n) => format!("{n}."),
+                                                                    None => "•".to_string(),
+                                                                };
+                                                                ui.label(egui::RichText::new(marker).color(p.accent).strong());
+                                                                for sp in spans {
+                                                                    let mut rt = egui::RichText::new(&sp.text).size(13.6);
+                                                                    if sp.bold { rt = rt.strong(); }
+                                                                    if sp.italic { rt = rt.italics(); }
+                                                                    if let Some(ref href) = sp.href {
+                                                                        if ui.add(egui::Link::new(rt.color(p.accent))).on_hover_text(href).clicked() {
+                                                                            nav_native = Some(href.clone());
+                                                                        }
+                                                                    } else {
+                                                                        ui.label(rt.color(sp.color.map(to_egui).unwrap_or(page_fg)));
+                                                                    }
+                                                                }
                                                             });
                                                             ui.add_space(2.0);
                                                         }
-                                                        VaneNativeBlock::Code(text) => {
+                                                        VRenderBlock::Table { headers, rows } => {
+                                                            egui::Frame::new()
+                                                                .fill(p.surface)
+                                                                .corner_radius(8.0)
+                                                                .stroke(egui::Stroke::new(1.0_f32, p.border))
+                                                                .inner_margin(egui::Margin::same(8))
+                                                                .show(ui, |ui| {
+                                                                    egui::Grid::new(("vrenderm_tbl", tab_id, rows.len(), headers.len()))
+                                                                        .striped(true)
+                                                                        .spacing(egui::vec2(16.0, 6.0))
+                                                                        .show(ui, |ui| {
+                                                                            if !headers.is_empty() {
+                                                                                for h in headers {
+                                                                                    ui.label(egui::RichText::new(h).strong().size(12.2).color(p.ink));
+                                                                                }
+                                                                                ui.end_row();
+                                                                            }
+                                                                            for r in rows {
+                                                                                for c in r {
+                                                                                    ui.label(egui::RichText::new(c).size(12.0).color(p.ink));
+                                                                                }
+                                                                                ui.end_row();
+                                                                            }
+                                                                        });
+                                                                });
+                                                            ui.add_space(8.0);
+                                                        }
+                                                        VRenderBlock::Code(text) => {
                                                             egui::Frame::new()
                                                                 .fill(p.surface)
                                                                 .corner_radius(8.0)
@@ -13599,7 +13821,7 @@ impl VaneApp {
                                                                 });
                                                             ui.add_space(6.0);
                                                         }
-                                                        VaneNativeBlock::Quote(text) => {
+                                                        VRenderBlock::Quote(text) => {
                                                             egui::Frame::new()
                                                                 .fill(p.accent_soft)
                                                                 .corner_radius(6.0)
@@ -13609,7 +13831,7 @@ impl VaneApp {
                                                                 });
                                                             ui.add_space(6.0);
                                                         }
-                                                        VaneNativeBlock::Divider => {
+                                                        VRenderBlock::Divider => {
                                                             ui.add_space(6.0);
                                                             ui.separator();
                                                             ui.add_space(6.0);
@@ -13633,7 +13855,18 @@ impl VaneApp {
                     if let Some(idx) = self.tab_index(tab_id) {
                         self.state.tabs[idx].loading = true;
                     }
-                    self.vrenderm_fetcher.fetch(tab_id, tab_url);
+                    self.vrenderm_fetcher
+                        .fetch_with_privacy(tab_id, tab_url, is_priv_tab);
+                } else if let Some(mut freq) = form_submit {
+                    freq.private_mode = is_priv_tab;
+                    let target = freq.url.clone();
+                    self.native_docs.remove(&tab_id);
+                    self.native_loading_url.insert(tab_id, target.clone());
+                    if let Some(idx) = self.tab_index(tab_id) {
+                        self.state.tabs[idx].url = target;
+                        self.state.tabs[idx].loading = true;
+                    }
+                    self.vrenderm_fetcher.submit_form(tab_id, freq);
                 } else if let Some(href) = nav_native {
                     self.navigate_tab(tab_id, &href, frame);
                 }

@@ -1,0 +1,16 @@
+[package]
+name = "vane-sdk"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+
+[dependencies]
+serde_json.workspace = true
+url.workspace = true
+cookie = "0.18"
+flate2 = "1.1"
+image = { version = "0.25", default-features = false, features = ["png"] }
+zune-jpeg = "0.5"
+
+[target.'cfg(windows)'.dependencies]
+windows-sys.workspace = true

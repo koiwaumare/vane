@@ -2,12 +2,13 @@
 resolver = "2"
 members = [
     "crates/vane-core",
+    "crates/vane-sdk",
     "crates/vane-engine",
     "crates/vane-app",
 ]
 
 [workspace.package]
-version = "1.6.8"
+version = "1.6.9"
 edition = "2021"
 license = "MIT"
 
@@ -42,6 +43,7 @@ windows-sys = { version = "0.59", features = [
     "Win32_UI_WindowsAndMessaging",
 ] }
 vane-core = { path = "crates/vane-core" }
+vane-sdk = { path = "crates/vane-sdk" }
 vane-engine = { path = "crates/vane-engine" }
 
 [profile.release]

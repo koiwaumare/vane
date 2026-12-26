@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.9)
+
+- **VaneSDK `v0.1.0` (`crates/vane-sdk`):** Vane's own pure-Rust browser SDK (`VaneOS → vEngine → VaneSDK → vModulo`) providing `net` (TLS 1.2/1.3, HTTP/2, desktop UA, Gzip/Deflate + `flate2` fallback, post-redirect URL tracking, RFC 6265 cookie jar, 24 MB LRU cache, Cloudflare DoH diagnostics), `dom` (`vHTML5` arena tree + implicit auto-closing + entity decoding), `css` (`vCSS` cascade + `display: none` pruning + contrast guard), `media` (PNG + pure-Rust JPEG decoder), `render` (concurrent `vRenderM` pipeline with `NavBar`, inline links, images, tables & GET/POST forms), and `plugin` (`VaneModule` trait). See [docs/VANE_SDK.md](docs/VANE_SDK.md).
+- **Rich `vRenderM Native` UI:** Displays real decoded PNG/JPEG images, horizontal navigation bars, styled inline links, bordered tables, and working interactive HTML forms with **zero WebView2 host** spawned.
+
 ## Highlights (v1.6.8)
 
 - **VaneOS → vEngine → vModulo Architecture:** Clean 3-tier hierarchy coordinating 10 modular subsystems — `vRenderM`, `vElements`, `vMedia`, `vAudio`, `vMotion`, `vNet`, `vShield`, `vVault`, `vExtensions`, and `vWorkspace` — observable live on `vane://inspector`.

@@ -45,7 +45,7 @@ pub fn build_vmodulo_runtime(
             status: if native_tab_count > 0 { "Native Active" } else { "Isolated" },
             isolated: true,
             detail: format!(
-                "vEngine {vengine_ver} · {render_mode_label} · {native_tab_count} pure-Rust native tab(s) · {renderer_procs} sandboxed site process(es)"
+                "VaneSDK v0.1.0 · vEngine {vengine_ver} · {render_mode_label} · {native_tab_count} pure-Rust native tab(s) · {renderer_procs} sandboxed site process(es)"
             ),
         },
         VModuloDescriptor {
@@ -86,7 +86,7 @@ pub fn build_vmodulo_runtime(
             category: "Network",
             status: "Isolated",
             isolated: true,
-            detail: "WinHTTP native HTTPS stack, encrypted DoH DNS, O(labels) VNetRuleTrie filter & multi-download engine".to_string(),
+            detail: "VaneSDK vNet (TLS 1.2/1.3, HTTP/2, Gzip/Deflate, Cookies, DoH) · O(labels) VNetRuleTrie & multi-download engine".to_string(),
         },
         VModuloDescriptor {
             id: "vshield",
@@ -164,7 +164,7 @@ pub fn vmodulo_schematic_svg() -> &'static str {
 
   <!-- Tier 2: vEngine -->
   <rect x="18" y="64" width="784" height="44" rx="11" fill="url(#vmGrad)" stroke="currentColor" stroke-opacity="0.22"/>
-  <text x="410" y="83" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="12" font-weight="800" fill="currentColor" letter-spacing="0.03em">vEngine Core · vModulo Orchestrator</text>
+  <text x="410" y="83" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="12" font-weight="800" fill="currentColor" letter-spacing="0.03em">vEngine Core · VaneSDK v0.1 · vModulo Orchestrator</text>
   <text x="410" y="98" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="9.6" fill="currentColor" opacity="0.65">Native vRenderM migration bus · Isolated per-site execution · Adaptive state persistence</text>
 
   <g font-family="system-ui,-apple-system,Segoe UI,sans-serif" text-anchor="middle">

@@ -4556,15 +4556,17 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     }
 
     let libs = [
-        ("vane-app", "1.6.8", "VaneOS desktop shell, vElements adaptive UI, vMotion springs & state orchestration"),
-        ("vane-engine", "1.6.8", "vEngine + vModulo subsystems (vRenderM, vElements, vMedia, vAudio, vNet, vShield, vExtensions)"),
-        ("vane-core", "1.6.8", "Vane Command evaluator, extension permission auditor, notes, vault & atomic store"),
+        ("vane-sdk", "0.1.0", "Pure-Rust browser SDK: vNet (TLS 1.3/HTTP2/Cookies/DoH/Gzip), vHTML5, vCSS, vRenderM & PNG/JPEG decoder"),
+        ("vane-app", "1.6.9", "VaneOS desktop shell, vElements adaptive UI, vMotion springs & state orchestration"),
+        ("vane-engine", "1.6.9", "vEngine + vModulo subsystems (vRenderM, vElements, vMedia, vAudio, vNet, vShield, vExtensions)"),
+        ("vane-core", "1.6.9", "Vane Command evaluator, extension permission auditor, notes, vault & atomic store"),
         ("wry", "0.58.2", "Cross-platform compatibility viewport bridge during vRenderM migration"),
         ("cpal / rustfft", "0.15.3 / 6.4.1", "Live WASAPI loopback audio capture and 2048-pt Hann FFT spectrum analyzer"),
         ("window-vibrancy / material-colors", "0.6.0 / 0.4.2", "Native Mica/Acrylic/Tabbed glass and Material You HCT color roles"),
         ("zip", "2.6.1", "Pure-Rust streaming CRX3/ZIP extension unpacker with zip-slip protection"),
         ("eframe / egui / egui_glow", "0.31.1", "Immediate-mode GPU UI renderer (OpenGL)"),
         ("windows-sys", "0.59.0", "Direct Win32 WinHTTP, DWM, canvas brush sync, clipper docking & AppUserModelID"),
+        ("cookie / flate2 / zune-jpeg", "0.18 / 1.1 / 0.5", "RFC 6265 cookie jar, gzip/deflate fallback decompression & pure-Rust JPEG codec"),
         ("serde / serde_json / url / image", "1.x / 2.5 / 0.25", "Atomic JSON persistence, WHATWG URL normalization, PNG/ICO codecs"),
     ];
     let mut lib_rows = String::new();
@@ -4600,12 +4602,12 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
   <section class="group">
     <h2 class="group-title">VaneOS Engine Migration Scorecard</h2>
     <div class="row">
-      <div><p class="row-title">Active Rendering Strategy</p><p class="row-sub">Phase-1 migration from compatibility host to pure-Rust vRenderM Native backend</p></div>
+      <div><p class="row-title">Active Rendering Strategy</p><p class="row-sub">Phase-1 migration powered by VaneSDK v0.1.0 &rarr; pure-Rust vRenderM Native backend</p></div>
       <span class="badge on">{}</span>
     </div>
     <div class="row">
-      <div><p class="row-title">Pure-Rust vModulo Coverage</p><p class="row-sub">{} of {} modules pure-Rust native · {} active vRenderM Native tab(s) running with zero bridge host</p></div>
-      <span class="badge on" style="font-variant-numeric:tabular-nums;">9 / 10 Native</span>
+      <div><p class="row-title">VaneSDK Pure-Rust Status</p><p class="row-sub">{} of {} vModulo modules pure-Rust · {} active vRenderM Native tab(s) running with zero bridge host</p></div>
+      <span class="badge on" style="font-variant-numeric:tabular-nums;">VaneSDK v0.1.0 Active</span>
     </div>
   </section>
   <section class="group">
