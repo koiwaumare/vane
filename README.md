@@ -2,6 +2,13 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.14)
+
+- **Native Chrome Extensions (`vEngine` 158 OSR):** Loads enabled unpacked MV2/MV3 extensions natively via `--load-extension`, renders `chrome-extension://` pages inside OSR tabs, and shows a pending-restart banner on `vane://extensions` when extensions change.
+- **`Vane Veil` Ephemeral Private Mode:** Rebrands Private Browsing to **`Vane Veil`** with an obsidian dark-glass homepage, **Veil-only** virtual region/timezone/geolocation/`Accept-Language` spoofing, localized Google→NCR rewriting, Veil-only `SOCKS5`/`HTTP`/Tor proxy support, and uncensored community search engines (`Startpage`, `SearXNG`, `Google Global NCR`, `Brave`, `DuckDuckGo`, `Custom`).
+- **From-Scratch `VaneShieldEngine` (`VaneSDK v0.5.0`):** Pure-Rust `O(labels)` reversed-domain trie blocker with `Off / Basic / Moderate / Strict` modes, per-site overrides, custom EasyList-style rules, strict tracking-parameter stripping, interactive **Pick Element** cosmetic hiding, upgraded Shield toolbar popover, and dedicated **`vane://shield` Dashboard**.
+- **Crash Hardening:** Adds `catch_unwind` guards around CEF FFI callbacks, explicit tab & `RequestContext` drop ordering before `cef::shutdown()`, audio frame bounds checks, and viewport/RGBA size guards prior to GPU texture uploads.
+
 ## Highlights (v1.6.13)
 
 - **D3D11 GPU-Accelerated `vEngine` OSR (`VaneSDK v0.4.1`):** Enables `--use-angle=d3d11`, `--enable-zero-copy`, `--enable-accelerated-video-decode`, `--enable-accelerated-mjpeg-decode`, `--disable-gpu-vsync`, and `CanvasOopRasterization` / `PlatformHEVCDecoderSupport` / `DirectCompositionVideoOverlays` with automatic primary-monitor refresh-rate matching (`60–144 Hz`).

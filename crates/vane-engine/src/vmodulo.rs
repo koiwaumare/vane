@@ -45,7 +45,7 @@ pub fn build_vmodulo_runtime(
             status: if native_tab_count > 0 { "CEF OSR Active" } else { "Isolated" },
             isolated: true,
             detail: format!(
-                "VaneSDK v0.4.1 · vEngine {vengine_ver} · D3D11 GPU OSR · Dirty-Rect Partial Upload · Smooth Scroll · vEngineWorker.exe · {render_mode_label} · {native_tab_count} CEF / {renderer_procs} proc(s)"
+                "VaneSDK v0.5.0 · vEngine {vengine_ver} · D3D11 GPU OSR · VaneShield · Dirty-Rect Paint · vEngineWorker.exe · {render_mode_label} · {native_tab_count} CEF / {renderer_procs} proc(s)"
             ),
         },
         VModuloDescriptor {
@@ -164,7 +164,7 @@ pub fn vmodulo_schematic_svg() -> &'static str {
 
   <!-- Tier 2: vEngine -->
   <rect x="18" y="64" width="784" height="44" rx="11" fill="url(#vmGrad)" stroke="currentColor" stroke-opacity="0.22"/>
-  <text x="410" y="83" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="12" font-weight="800" fill="currentColor" letter-spacing="0.03em">vEngine Core · VaneSDK v0.3 · vModulo Orchestrator</text>
+  <text x="410" y="83" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="12" font-weight="800" fill="currentColor" letter-spacing="0.03em">vEngine Core · VaneSDK v0.5 · vModulo Orchestrator</text>
   <text x="410" y="98" text-anchor="middle" font-family="system-ui,-apple-system,Segoe UI,sans-serif" font-size="9.6" fill="currentColor" opacity="0.65">Native vRenderM migration bus · Isolated per-site execution · Adaptive state persistence</text>
 
   <g font-family="system-ui,-apple-system,Segoe UI,sans-serif" text-anchor="middle">

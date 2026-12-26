@@ -18,15 +18,16 @@ pub use model::{
     BlockedEvent, Bookmark, BookmarkFolder, DnsProvider, DownloadEntry, DownloadStatus,
     HistoryEntry, NewsFeedMode, PaneFocus, SearchEngine, ShieldConfig, SplitViewState, StartupMode,
     Tab, TabGroup, TabGroupColor, ThemeMode, VElementsDensity, VEngineBackend,
-    VEngineRenderMode, WindowSurfaceStyle,
+    VEngineRenderMode, VeilRegion, VeilSearchEngine, WindowSurfaceStyle,
 };
 pub use notes::{load_notes, save_notes_atomic, NoteFolder, NoteItem, NotesStore};
 pub use router::suspend_idle_tabs;
 pub use shield::ShieldEngine;
 pub use store::{load_state, save_state_atomic, LoadOutcome, STATE_VERSION};
 pub use url_util::{
-    extract_host, is_vane_url, normalize_input_url, normalize_input_url_with_engine,
-    resolve_quick_search_url, short_title_for_url, site_search_label,
+    extract_host, is_vane_url, normalize_input_url, normalize_input_url_for_veil,
+    normalize_input_url_with_engine, resolve_quick_search_url, short_title_for_url,
+    site_search_label,
 };
 pub use vault::{
     decode_base32, generate_totp, parse_otpauth_uri, PasswordEntry, TotpEntry, VaultData,

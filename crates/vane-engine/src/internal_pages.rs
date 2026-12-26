@@ -111,6 +111,23 @@ pub struct InternalPageData {
     pub newtab_card_style: String,
     pub vengine_render_mode: String,
     pub native_tab_count: usize,
+    pub veil_search_engine_id: String,
+    pub veil_custom_search_url: String,
+    pub veil_region_id: String,
+    pub veil_proxy_url: String,
+    pub shield_default_mode: u8,
+    pub shield_ads_blocked: u64,
+    pub shield_trackers_blocked: u64,
+    pub shield_popups_blocked: u64,
+    pub shield_custom_blocked: u64,
+    pub shield_custom_rules: Vec<String>,
+    /// `(host, mode_override_opt, [ads, trackers, popups, custom])`
+    pub shield_site_rows: Vec<(String, Option<u8>, [u32; 4])>,
+    /// `(host, selectors)`
+    pub shield_cosmetic_rows: Vec<(String, Vec<String>)>,
+    /// `(host, url, category_label, rule)`
+    pub shield_recent_blocks: Vec<(String, String, String, String)>,
+    pub cef_extensions_restart_needed: bool,
 }
 
 fn html_escape(input: &str) -> String {
@@ -336,6 +353,197 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 .newtab-wrap.card-opaque {{
   --nt-blur: none;
   --nt-shadow: 0 4px 12px rgba(15, 23, 42, 0.04);
+}}
+.newtab-wrap.is-private {{
+  --nt-bg: #0B0E17;
+  --nt-tile: #141826;
+  --nt-line: rgba(165, 148, 249, 0.18);
+  --nt-divider: rgba(255, 255, 255, 0.08);
+  --nt-ink: #F8FAFC;
+  --nt-muted: #94A3B8;
+  --accent: #A594F9;
+  --accent-soft: rgba(165, 148, 249, 0.20);
+  --accent-on: #0F0B24;
+  background: radial-gradient(circle at 50% 0%, rgba(109, 93, 246, 0.18) 0%, rgba(11, 14, 23, 0) 54%), #0B0E17;
+  color: var(--nt-ink);
+}}
+.newtab-wrap.is-private.card-glass,
+.newtab-wrap.is-private.card-translucent,
+.newtab-wrap.is-private.card-opaque {{
+  --nt-tile: rgba(22, 26, 40, 0.82);
+  --nt-line: rgba(255, 255, 255, 0.12);
+  --nt-blur: blur(26px) saturate(160%);
+  --nt-shadow: 0 14px 36px rgba(0, 0, 0, 0.45), inset 0 1px 0 rgba(255, 255, 255, 0.08);
+}}
+.newtab-wrap.is-private .glass-pill {{
+  background: rgba(34, 38, 58, 0.90);
+  color: #F8FAFC;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 2px 10px rgba(0, 0, 0, 0.28);
+}}
+.newtab-wrap.is-private .glass-pill:hover {{
+  background: rgba(52, 58, 86, 0.96);
+  border-color: rgba(165, 148, 249, 0.48);
+}}
+.newtab-wrap.is-private .search-form {{
+  background: rgba(20, 24, 38, 0.92);
+  border-color: rgba(165, 148, 249, 0.30);
+  box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
+}}
+.newtab-wrap.is-private .priv-stat {{
+  background: rgba(255, 255, 255, 0.045);
+  border-color: rgba(255, 255, 255, 0.09);
+}}
+.newtab-wrap.is-private .fav-squircle {{
+  background: rgba(22, 26, 40, 0.88);
+  border-color: rgba(255, 255, 255, 0.11);
+}}
+.newtab-wrap.is-private .seg-btn {{
+  background: rgba(255, 255, 255, 0.06);
+  color: #CBD5E1;
+  border-color: rgba(255, 255, 255, 0.12);
+  box-shadow: none;
+}}
+.newtab-wrap.is-private .seg-btn:hover {{
+  color: #FFFFFF;
+  border-color: rgba(165, 148, 249, 0.6);
+}}
+.newtab-wrap.is-private .seg-btn.active {{
+  background: #A594F9;
+  color: #0F0B24;
+  border-color: #A594F9;
+  font-weight: 600;
+}}
+.newtab-wrap.is-private .text-input {{
+  background: rgba(11, 14, 23, 0.88);
+  color: #F8FAFC;
+  border-color: rgba(255, 255, 255, 0.14);
+}}
+.newtab-wrap.is-private .priv-domain-row {{
+  background: rgba(255, 255, 255, 0.04);
+  border-color: rgba(255, 255, 255, 0.08);
+}}
+.veil-badge {{
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
+  padding: 4px 12px;
+  border-radius: 999px;
+  font-size: 11.2px;
+  font-weight: 600;
+  letter-spacing: 0.015em;
+  background: rgba(165, 148, 249, 0.14);
+  color: #DDD6FE;
+  border: 1px solid rgba(165, 148, 249, 0.34);
+  margin-bottom: 14px;
+}}
+.veil-dot {{
+  width: 6px;
+  height: 6px;
+  border-radius: 50%;
+  background: #34D399;
+  box-shadow: 0 0 8px #34D399;
+}}
+.veil-grid {{
+  display: grid;
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+  gap: 12px;
+  width: 100%;
+}}
+@media (max-width: 720px) {{
+  .veil-grid {{ grid-template-columns: 1fr; }}
+}}
+.veil-card {{
+  background: rgba(22, 26, 40, 0.82);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  border-radius: 18px;
+  padding: 16px 18px;
+  -webkit-backdrop-filter: blur(26px) saturate(160%);
+  backdrop-filter: blur(26px) saturate(160%);
+  box-shadow: 0 12px 30px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.07);
+}}
+.veil-card-title {{
+  font-size: 13.5px;
+  font-weight: 600;
+  color: #F8FAFC;
+  margin: 0 0 3px;
+}}
+.veil-card-sub {{
+  font-size: 11.6px;
+  color: #94A3B8;
+  margin: 0 0 11px;
+}}
+.veil-pill-row {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+}}
+.shield-kpi-grid {{
+  display: grid;
+  grid-template-columns: repeat(5, minmax(0, 1fr));
+  gap: 10px;
+  margin-bottom: 18px;
+}}
+@media (max-width: 820px) {{
+  .shield-kpi-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+}}
+.shield-kpi {{
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  padding: 14px 15px;
+}}
+.shield-kpi-val {{
+  font-size: 22px;
+  font-weight: 700;
+  color: var(--ink);
+  line-height: 1.15;
+  letter-spacing: -0.02em;
+}}
+.shield-kpi-lbl {{
+  font-size: 11.5px;
+  color: var(--muted);
+  margin-top: 4px;
+}}
+.shield-table {{
+  width: 100%;
+  border-collapse: collapse;
+  font-size: 12.5px;
+}}
+.shield-table th, .shield-table td {{
+  text-align: left;
+  padding: 9px 10px;
+  border-bottom: 1px solid var(--border);
+  vertical-align: middle;
+}}
+.shield-table th {{
+  font-size: 11px;
+  font-weight: 600;
+  text-transform: uppercase;
+  letter-spacing: 0.04em;
+  color: var(--muted);
+}}
+.shield-sel {{
+  background: var(--canvas);
+  color: var(--ink);
+  border: 1px solid var(--border);
+  border-radius: 8px;
+  padding: 4px 8px;
+  font-size: 12px;
+  cursor: pointer;
+}}
+.ext-restart-banner {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  padding: 11px 14px;
+  margin-bottom: 14px;
+  border-radius: 12px;
+  background: rgba(245, 179, 66, 0.14);
+  border: 1px solid rgba(245, 179, 66, 0.42);
+  color: var(--ink);
+  font-size: 12.5px;
 }}
 .newtab-wrap.has-wp .news-card,
 .newtab-wrap.card-glass .news-card,
@@ -2373,6 +2581,42 @@ button.row:hover {{
       }}
     }});
   }}
+  const shieldRuleForm = document.getElementById("vane-shield-rule-form");
+  if (shieldRuleForm) {{
+    shieldRuleForm.addEventListener("submit", function(ev) {{
+      ev.preventDefault();
+      const input = document.getElementById("vane-shield-rule-input");
+      const val = input ? input.value.trim() : "";
+      if (val) {{
+        post("vane_cmd:shield_add_rule:" + val);
+        input.value = "";
+      }}
+    }});
+  }}
+  document.querySelectorAll("select[data-shield-site]").forEach(function(sel) {{
+    sel.addEventListener("change", function() {{
+      const host = sel.getAttribute("data-shield-site") || "";
+      if (host) post("vane_cmd:shield_site_mode:" + host + ":" + sel.value);
+    }});
+  }});
+  const veilCustomForm = document.getElementById("vane-veil-custom-form");
+  if (veilCustomForm) {{
+    veilCustomForm.addEventListener("submit", function(ev) {{
+      ev.preventDefault();
+      const input = document.getElementById("vane-veil-custom-input");
+      const val = input ? input.value.trim() : "";
+      if (val) post("vane_cmd:veil_custom_search:" + val);
+    }});
+  }}
+  const veilProxyForm = document.getElementById("vane-veil-proxy-form");
+  if (veilProxyForm) {{
+    veilProxyForm.addEventListener("submit", function(ev) {{
+      ev.preventDefault();
+      const input = document.getElementById("vane-veil-proxy-input");
+      const val = input ? input.value.trim() : "";
+      post("vane_cmd:veil_proxy:" + val);
+    }});
+  }}
   const histFilter = document.getElementById("history-filter");
   const histGroupRoot = document.getElementById("history-groups");
   const histEmptyFiltered = document.getElementById("history-empty-filtered");
@@ -2911,6 +3155,7 @@ button.row:hover {{
 fn page_nav(active: &str) -> String {
     let items = [
         ("New Tab", "vane://newtab"),
+        ("Shield", "vane://shield"),
         ("History", "vane://history"),
         ("Downloads", "vane://downloads"),
         ("Extensions", "vane://extensions"),
@@ -2953,30 +3198,36 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         "newtab-wrap"
     };
     let page_title = if data.is_private {
-        "Private Tab"
+        "Veil Tab"
     } else {
         "New Tab"
     };
     let heading_html = if data.is_private {
-        r##"<div class="brand-stack">
-      <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-label="Private Browsing">
-        <rect x="4" y="4" width="40" height="40" rx="12" fill="rgba(165,148,249,0.18)" stroke="rgba(165,148,249,0.45)" stroke-width="1.5"/>
-        <path d="M12 24h24" stroke="#A594F9" stroke-width="2.4" stroke-linecap="round"/>
-        <path d="M16 24l3-9.5a2 2 0 0 1 1.9-1.4h6.2a2 2 0 0 1 1.9 1.4L32 24" fill="#A594F9"/>
-        <circle cx="18.5" cy="30.5" r="4.2" stroke="#F2F4F8" stroke-width="2"/>
-        <circle cx="29.5" cy="30.5" r="4.2" stroke="#F2F4F8" stroke-width="2"/>
-        <line x1="22.7" y1="30.5" x2="25.3" y2="30.5" stroke="#F2F4F8" stroke-width="2"/>
+        r##"<div class="veil-badge"><span class="veil-dot"></span><span>Ephemeral Session &middot; Zero History</span></div>
+    <div class="brand-stack" style="margin-bottom:18px;">
+      <svg width="42" height="42" viewBox="0 0 48 48" fill="none" aria-label="Vane Veil">
+        <rect x="3" y="3" width="42" height="42" rx="13" fill="rgba(165,148,249,0.14)" stroke="rgba(165,148,249,0.48)" stroke-width="1.5"/>
+        <path d="M24 11l11 4.4v7.9c0 7.1-4.7 12.8-11 14.7-6.3-1.9-11-7.6-11-14.7v-7.9L24 11z" fill="rgba(165,148,249,0.20)" stroke="#A594F9" stroke-width="2" stroke-linejoin="round"/>
+        <path d="M18 22.5h12M20 26.5l4 4 4-4" stroke="#F8FAFC" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"/>
       </svg>
-      <h1 class="wordmark">Private Browsing</h1>
+      <h1 class="wordmark">Vane Veil</h1>
     </div>
-    <p class="private-hero-caption">Pages you visit in this tab are not saved to History, autofill is disabled, and cookies are cleared automatically when you close it.</p>"##
+    <p class="private-hero-caption">Zero history, isolated memory-only cookies, virtual region spoofing, and community uncensored search &mdash; active strictly in Veil tabs.</p>"##
             .to_string()
     } else {
         // Apple Safari Desktop Start Page: serene open canvas with zero hero logo or wordmark.
         r#"<div style="height:26px;"></div>"#.to_string()
     };
     let placeholder = if data.is_private {
-        "Search privately or enter website"
+        match data.veil_search_engine_id.as_str() {
+            "startpage" => "Search anonymously via Startpage or enter website",
+            "searxng" => "Search uncensored via SearXNG or enter website",
+            "google_ncr" => "Search Google Global (NCR) or enter website",
+            "brave" => "Search via Brave Search or enter website",
+            "duckduckgo" => "Search unfiltered via DuckDuckGo or enter website",
+            "custom" => "Search via custom Veil engine or enter website",
+            _ => "Search privately in Vane Veil or enter website",
+        }
     } else {
         "Search or enter website"
     };
@@ -2996,29 +3247,46 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     }
 
     let shield_title = if data.is_private {
-        "InPrivate Session Active"
+        "Vane Veil Active"
+    } else if data.shield_enabled {
+        "Vane Shield (VaneSDK) Active"
     } else if data.ublock_active {
         "uBlock Origin Lite Active"
-    } else if data.shield_enabled {
-        "Vane Shield Active"
     } else {
-        "Adblocker Paused"
+        "Vane Shield Paused"
+    };
+    let shield_mode_lbl = match data.shield_default_mode {
+        0 => "Off",
+        1 => "Basic",
+        3 => "Strict",
+        _ => "Moderate",
     };
     let shield_desc = if data.is_private {
+        let reg_lbl = match data.veil_region_id.as_str() {
+            "ch" => "Switzerland",
+            "us" => "United States",
+            "sg" => "Singapore",
+            "nl" => "Netherlands",
+            "jp" => "Japan",
+            _ => "Direct",
+        };
         format!(
-            "No history saved · DNS: {}{}",
-            html_escape(&data.dns_provider_label),
-            if data.proxy_active { " · Proxy active" } else { "" }
+            "No history saved · Vane Shield: {shield_mode_lbl} · Region: {reg_lbl}{}",
+            if !data.veil_proxy_url.trim().is_empty() || data.proxy_active {
+                " · Proxy active"
+            } else {
+                ""
+            }
         )
-    } else if data.ublock_active {
+    } else if data.shield_enabled {
         format!(
-            "Blocking ads & trackers · DNS: {}{}",
+            "Mode: {shield_mode_lbl} · DNS: {}{}",
             html_escape(&data.dns_provider_label),
             if data.proxy_active { " · Proxy active" } else { "" }
         )
     } else {
         format!(
-            "{} trackers blocked · DNS: {}",
+            "{} blocked · DNS: {}",
             data.blocked_total,
             html_escape(&data.dns_provider_label)
         )
@@ -3026,12 +3294,10 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     let privacy_html = if !data.enable_privacy_report && !data.is_private {
         String::new()
     } else {
-        let ubol_status = if data.ublock_active {
-            "Active (MV3)"
-        } else if data.shield_enabled {
-            "Shield JS"
+        let mode_stat = if data.shield_enabled {
+            format!("{shield_mode_lbl}")
         } else {
-            "Paused"
+            "Paused".to_string()
         };
         let cookies_status = if data.block_third_party_cookies {
             "Blocked"
@@ -3054,15 +3320,19 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                 .collect()
         };
         let dash_btns = if data.ublock_active {
-            r#"<button type="button" class="glass-pill" data-cmd="open_ubol_dashboard">uBlock Dashboard</button><button type="button" class="glass-pill" data-cmd="adblock_install_update">Update uBOL</button>"#
+            r#"<button type="button" class="glass-pill" data-nav="vane://shield">Shield Dashboard</button><button type="button" class="glass-pill" data-cmd="open_ubol_dashboard">uBOL</button>"#
         } else {
-            r#"<button type="button" class="glass-pill" data-nav="vane://extensions">Extensions</button>"#
+            r#"<button type="button" class="glass-pill" data-nav="vane://shield">Shield Dashboard</button>"#
         };
         let priv_btn = if data.is_private {
             r#"<button type="button" class="glass-pill" data-nav="vane://settings">Settings</button>"#
         } else {
-            r#"<button type="button" class="glass-pill" data-cmd="new_private_tab">New Private</button>"#
+            r#"<button type="button" class="glass-pill" data-cmd="new_private_tab">New Veil</button>"#
         };
+        let breakdown = format!(
+            "{} ads · {} trackers · {} popups",
+            data.shield_ads_blocked, data.shield_trackers_blocked, data.shield_popups_blocked
+        );
         format!(
             r##"<section class="safari-section" aria-label="Privacy Report">
       <h2 class="safari-section-title">Privacy Report</h2>
@@ -3086,8 +3356,8 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
           </div>
         </div>
         <div class="priv-stats">
-          <div class="priv-stat"><div class="priv-stat-num">{}</div><div class="priv-stat-lbl">Trackers &amp; ads blocked</div></div>
-          <div class="priv-stat"><div class="priv-stat-num">{ubol_status}</div><div class="priv-stat-lbl">uBlock Origin Lite</div></div>
+          <div class="priv-stat"><div class="priv-stat-num">{}</div><div class="priv-stat-lbl">{breakdown}</div></div>
+          <div class="priv-stat"><div class="priv-stat-num">{mode_stat}</div><div class="priv-stat-lbl">Vane Shield (VaneSDK)</div></div>
           <div class="priv-stat"><div class="priv-stat-num">{}</div><div class="priv-stat-lbl">Encrypted DNS (DoH)</div></div>
           <div class="priv-stat"><div class="priv-stat-num">{cookies_status}</div><div class="priv-stat-lbl">3rd-party cookies</div></div>
         </div>
@@ -3101,6 +3371,89 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             html_escape(&data.dns_provider_label),
             data.top_blocked_domains.len()
         )
+    };
+
+    let veil_controls_html = if data.is_private {
+        let engines = [
+            ("startpage", "Startpage"),
+            ("searxng", "SearXNG"),
+            ("google_ncr", "Google NCR"),
+            ("brave", "Brave"),
+            ("duckduckgo", "DDG"),
+            ("custom", "Custom"),
+        ];
+        let eng_btns: String = engines
+            .iter()
+            .map(|(id, lbl)| {
+                let act = if data.veil_search_engine_id.eq_ignore_ascii_case(id) {
+                    " active"
+                } else {
+                    ""
+                };
+                format!(
+                    r#"<button type="button" class="seg-btn{act}" data-cmd="veil_search:{id}">{lbl}</button>"#
+                )
+            })
+            .collect();
+        let regions = [
+            ("ch", "Switzerland"),
+            ("us", "United States"),
+            ("sg", "Singapore"),
+            ("nl", "Netherlands"),
+            ("jp", "Japan"),
+            ("off", "Off (Direct)"),
+        ];
+        let reg_btns: String = regions
+            .iter()
+            .map(|(id, lbl)| {
+                let act = if data.veil_region_id.eq_ignore_ascii_case(id) {
+                    " active"
+                } else {
+                    ""
+                };
+                format!(
+                    r#"<button type="button" class="seg-btn{act}" data-cmd="veil_region:{id}">{lbl}</button>"#
+                )
+            })
+            .collect();
+        let custom_search_row = if data.veil_search_engine_id == "custom" {
+            format!(
+                r#"<form id="vane-veil-custom-form" class="inline-form" style="margin-top:10px;"><input id="vane-veil-custom-input" class="text-input" type="text" value="{}" placeholder="https://searx.be/search?q={{query}}" aria-label="Custom Veil search URL"><button type="submit" class="btn-primary" style="padding:7px 14px;font-size:12px;">Save</button></form>"#,
+                html_escape(&data.veil_custom_search_url)
+            )
+        } else {
+            String::new()
+        };
+        let proxy_val = html_escape(&data.veil_proxy_url);
+        let clear_proxy_btn = if !data.veil_proxy_url.trim().is_empty() {
+            r#"<button type="button" class="glass-pill" data-cmd="veil_proxy:">Clear</button>"#
+        } else {
+            ""
+        };
+        format!(
+            r##"<section class="safari-section" aria-label="Veil Controls">
+      <div class="veil-grid">
+        <div class="veil-card">
+          <h3 class="veil-card-title">Veil Search Engine</h3>
+          <p class="veil-card-sub">Uncensored &amp; EU-proxied engines for Veil tabs only</p>
+          <div class="veil-pill-row">{eng_btns}</div>
+          {custom_search_row}
+        </div>
+        <div class="veil-card">
+          <h3 class="veil-card-title">Veil Network &amp; Virtual Location</h3>
+          <p class="veil-card-sub">Spoofs locale, timezone, geolocation &amp; NCR &mdash; normal tabs unaffected</p>
+          <div class="veil-pill-row">{reg_btns}</div>
+          <form id="vane-veil-proxy-form" class="inline-form" style="margin-top:10px;">
+            <input id="vane-veil-proxy-input" class="text-input" type="text" value="{proxy_val}" placeholder="socks5://127.0.0.1:9050 or http://host:port" aria-label="Veil proxy URL">
+            <button type="submit" class="btn-primary" style="padding:7px 14px;font-size:12px;">Apply</button>
+            {clear_proxy_btn}
+          </form>
+        </div>
+      </div>
+    </section>"##
+        )
+    } else {
+        String::new()
     };
 
     let mut insights_html = String::new();
@@ -3420,6 +3773,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
       <div id="vane-nt-dropdown" class="nt-dropdown" role="listbox"></div>
     </div>
     {favs_html}
+    {veil_controls_html}
     {privacy_html}
   </div>
   <div class="newtab-wide">
@@ -3429,6 +3783,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     {recent_html}
   </div>
   <footer class="quiet-footer">
+    <button type="button" class="quiet-link" data-nav="vane://shield">Shield</button>
     <button type="button" class="quiet-link" data-nav="vane://history">History</button>
     <button type="button" class="quiet-link" data-nav="vane://downloads">Downloads</button>
     <button type="button" class="quiet-link" data-nav="vane://pdf">PDF Studio</button>
@@ -3907,6 +4262,11 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
     };
     let dev_sw_cls = if dev_mode { "vane-sw on" } else { "vane-sw" };
     let pin_new_sw_cls = if pin_new { "vane-sw on" } else { "vane-sw" };
+    let restart_banner_html = if data.cef_extensions_restart_needed {
+        r#"<div class="ext-restart-banner"><span><strong>Restart required:</strong> Chrome extensions loaded by vEngine 158 OSR apply on next browser launch.</span><span class="badge off">Pending restart</span></div>"#
+    } else {
+        ""
+    };
     let devbar_html = if dev_mode {
         r#"<div class="ext-devbar">
   <button type="button" class="ext-pill-btn" data-cmd="ext_load_unpacked">Load unpacked</button>
@@ -3952,7 +4312,7 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
       </button>
       <div class="ext-rail-sep"></div>
       <div class="ext-store-callout">
-        Discover more extensions and themes directly from the Chrome Web Store.
+        Unpacked MV2/MV3 Chrome extensions run natively inside vEngine 158 OSR via <code>--load-extension</code>.
         <br>
         <button type="button" data-cmd="open_url:https://chromewebstore.google.com/">Chrome Web Store &#8599;</button>
       </div>
@@ -3963,6 +4323,7 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
       </div>
     </aside>
     <main class="ext-main">
+      {restart_banner_html}
       <div id="vane-ext-progress" class="ext-prog-card{prog_open}" data-state="{prog_state}" role="status" aria-live="polite">
         <div class="ext-prog-head">
           <span id="vane-ext-prog-msg">{prog_msg}</span>
@@ -4604,12 +4965,12 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
   <section class="group">
     <h2 class="group-title">VaneOS Engine Migration Scorecard</h2>
     <div class="row">
-      <div><p class="row-title">Active Rendering Strategy</p><p class="row-sub">Phase-3 migration powered by VaneSDK v0.3.0 (vJS + taffy + resvg + SPA Hydration) &rarr; vRenderM Native</p></div>
+      <div><p class="row-title">Active Rendering Strategy</p><p class="row-sub">vEngine 158 D3D11 GPU OSR powered by VaneSDK v0.5.0 (VaneShield + vJS + Chrome Extensions)</p></div>
       <span class="badge on">{}</span>
     </div>
     <div class="row">
       <div><p class="row-title">VaneSDK Pure-Rust Status</p><p class="row-sub">{} of {} vModulo modules pure-Rust · {} active vRenderM Native tab(s) running with zero bridge host</p></div>
-      <span class="badge on" style="font-variant-numeric:tabular-nums;">VaneSDK v0.3.0 + vJS Active</span>
+      <span class="badge on" style="font-variant-numeric:tabular-nums;">VaneSDK v0.5.0 Active</span>
     </div>
   </section>
   <section class="group">
@@ -6513,8 +6874,180 @@ svg{{display:block;flex-shrink:0}}
     ("Vane Notes".to_string(), html)
 }
 
+fn build_shield_dashboard(data: &InternalPageData) -> (String, String) {
+    let global_cls = if data.shield_enabled { "vane-sw on" } else { "vane-sw" };
+    let mode_lbl = |m: u8| match m {
+        0 => "Off",
+        1 => "Basic",
+        3 => "Strict",
+        _ => "Moderate",
+    };
+    let mode_btns: String = [(0u8, "Off"), (1, "Basic"), (2, "Moderate"), (3, "Strict")]
+        .iter()
+        .map(|(m, lbl)| {
+            let act = if data.shield_default_mode == *m { " active" } else { "" };
+            format!(
+                r#"<button type="button" class="btn-ghost{act}" data-cmd="shield_default_mode:{m}">{lbl}</button>"#
+            )
+        })
+        .collect();
+
+    let site_rows_html = if data.shield_site_rows.is_empty() {
+        r#"<tr><td colspan="6" style="color:var(--muted);text-align:center;padding:18px;">No site activity or overrides recorded yet. Browse a page to inspect per-site protection.</td></tr>"#.to_string()
+    } else {
+        data.shield_site_rows
+            .iter()
+            .map(|(host, override_opt, counts)| {
+                let eh = html_escape(host);
+                let cur_val = match override_opt {
+                    Some(m) => m.to_string(),
+                    None => "default".to_string(),
+                };
+                let sel_opt = |v: &str, lbl: &str| {
+                    let s = if cur_val == v { " selected" } else { "" };
+                    format!(r#"<option value="{v}"{s}>{lbl}</option>"#)
+                };
+                let opts = format!(
+                    "{}{}{}{}{}",
+                    sel_opt("default", &format!("Default ({})", mode_lbl(data.shield_default_mode))),
+                    sel_opt("0", "Off"),
+                    sel_opt("1", "Basic"),
+                    sel_opt("2", "Moderate"),
+                    sel_opt("3", "Strict"),
+                );
+                format!(
+                    r#"<tr><td><strong>{eh}</strong></td><td>{}</td><td>{}</td><td>{}</td><td>{}</td><td><select class="shield-sel" data-shield-site="{eh}" aria-label="Shield mode for {eh}">{opts}</select></td></tr>"#,
+                    counts[0], counts[1], counts[2], counts[3]
+                )
+            })
+            .collect()
+    };
+
+    let custom_rules_html = if data.shield_custom_rules.is_empty() {
+        r#"<div class="empty">No custom rules yet. Add a domain (<code>ads.example.com</code>), allow rule (<code>@@example.com</code>), or substring (<code>/tracking/pixel</code>).</div>"#.to_string()
+    } else {
+        data.shield_custom_rules
+            .iter()
+            .enumerate()
+            .map(|(i, rule)| {
+                format!(
+                    r#"<div class="row"><code style="font-size:12.5px;">{}</code><button type="button" class="btn-ghost" data-cmd="shield_del_rule:{i}">Remove</button></div>"#,
+                    html_escape(rule)
+                )
+            })
+            .collect()
+    };
+
+    let cosmetic_html = if data.shield_cosmetic_rows.is_empty() {
+        String::new()
+    } else {
+        let mut s = String::from(r#"<section class="group"><h2 class="group-title">Element Picker (Cosmetic Rules)</h2>"#);
+        for (host, sels) in &data.shield_cosmetic_rows {
+            let eh = html_escape(host);
+            for (idx, sel) in sels.iter().enumerate() {
+                s.push_str(&format!(
+                    r#"<div class="row"><div><p class="row-title">{eh}</p><p class="row-sub"><code>{}</code></p></div><button type="button" class="btn-ghost" data-cmd="shield_del_cosmetic:{eh}:{idx}">Remove</button></div>"#,
+                    html_escape(sel)
+                ));
+            }
+        }
+        s.push_str("</section>");
+        s
+    };
+
+    let log_html = if data.shield_recent_blocks.is_empty() {
+        r#"<div class="empty">Live request log is empty. Blocked ads, trackers, and popups will appear here in real time.</div>"#.to_string()
+    } else {
+        data.shield_recent_blocks
+            .iter()
+            .take(40)
+            .map(|(host, url, cat, rule)| {
+                let eh = html_escape(host);
+                let badge_cls = match cat.as_str() {
+                    "Ads" => "badge err",
+                    "Popup" => "badge off",
+                    _ => "badge",
+                };
+                format!(
+                    r#"<div class="row"><div style="min-width:0;flex:1;"><p class="row-title" style="display:flex;align-items:center;gap:8px;"><span class="{badge_cls}">{}</span><span>{eh}</span></p><p class="row-sub">{} &middot; rule: {}</p></div><button type="button" class="btn-ghost" data-cmd="shield_allow_host:{eh}">Allow</button></div>"#,
+                    html_escape(cat),
+                    html_escape(url),
+                    html_escape(rule)
+                )
+            })
+            .collect()
+    };
+
+    let body = format!(
+        r#"<main class="page-wrap" style="max-width:980px;">
+  <header class="page-head">
+    <div class="page-brand">
+      {}
+      <div>
+        <h1 class="page-title">Vane Shield Dashboard</h1>
+        <p class="page-sub">Native VaneSDK v0.5.0 pre-socket blocker &middot; Ads, trackers, popups &amp; cosmetic filters</p>
+      </div>
+    </div>
+    <label class="ext-sw-label">
+      <span>{}</span>
+      <button type="button" class="{global_cls}" data-cmd="shield_toggle_global" aria-label="Toggle Vane Shield"></button>
+    </label>
+  </header>
+  {}
+  <section class="group">
+    <div class="row" style="flex-wrap:wrap;">
+      <div>
+        <p class="row-title">Default Protection Mode</p>
+        <p class="row-sub">Basic blocks ads/popups &middot; Moderate adds trackers &middot; Strict strips tracking query parameters</p>
+      </div>
+      <div class="controls-row">{mode_btns}</div>
+    </div>
+  </section>
+  <section class="shield-kpi-grid" aria-label="Shield statistics">
+    <div class="shield-kpi"><div class="shield-kpi-val">{}</div><div class="shield-kpi-lbl">Total Blocked</div></div>
+    <div class="shield-kpi"><div class="shield-kpi-val">{}</div><div class="shield-kpi-lbl">Ads</div></div>
+    <div class="shield-kpi"><div class="shield-kpi-val">{}</div><div class="shield-kpi-lbl">Trackers</div></div>
+    <div class="shield-kpi"><div class="shield-kpi-val">{}</div><div class="shield-kpi-lbl">Popups</div></div>
+    <div class="shield-kpi"><div class="shield-kpi-val">{}</div><div class="shield-kpi-lbl">Protected Sites</div></div>
+  </section>
+  <section class="group">
+    <h2 class="group-title">Per-Site Controls &amp; Stats</h2>
+    <div class="sf-card" style="overflow-x:auto;">
+      <table class="shield-table">
+        <thead><tr><th>Site</th><th>Ads</th><th>Trackers</th><th>Popups</th><th>Custom</th><th>Mode</th></tr></thead>
+        <tbody>{site_rows_html}</tbody>
+      </table>
+    </div>
+  </section>
+  <section class="group">
+    <h2 class="group-title">Custom Filter Rules</h2>
+    <form id="vane-shield-rule-form" class="inline-form" style="margin-bottom:10px;">
+      <input id="vane-shield-rule-input" class="text-input" type="text" placeholder="domain.com, ||domain.com^, @@allow.com, or /tracker.js" aria-label="Add custom shield filter rule">
+      <button type="submit" class="btn-primary">Add Rule</button>
+    </form>
+    {custom_rules_html}
+  </section>
+  {cosmetic_html}
+  <section class="group">
+    <h2 class="group-title">Live Blocked Request Log</h2>
+    {log_html}
+  </section>
+</main>"#,
+        vane_logo_svg(36),
+        if data.shield_enabled { "Shield On" } else { "Shield Paused" },
+        page_nav("vane://shield"),
+        data.blocked_total,
+        data.shield_ads_blocked,
+        data.shield_trackers_blocked,
+        data.shield_popups_blocked,
+        data.shield_site_rows.len(),
+    );
+    ("Vane Shield".to_string(), page_shell("Vane Shield", data, &body))
+}
+
 pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, String) {
     match url.trim().to_ascii_lowercase().as_str() {
+        "vane://shield" => build_shield_dashboard(data),
         "vane://extensions" => build_extensions(data),
         "vane://history" => build_history(data),
         "vane://downloads" => build_downloads(data),
@@ -6673,6 +7206,25 @@ mod tests {
             newtab_card_style: "glass".to_string(),
             vengine_render_mode: "Hybrid Migration".to_string(),
             native_tab_count: 0,
+            veil_search_engine_id: "startpage".to_string(),
+            veil_custom_search_url: "https://searx.be/search?q={query}".to_string(),
+            veil_region_id: "ch".to_string(),
+            veil_proxy_url: String::new(),
+            shield_default_mode: 2,
+            shield_ads_blocked: 8,
+            shield_trackers_blocked: 4,
+            shield_popups_blocked: 1,
+            shield_custom_blocked: 0,
+            shield_custom_rules: vec!["ads.example.com".to_string()],
+            shield_site_rows: vec![("example.com".to_string(), Some(2), [8, 4, 1, 0])],
+            shield_cosmetic_rows: vec![("example.com".to_string(), vec![".ad-banner".to_string()])],
+            shield_recent_blocks: vec![(
+                "doubleclick.net".to_string(),
+                "https://doubleclick.net/ad.js".to_string(),
+                "Ads".to_string(),
+                "builtin:ads".to_string(),
+            )],
+            cef_extensions_restart_needed: false,
         }
     }
 
@@ -6740,5 +7292,28 @@ mod tests {
         assert!(html_set.contains("search_engine:duckduckgo"));
         assert!(html_set.contains("accent:blossom"));
         assert!(html_set.contains("shield_toggle"));
+    }
+
+    #[test]
+    fn shield_and_veil_pages_render_cleanly() {
+        let mut data = sample_data();
+        let (t_shield, html_shield) = build_internal_page_html("vane://shield", &data);
+        assert_eq!(t_shield, "Vane Shield");
+        assert!(html_shield.contains("Vane Shield Dashboard"));
+        assert!(html_shield.contains("shield_default_mode:3"));
+        assert!(html_shield.contains("ads.example.com"));
+        assert!(html_shield.contains(".ad-banner"));
+        assert!(html_shield.contains("shield_allow_host:doubleclick.net"));
+
+        data.is_private = true;
+        let (t_veil, html_veil) = build_internal_page_html("vane://newtab", &data);
+        assert_eq!(t_veil, "Veil Tab");
+        assert!(html_veil.contains("Vane Veil"));
+        assert!(html_veil.contains("Vane Veil Active"));
+        assert!(html_veil.contains("veil_search:startpage"));
+        assert!(html_veil.contains("veil_region:ch"));
+        assert!(!html_veil.contains("InPrivate"));
+        assert!(!html_veil.contains("Private Browsing"));
+        assert!(html_veil.contains(".newtab-wrap.is-private.card-glass"));
     }
 }

@@ -1,4 +1,4 @@
-//! **VaneSDK `v0.4.1`** — Hybrid browser platform SDK powering `VaneOS` -> `vEngine`.
+//! **VaneSDK `v0.5.0`** — Hybrid browser platform SDK powering `VaneOS` -> `vEngine`.
 //!
 //! Modules:
 //! - `net`: WinHTTP TLS 1.2/1.3 + HTTP/2 + Gzip/Deflate + Cookies + DoH + LRU cache
@@ -20,6 +20,7 @@ pub mod media;
 pub mod net;
 pub mod plugin;
 pub mod render;
+pub mod shield;
 
 pub use css::{parse_css_color, parse_stylesheet, resolve_page_theme, resolve_tree_styles, VColor, VCssRule, VStyle, VTextAlign};
 pub use dom::{decode_html_entities, parse_html, VDomNode, VHtmlTree, VNodeKind};
@@ -32,6 +33,10 @@ pub use plugin::{sdk_info, VaneCapability, VaneModule, VaneModuleInfo, VaneSdkIn
 pub use render::{
     render_html_offline, render_html_with_storage, VFormField, VInlineSpan, VRenderBlock,
     VRenderDocument, VRenderPipeline,
+};
+pub use shield::{
+    ShieldCategory, ShieldDecision, ShieldMode, SiteShieldStats, VShieldTrie, VaneShieldEngine,
+    BUILTIN_AD_DOMAINS, BUILTIN_POPUP_DOMAINS, BUILTIN_TRACKER_DOMAINS,
 };
 
 /// Encodes `(name, value)` pairs as `application/x-www-form-urlencoded`.

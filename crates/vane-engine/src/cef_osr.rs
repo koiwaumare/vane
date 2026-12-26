@@ -14,6 +14,7 @@
 //! - **Branded Subprocess (`vEngineWorker.exe`)**: Zero Microsoft WebView2 process names.
 
 use std::collections::HashMap;
+use std::panic::{catch_unwind, AssertUnwindSafe};
 use std::path::{Path, PathBuf};
 use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
@@ -22,31 +23,147 @@ use std::time::{Duration, Instant};
 
 use cef::rc::Rc as _;
 use cef::{
-    api_hash, browser_host_create_browser, initialize, post_task, request_context_create_context,
-    shutdown, wrap_app, wrap_audio_handler, wrap_browser_process_handler, wrap_client,
-    wrap_context_menu_handler, wrap_display_handler, wrap_download_handler, wrap_life_span_handler,
-    wrap_load_handler, wrap_request_handler, wrap_resource_request_handler, wrap_render_handler,
-    wrap_task, App, AudioHandler, AudioParameters, BeforeDownloadCallback, Browser,
-    BrowserProcessHandler, BrowserSettings, Callback, CefString, CefStringList, ChannelLayout,
-    Client, CommandLine, ContextMenuHandler, ContextMenuParams, CursorInfo, CursorType,
-    DictionaryValue, DisplayHandler, DownloadHandler, DownloadItem, DownloadItemCallback,
-    Frame, ImplApp, ImplAudioHandler, ImplBeforeDownloadCallback,
-    ImplBrowser, ImplBrowserHost, ImplBrowserProcessHandler, ImplClient, ImplCommandLine,
-    ImplContextMenuHandler, ImplContextMenuParams, ImplDisplayHandler, ImplDownloadHandler,
-    ImplDownloadItem, ImplFrame, ImplLifeSpanHandler, ImplLoadHandler, ImplMenuModel,
-    ImplRenderHandler, ImplRequest, ImplRequestHandler, ImplResourceRequestHandler, ImplTask,
-    KeyEvent, KeyEventType, LifeSpanHandler, LoadHandler, LogSeverity, MenuModel,
-    MouseEvent, PaintElementType, PopupFeatures, Rect, RenderHandler, Request, RequestContext,
+    api_hash, browser_host_create_browser, dictionary_value_create, initialize, post_task,
+    request_context_create_context, shutdown, value_create, wrap_app, wrap_audio_handler,
+    wrap_browser_process_handler, wrap_client, wrap_context_menu_handler, wrap_display_handler,
+    wrap_download_handler, wrap_life_span_handler, wrap_load_handler, wrap_render_handler,
+    wrap_request_handler, wrap_resource_request_handler, wrap_task, App, AudioHandler,
+    AudioParameters, BeforeDownloadCallback, Browser, BrowserProcessHandler, BrowserSettings,
+    Callback, CefString, CefStringList, ChannelLayout, Client, CommandLine, ContextMenuHandler,
+    ContextMenuParams, CursorInfo, CursorType, DictionaryValue, DisplayHandler, DownloadHandler,
+    DownloadItem, DownloadItemCallback, Frame, ImplApp, ImplAudioHandler,
+    ImplBeforeDownloadCallback, ImplBrowser, ImplBrowserHost, ImplBrowserProcessHandler,
+    ImplClient, ImplCommandLine, ImplContextMenuHandler, ImplContextMenuParams,
+    ImplDictionaryValue, ImplDisplayHandler, ImplDownloadHandler, ImplDownloadItem, ImplFrame,
+    ImplLifeSpanHandler, ImplLoadHandler, ImplMenuModel, ImplRenderHandler, ImplRequest,
+    ImplPreferenceManager, ImplRequestHandler, ImplResourceRequestHandler, ImplTask, ImplValue,
+    KeyEvent, KeyEventType, LifeSpanHandler, LoadHandler, LogSeverity, MenuModel, MouseEvent,
+    PaintElementType, PopupFeatures, Rect, RenderHandler, Request, RequestContext,
     RequestContextSettings, RequestHandler, ResourceRequestHandler, ReturnValue, ScreenInfo,
-    Settings, State, Task, ThreadId, WindowInfo, WindowOpenDisposition,
-    WrapApp, WrapAudioHandler, WrapBrowserProcessHandler, WrapClient, WrapContextMenuHandler,
+    Settings, State, Task, ThreadId, TransitionType, WindowInfo, WindowOpenDisposition, WrapApp,
+    WrapAudioHandler, WrapBrowserProcessHandler, WrapClient, WrapContextMenuHandler,
     WrapDisplayHandler, WrapDownloadHandler, WrapLifeSpanHandler, WrapLoadHandler,
     WrapRenderHandler, WrapRequestHandler, WrapResourceRequestHandler, WrapTask,
 };
 
-use vane_core::{extract_host, DnsProvider, ShieldEngine};
+use vane_core::{extract_host, DnsProvider, VeilRegion};
+pub use vane_sdk::{ShieldCategory, ShieldMode, VaneShieldEngine};
 
 use crate::audio_viz::{AudioSpectrumCapture, VaneAudioDspConfig, VaneAudioDspOutput, VaneAudioDspProcessor};
+
+/// Private-only (**Vane Veil**) network & virtual region configuration.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct VeilNetworkConfig {
+    pub region: VeilRegion,
+    pub proxy_url: String,
+}
+
+impl Default for VeilNetworkConfig {
+    fn default() -> Self {
+        Self {
+            region: VeilRegion::Switzerland,
+            proxy_url: String::new(),
+        }
+    }
+}
+
+/// Rewrites localized Google search URLs (`google.co.id`, etc.) to global NCR Google
+/// with the selected Veil region's `gl` code — avoiding redirect loops if `ncr=1` is present.
+pub fn rewrite_google_url_for_veil(raw_url: &str, region: VeilRegion) -> Option<String> {
+    if region == VeilRegion::Off {
+        return None;
+    }
+    let parsed = url::Url::parse(raw_url.trim()).ok()?;
+    let host = parsed.host_str()?.to_ascii_lowercase();
+    let is_google = (host == "google.com"
+        || host == "www.google.com"
+        || host.starts_with("www.google.")
+        || host.starts_with("google."))
+        && !host.contains("apis.")
+        && !host.contains("accounts.")
+        && !host.contains("mail.")
+        && !host.contains("drive.")
+        && !host.contains("docs.")
+        && !host.contains("lens.")
+        && !host.contains("gemini.")
+        && !host.contains("chromewebstore.");
+    if !is_google || !parsed.path().starts_with("/search") {
+        return None;
+    }
+    let q_val = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "q")
+        .map(|(_, v)| v.into_owned())?;
+    let has_ncr = parsed.query_pairs().any(|(k, v)| k == "ncr" && v == "1");
+    let cur_gl = parsed
+        .query_pairs()
+        .find(|(k, _)| k == "gl")
+        .map(|(_, v)| v.into_owned())
+        .unwrap_or_default();
+    if host == "www.google.com" && has_ncr && cur_gl == region.gl_code() {
+        return None;
+    }
+    let encoded: String = url::form_urlencoded::byte_serialize(q_val.as_bytes()).collect();
+    Some(format!(
+        "https://www.google.com/search?q={encoded}&gl={}&hl=en&pws=0&safe=off&ncr=1",
+        region.gl_code()
+    ))
+}
+
+fn build_veil_spoof_js(region: VeilRegion) -> Option<String> {
+    let (lat, lon) = region.coords()?;
+    let tz = region.timezone();
+    Some(format!(
+        r#"(function(){{
+  if(window.__vaneVeilSpoofed==="{id}")return;
+  window.__vaneVeilSpoofed="{id}";
+  try{{
+    const fakePos={{coords:{{latitude:{lat},longitude:{lon},accuracy:18,altitude:null,altitudeAccuracy:null,heading:null,speed:null}},timestamp:Date.now()}};
+    if(navigator.geolocation){{
+      navigator.geolocation.getCurrentPosition=function(ok){{if(typeof ok==="function")setTimeout(function(){{ok(fakePos);}},12);}};
+      navigator.geolocation.watchPosition=function(ok){{if(typeof ok==="function")setTimeout(function(){{ok(fakePos);}},12);return 1;}};
+      navigator.geolocation.clearWatch=function(){{}};
+    }}
+  }}catch(_){{}}
+  try{{
+    const origRO=Intl.DateTimeFormat.prototype.resolvedOptions;
+    Intl.DateTimeFormat.prototype.resolvedOptions=function(){{
+      const r=origRO.apply(this,arguments);
+      try{{r.timeZone="{tz}";}}catch(_){{}}
+      return r;
+    }};
+  }}catch(_){{}}
+}})();"#,
+        id = region.id(),
+        lat = lat,
+        lon = lon,
+        tz = tz
+    ))
+}
+
+fn build_cosmetic_inject_js(css: &str) -> String {
+    let json = serde_json::to_string(css).unwrap_or_else(|_| "\"\"".to_string());
+    format!(
+        r#"(function(){{try{{let s=document.getElementById("__vane_shield_cosmetics__");if(!s){{s=document.createElement("style");s.id="__vane_shield_cosmetics__";(document.head||document.documentElement).appendChild(s);}}s.textContent={json};}}catch(_){{}}}})();"#,
+    )
+}
+
+/// Validates and filters unpacked Chrome extension folders containing valid `manifest.json`.
+pub fn collect_valid_extension_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
+    let mut out = Vec::new();
+    for dir in dirs {
+        let manifest = dir.join("manifest.json");
+        if !manifest.is_file() {
+            continue;
+        }
+        if let Ok(raw) = std::fs::read_to_string(&manifest) {
+            if serde_json::from_str::<serde_json::Value>(&raw).is_ok() {
+                out.push(dir.clone());
+            }
+        }
+    }
+    out
+}
 
 /// Frame update returned by `CefOsrManager::take_frame_update_into`.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -193,9 +310,15 @@ pub enum CefEvent {
     },
     Blocked {
         tab_id: u64,
+        site_host: String,
         url: String,
         host: String,
         rule: String,
+        category: ShieldCategory,
+    },
+    ElementPicked {
+        tab_id: u64,
+        selector: String,
     },
     OpenNewTab { url: String },
     MediaState { tab_id: u64, playing: bool },
@@ -407,14 +530,15 @@ impl Default for SharedViewport {
 #[derive(Clone)]
 struct SharedTabState {
     tab_id: u64,
+    is_private: bool,
     viewport: Arc<Mutex<SharedViewport>>,
     frame: Arc<Mutex<CefFrameBuffer>>,
     browser: Arc<Mutex<Option<SendBrowser>>>,
     page_url: Arc<Mutex<String>>,
     events_tx: Sender<CefEvent>,
     repaint_cb: Arc<dyn Fn() + Send + Sync>,
-    custom_hosts: Arc<RwLock<Vec<String>>>,
-    shield_enabled: Arc<AtomicBool>,
+    shield: Arc<RwLock<VaneShieldEngine>>,
+    veil_cfg: Arc<RwLock<VeilNetworkConfig>>,
     block_popups: Arc<AtomicBool>,
     dsp_cfg: Arc<RwLock<VaneAudioDspConfig>>,
     dsp_out: Arc<Mutex<Option<VaneAudioDspOutput>>>,
@@ -455,6 +579,7 @@ wrap_browser_process_handler! {
 wrap_app! {
     struct VaneCefApp {
         doh_url: String,
+        extension_dirs_csv: String,
     }
 
     impl App {
@@ -463,59 +588,67 @@ wrap_app! {
             process_type: Option<&CefString>,
             command_line: Option<&mut CommandLine>,
         ) {
-            // Only configure global switches in the browser process (empty process_type).
-            let is_browser = process_type.is_none_or(|p| p.to_string().is_empty());
-            if !is_browser {
-                return;
-            }
-            let Some(cmd) = command_line else {
-                return;
-            };
-            let switches = [
-                "disable-background-networking",
-                "disable-client-side-phishing-detection",
-                "disable-component-update",
-                "disable-domain-reliability",
-                "metrics-recording-only",
-                "no-pings",
-                "enable-smooth-scrolling",
-                "enable-gpu-rasterization",
-                "enable-zero-copy",
-                "enable-accelerated-video-decode",
-                "enable-accelerated-mjpeg-decode",
-                "ignore-gpu-blocklist",
-                "disable-gpu-vsync",
-            ];
-            for sw in switches {
-                cmd.append_switch(Some(&CefString::from(sw)));
-            }
-            cmd.append_switch_with_value(
-                Some(&CefString::from("use-angle")),
-                Some(&CefString::from("d3d11")),
-            );
-            cmd.append_switch_with_value(
-                Some(&CefString::from("enable-features")),
-                Some(&CefString::from("CanvasOopRasterization,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,MediaFoundationD3D11VideoCapture")),
-            );
-            cmd.append_switch_with_value(
-                Some(&CefString::from("autoplay-policy")),
-                Some(&CefString::from("no-user-gesture-required")),
-            );
-            // Preserves Vane's `AUDIO_SVC=0` invariant and keeps audio decoding in-process.
-            cmd.append_switch_with_value(
-                Some(&CefString::from("disable-features")),
-                Some(&CefString::from("AudioServiceOutOfProcess,AudioServiceSandbox")),
-            );
-            if !self.doh_url.is_empty() {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                // Only configure global switches in the browser process (empty process_type).
+                let is_browser = process_type.is_none_or(|p| p.to_string().is_empty());
+                if !is_browser {
+                    return;
+                }
+                let Some(cmd) = command_line else {
+                    return;
+                };
+                let switches = [
+                    "disable-background-networking",
+                    "disable-client-side-phishing-detection",
+                    "disable-component-update",
+                    "disable-domain-reliability",
+                    "metrics-recording-only",
+                    "no-pings",
+                    "enable-smooth-scrolling",
+                    "enable-gpu-rasterization",
+                    "enable-zero-copy",
+                    "enable-accelerated-video-decode",
+                    "enable-accelerated-mjpeg-decode",
+                    "ignore-gpu-blocklist",
+                    "disable-gpu-vsync",
+                ];
+                for sw in switches {
+                    cmd.append_switch(Some(&CefString::from(sw)));
+                }
                 cmd.append_switch_with_value(
-                    Some(&CefString::from("dns-over-https-mode")),
-                    Some(&CefString::from("automatic")),
+                    Some(&CefString::from("use-angle")),
+                    Some(&CefString::from("d3d11")),
                 );
                 cmd.append_switch_with_value(
-                    Some(&CefString::from("dns-over-https-templates")),
-                    Some(&CefString::from(self.doh_url.as_str())),
+                    Some(&CefString::from("enable-features")),
+                    Some(&CefString::from("CanvasOopRasterization,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,MediaFoundationD3D11VideoCapture")),
                 );
-            }
+                cmd.append_switch_with_value(
+                    Some(&CefString::from("autoplay-policy")),
+                    Some(&CefString::from("no-user-gesture-required")),
+                );
+                // Preserves Vane's `AUDIO_SVC=0` invariant and keeps audio decoding in-process.
+                cmd.append_switch_with_value(
+                    Some(&CefString::from("disable-features")),
+                    Some(&CefString::from("AudioServiceOutOfProcess,AudioServiceSandbox")),
+                );
+                if !self.doh_url.is_empty() {
+                    cmd.append_switch_with_value(
+                        Some(&CefString::from("dns-over-https-mode")),
+                        Some(&CefString::from("automatic")),
+                    );
+                    cmd.append_switch_with_value(
+                        Some(&CefString::from("dns-over-https-templates")),
+                        Some(&CefString::from(self.doh_url.as_str())),
+                    );
+                }
+                if !self.extension_dirs_csv.is_empty() {
+                    cmd.append_switch_with_value(
+                        Some(&CefString::from("load-extension")),
+                        Some(&CefString::from(self.extension_dirs_csv.as_str())),
+                    );
+                }
+            }));
         }
 
         fn browser_process_handler(&self) -> Option<BrowserProcessHandler> {
@@ -651,48 +784,87 @@ wrap_resource_request_handler! {
         fn on_before_resource_load(
             &self,
             _browser: Option<&mut Browser>,
-            _frame: Option<&mut Frame>,
+            frame: Option<&mut Frame>,
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
-            if !self.state.shield_enabled.load(Ordering::Relaxed) {
-                return ReturnValue::CONTINUE;
-            }
-            let Some(req) = request else {
-                return ReturnValue::CONTINUE;
-            };
-            let req_url = CefString::from(&req.url()).to_string();
-            if req_url.is_empty()
-                || req_url.starts_with("data:")
-                || req_url.starts_with("blob:")
-                || req_url.starts_with("chrome-devtools:")
-                || req_url.starts_with("devtools:")
-            {
-                return ReturnValue::CONTINUE;
-            }
-            let page_url = self
-                .state
-                .page_url
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_default();
-            let _ = page_url;
-            let hosts = self
-                .state
-                .custom_hosts
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or_default();
-            if let Some(rule) = ShieldEngine::should_block(&req_url, true, &hosts) {
-                let _ = self.state.events_tx.send(CefEvent::Blocked {
-                    tab_id: self.state.tab_id,
-                    url: req_url.clone(),
-                    host: extract_host(&req_url).unwrap_or_default(),
-                    rule,
-                });
-                return ReturnValue::CANCEL;
-            }
-            ReturnValue::CONTINUE
+            let is_main = frame.is_some_and(|f| f.is_main() != 0);
+            catch_unwind(AssertUnwindSafe(|| {
+                let Some(req) = request else {
+                    return ReturnValue::CONTINUE;
+                };
+                let req_url = CefString::from(&req.url()).to_string();
+                if req_url.is_empty()
+                    || req_url.starts_with("data:")
+                    || req_url.starts_with("blob:")
+                    || req_url.starts_with("chrome-extension:")
+                    || req_url.starts_with("chrome-devtools:")
+                    || req_url.starts_with("devtools:")
+                {
+                    return ReturnValue::CONTINUE;
+                }
+                let page_url = self
+                    .state
+                    .page_url
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let site_host = extract_host(&page_url)
+                    .or_else(|| extract_host(&req_url))
+                    .unwrap_or_default();
+
+                // 1) First-party VaneShield pre-socket ad/tracker/popup blocking
+                if let Ok(shield) = self.state.shield.read() {
+                    if let Some(decision) = shield.evaluate_request(&req_url, &page_url) {
+                        let _ = self.state.events_tx.send(CefEvent::Blocked {
+                            tab_id: self.state.tab_id,
+                            site_host,
+                            url: req_url.clone(),
+                            host: decision.matched_host,
+                            rule: decision.rule,
+                            category: decision.category,
+                        });
+                        return ReturnValue::CANCEL;
+                    }
+                    if is_main {
+                        if let Some(stripped) = shield.strip_tracking_params(&req_url, &page_url) {
+                            req.set_url(Some(&CefString::from(stripped.as_str())));
+                        }
+                    }
+                }
+
+                // 2) Veil-ONLY (private mode ONLY) virtual region headers & Google Global NCR rewrite
+                if self.state.is_private {
+                    let veil_region = self
+                        .state
+                        .veil_cfg
+                        .read()
+                        .map(|c| c.region)
+                        .unwrap_or(VeilRegion::Off);
+                    if veil_region != VeilRegion::Off {
+                        req.set_header_by_name(
+                            Some(&CefString::from("Accept-Language")),
+                            Some(&CefString::from(veil_region.accept_language())),
+                            1,
+                        );
+                        if is_main {
+                            if let Some(rewritten) =
+                                rewrite_google_url_for_veil(&req_url, veil_region)
+                            {
+                                req.set_url(Some(&CefString::from(rewritten.as_str())));
+                                req.set_header_by_name(
+                                    Some(&CefString::from("Referer")),
+                                    Some(&CefString::from("")),
+                                    1,
+                                );
+                            }
+                        }
+                    }
+                }
+
+                ReturnValue::CONTINUE
+            }))
+            .unwrap_or(ReturnValue::CONTINUE)
         }
     }
 }
@@ -791,50 +963,52 @@ wrap_audio_handler! {
             frames: ::std::os::raw::c_int,
             _pts: i64,
         ) {
-            if data.is_null() || frames <= 0 {
-                return;
-            }
-            let n_frames = frames as usize;
-            let ch_count = self.channels.lock().map(|g| *g).unwrap_or(2).max(1);
-            let sr = self.sample_rate.lock().map(|g| *g).unwrap_or(48_000) as f32;
-            let mut scratch = match self.scratch.lock() {
-                Ok(g) => g,
-                Err(_) => return,
-            };
-            scratch.clear();
-            scratch.reserve(n_frames * 2);
-            unsafe {
-                let p_l = *data;
-                let p_r = if ch_count >= 2 { *data.add(1) } else { p_l };
-                if p_l.is_null() {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if data.is_null() || frames <= 0 || frames > 65_536 {
                     return;
                 }
-                let l_slice = std::slice::from_raw_parts(p_l, n_frames);
-                let r_slice = if !p_r.is_null() {
-                    std::slice::from_raw_parts(p_r, n_frames)
-                } else {
-                    l_slice
+                let n_frames = frames as usize;
+                let ch_count = self.channels.lock().map(|g| *g).unwrap_or(2).clamp(1, 16);
+                let sr = self.sample_rate.lock().map(|g| *g).unwrap_or(48_000) as f32;
+                let mut scratch = match self.scratch.lock() {
+                    Ok(g) => g,
+                    Err(_) => return,
                 };
-                for i in 0..n_frames {
-                    scratch.push(l_slice[i]);
-                    scratch.push(r_slice[i]);
+                scratch.clear();
+                scratch.reserve(n_frames * 2);
+                unsafe {
+                    let p_l = *data;
+                    let p_r = if ch_count >= 2 { *data.add(1) } else { p_l };
+                    if p_l.is_null() {
+                        return;
+                    }
+                    let l_slice = std::slice::from_raw_parts(p_l, n_frames);
+                    let r_slice = if !p_r.is_null() {
+                        std::slice::from_raw_parts(p_r, n_frames)
+                    } else {
+                        l_slice
+                    };
+                    for i in 0..n_frames {
+                        scratch.push(l_slice[i]);
+                        scratch.push(r_slice[i]);
+                    }
                 }
-            }
-            if let Ok(cfg) = self.state.dsp_cfg.read() {
-                if let Ok(mut pr) = self.processor.lock() {
-                    pr.process_stereo_in_place(&mut scratch, &cfg);
+                if let Ok(cfg) = self.state.dsp_cfg.read() {
+                    if let Ok(mut pr) = self.processor.lock() {
+                        pr.process_stereo_in_place(&mut scratch, &cfg);
+                    }
                 }
-            }
-            if let Ok(spec) = self.state.spectrum.lock() {
-                if let Some(cap) = spec.as_ref() {
-                    cap.push_external_pcm(&scratch, sr);
+                if let Ok(spec) = self.state.spectrum.lock() {
+                    if let Some(cap) = spec.as_ref() {
+                        cap.push_external_pcm(&scratch, sr);
+                    }
                 }
-            }
-            if let Ok(out) = self.state.dsp_out.lock() {
-                if let Some(o) = out.as_ref() {
-                    o.push_stereo(&scratch);
+                if let Ok(out) = self.state.dsp_out.lock() {
+                    if let Some(o) = out.as_ref() {
+                        o.push_stereo(&scratch);
+                    }
                 }
-            }
+            }));
         }
 
         fn on_audio_stream_stopped(&self, _browser: Option<&mut Browser>) {
@@ -961,6 +1135,18 @@ wrap_display_handler! {
             source: Option<&CefString>,
             line: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
+            let msg = message.map(|m| m.to_string()).unwrap_or_default();
+            if let Some(sel) = msg.strip_prefix("__VANE_PICK__:") {
+                let cleaned = sel.trim().to_string();
+                if !cleaned.is_empty() {
+                    let _ = self.state.events_tx.send(CefEvent::ElementPicked {
+                        tab_id: self.state.tab_id,
+                        selector: cleaned,
+                    });
+                    (self.state.repaint_cb)();
+                }
+                return 1;
+            }
             let lvl = if level == LogSeverity::WARNING {
                 "warn"
             } else if level == LogSeverity::ERROR {
@@ -971,7 +1157,7 @@ wrap_display_handler! {
             let _ = self.state.events_tx.send(CefEvent::ConsoleMessage {
                 tab_id: self.state.tab_id,
                 level: lvl.to_string(),
-                message: message.map(|m| m.to_string()).unwrap_or_default(),
+                message: msg,
                 source: source.map(|s| s.to_string()).unwrap_or_default(),
                 line,
             });
@@ -1000,6 +1186,76 @@ wrap_load_handler! {
                 can_go_forward: can_go_forward != 0,
             });
             (self.state.repaint_cb)();
+        }
+
+        fn on_load_end(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _http_status_code: ::std::os::raw::c_int,
+        ) {
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                let Some(f) = frame else {
+                    return;
+                };
+                if f.is_main() == 0 {
+                    return;
+                }
+                let page_url = self
+                    .state
+                    .page_url
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let site_host = extract_host(&page_url).unwrap_or_default();
+                let empty = CefString::default();
+                if let Ok(shield) = self.state.shield.read() {
+                    if let Some(css) = shield.cosmetic_css_for_site(&site_host) {
+                        let js = build_cosmetic_inject_js(&css);
+                        f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
+                    }
+                }
+                if self.state.is_private {
+                    let region = self
+                        .state
+                        .veil_cfg
+                        .read()
+                        .map(|c| c.region)
+                        .unwrap_or(VeilRegion::Off);
+                    if let Some(js) = build_veil_spoof_js(region) {
+                        f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
+                    }
+                }
+            }));
+        }
+
+        fn on_load_start(
+            &self,
+            _browser: Option<&mut Browser>,
+            frame: Option<&mut Frame>,
+            _transition_type: TransitionType,
+        ) {
+            if !self.state.is_private {
+                return;
+            }
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                let Some(f) = frame else {
+                    return;
+                };
+                if f.is_main() == 0 {
+                    return;
+                }
+                let region = self
+                    .state
+                    .veil_cfg
+                    .read()
+                    .map(|c| c.region)
+                    .unwrap_or(VeilRegion::Off);
+                if let Some(js) = build_veil_spoof_js(region) {
+                    let empty = CefString::default();
+                    f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
+                }
+            }));
         }
     }
 }
@@ -1033,32 +1289,31 @@ wrap_life_span_handler! {
                 .lock()
                 .map(|g| g.clone())
                 .unwrap_or_default();
+            let site_host = extract_host(&page_url).unwrap_or_default();
             let block_popups = self.state.block_popups.load(Ordering::Relaxed);
-            let hosts = self
-                .state
-                .custom_hosts
-                .read()
-                .map(|g| g.clone())
-                .unwrap_or_default();
             if block_popups {
-                if let Some(rule) =
-                    ShieldEngine::should_block_popup(&url, &page_url, true, &hosts)
-                {
-                    let _ = self.state.events_tx.send(CefEvent::Blocked {
-                        tab_id: self.state.tab_id,
-                        url,
-                        host: "popup".to_string(),
-                        rule,
-                    });
-                    return 1;
+                if let Ok(shield) = self.state.shield.read() {
+                    if let Some(decision) = shield.evaluate_popup(&url, &page_url) {
+                        let _ = self.state.events_tx.send(CefEvent::Blocked {
+                            tab_id: self.state.tab_id,
+                            site_host,
+                            url,
+                            host: decision.matched_host,
+                            rule: decision.rule,
+                            category: decision.category,
+                        });
+                        return 1;
+                    }
                 }
             }
             if user_gesture == 0 && block_popups {
                 let _ = self.state.events_tx.send(CefEvent::Blocked {
                     tab_id: self.state.tab_id,
+                    site_host,
                     url,
                     host: "popup".to_string(),
                     rule: "ad-popup-blocked".to_string(),
+                    category: ShieldCategory::Popups,
                 });
                 return 1;
             }
@@ -1251,7 +1506,11 @@ fn find_worker_exe() -> Option<PathBuf> {
     None
 }
 
-fn init_cef_once(data_dir: &Path, dns: DnsProvider) -> Result<PathBuf, String> {
+fn init_cef_once(
+    data_dir: &Path,
+    dns: DnsProvider,
+    extension_dirs: &[PathBuf],
+) -> Result<PathBuf, String> {
     CEF_INITIALIZED
         .get_or_init(|| {
             let cef_dir = prepare_cef_dll_directory().ok_or_else(|| {
@@ -1265,6 +1524,13 @@ fn init_cef_once(data_dir: &Path, dns: DnsProvider) -> Result<PathBuf, String> {
             let cache_root = data_dir.join("cef_profile");
             let _ = std::fs::create_dir_all(&cache_root);
             let locales_dir = cef_dir.join("locales");
+
+            let valid_exts = collect_valid_extension_dirs(extension_dirs);
+            let ext_csv = valid_exts
+                .iter()
+                .map(|p| p.to_string_lossy().into_owned())
+                .collect::<Vec<_>>()
+                .join(",");
 
             let settings = Settings {
                 size: std::mem::size_of::<cef::sys::_cef_settings_t>(),
@@ -1283,7 +1549,7 @@ fn init_cef_once(data_dir: &Path, dns: DnsProvider) -> Result<PathBuf, String> {
                 ..Default::default()
             };
 
-            let mut app = VaneCefApp::new(doh_template_for(dns));
+            let mut app = VaneCefApp::new(doh_template_for(dns), ext_csv);
             let args = cef::args::Args::new();
             let ok = initialize(
                 Some(args.as_main_args()),
@@ -1299,6 +1565,28 @@ fn init_cef_once(data_dir: &Path, dns: DnsProvider) -> Result<PathBuf, String> {
         .clone()
 }
 
+fn apply_proxy_to_context(ctx: &RequestContext, proxy_url: &str) {
+    let trimmed = proxy_url.trim();
+    let Some(dict) = dictionary_value_create() else {
+        return;
+    };
+    if trimmed.is_empty() {
+        let _ = dict.set_string(Some(&CefString::from("mode")), Some(&CefString::from("direct")));
+    } else {
+        let _ = dict.set_string(
+            Some(&CefString::from("mode")),
+            Some(&CefString::from("fixed_servers")),
+        );
+        let _ = dict.set_string(Some(&CefString::from("server")), Some(&CefString::from(trimmed)));
+    }
+    if let Some(mut val) = value_create() {
+        let mut d = dict;
+        let _ = val.set_dictionary(Some(&mut d));
+        let mut err = CefString::default();
+        let _ = ctx.set_preference(Some(&CefString::from("proxy")), Some(&mut val), Some(&mut err));
+    }
+}
+
 // ---------- Public Manager API ----------
 
 struct CefTabEntry {
@@ -1311,48 +1599,57 @@ struct CefTabEntry {
 /// High-level manager for `vEngine` Chromium/CEF 158 Windowless OSR browser tabs.
 pub struct CefOsrManager {
     cef_dir: PathBuf,
+    loaded_extension_count: usize,
     tabs: HashMap<u64, CefTabEntry>,
     events_tx: Sender<CefEvent>,
     events_rx: Receiver<CefEvent>,
     repaint_cb: Arc<dyn Fn() + Send + Sync>,
-    custom_hosts: Arc<RwLock<Vec<String>>>,
-    shield_enabled: Arc<AtomicBool>,
+    shield: Arc<RwLock<VaneShieldEngine>>,
+    veil_cfg: Arc<RwLock<VeilNetworkConfig>>,
     block_popups: Arc<AtomicBool>,
     dsp_cfg: Arc<RwLock<VaneAudioDspConfig>>,
     dsp_out: Arc<Mutex<Option<VaneAudioDspOutput>>>,
     spectrum: Arc<Mutex<Option<Arc<AudioSpectrumCapture>>>>,
-    private_ctx: Mutex<Option<SendRequestContext>>,
+    private_ctx: Arc<Mutex<Option<SendRequestContext>>>,
     next_shutdown_guard: Arc<AtomicU64>,
 }
 
 impl CefOsrManager {
+    #[allow(clippy::too_many_arguments)]
     pub fn new(
         data_dir: &Path,
         dns: DnsProvider,
-        custom_hosts: Arc<RwLock<Vec<String>>>,
-        shield_enabled: bool,
+        extension_dirs: &[PathBuf],
+        shield: Arc<RwLock<VaneShieldEngine>>,
+        veil_cfg: VeilNetworkConfig,
         block_popups: bool,
         dsp_cfg: VaneAudioDspConfig,
         repaint_cb: Arc<dyn Fn() + Send + Sync>,
     ) -> Result<Self, String> {
-        let cef_dir = init_cef_once(data_dir, dns)?;
+        let loaded_extension_count = collect_valid_extension_dirs(extension_dirs).len();
+        let cef_dir = init_cef_once(data_dir, dns, extension_dirs)?;
         let (events_tx, events_rx) = mpsc::channel();
         let dsp_out = VaneAudioDspOutput::try_open();
         Ok(Self {
             cef_dir,
+            loaded_extension_count,
             tabs: HashMap::new(),
             events_tx,
             events_rx,
             repaint_cb,
-            custom_hosts,
-            shield_enabled: Arc::new(AtomicBool::new(shield_enabled)),
+            shield,
+            veil_cfg: Arc::new(RwLock::new(veil_cfg)),
             block_popups: Arc::new(AtomicBool::new(block_popups)),
             dsp_cfg: Arc::new(RwLock::new(dsp_cfg)),
             dsp_out: Arc::new(Mutex::new(dsp_out)),
             spectrum: Arc::new(Mutex::new(None)),
-            private_ctx: Mutex::new(None),
+            private_ctx: Arc::new(Mutex::new(None)),
             next_shutdown_guard: Arc::new(AtomicU64::new(0)),
         })
+    }
+
+    pub fn loaded_extension_count(&self) -> usize {
+        self.loaded_extension_count
     }
 
     pub fn runtime_dir(&self) -> &Path {
@@ -1360,7 +1657,7 @@ impl CefOsrManager {
     }
 
     pub fn runtime_version(&self) -> &'static str {
-        "CEF 158.0.7 (Chromium 158 · OSR)"
+        "CEF 158.0.7 (vEngine D3D11 OSR)"
     }
 
     pub fn attach_spectrum(&self, cap: Arc<AudioSpectrumCapture>) {
@@ -1369,9 +1666,24 @@ impl CefOsrManager {
         }
     }
 
-    pub fn set_shield_flags(&self, enabled: bool, block_popups: bool) {
-        self.shield_enabled.store(enabled, Ordering::Relaxed);
+    pub fn set_block_popups(&self, block_popups: bool) {
         self.block_popups.store(block_popups, Ordering::Relaxed);
+    }
+
+    /// Updates Veil-only (private mode) region & proxy dynamically.
+    pub fn update_veil_config(&self, cfg: VeilNetworkConfig) {
+        let proxy = cfg.proxy_url.clone();
+        if let Ok(mut g) = self.veil_cfg.write() {
+            *g = cfg;
+        }
+        let ctx_slot = Arc::clone(&self.private_ctx);
+        run_on_cef_ui(move || {
+            if let Ok(g) = ctx_slot.lock() {
+                if let Some(ref sc) = *g {
+                    apply_proxy_to_context(&sc.0, &proxy);
+                }
+            }
+        });
     }
 
     pub fn update_dsp_config(&self, cfg: VaneAudioDspConfig) {
@@ -1442,6 +1754,7 @@ impl CefOsrManager {
 
         let state = SharedTabState {
             tab_id,
+            is_private,
             viewport: Arc::new(Mutex::new(SharedViewport {
                 logical_w: lw,
                 logical_h: lh,
@@ -1452,8 +1765,8 @@ impl CefOsrManager {
             page_url: Arc::new(Mutex::new(url.to_string())),
             events_tx: self.events_tx.clone(),
             repaint_cb: Arc::clone(&self.repaint_cb),
-            custom_hosts: Arc::clone(&self.custom_hosts),
-            shield_enabled: Arc::clone(&self.shield_enabled),
+            shield: Arc::clone(&self.shield),
+            veil_cfg: Arc::clone(&self.veil_cfg),
             block_popups: Arc::clone(&self.block_popups),
             dsp_cfg: Arc::clone(&self.dsp_cfg),
             dsp_out: Arc::clone(&self.dsp_out),
@@ -1464,8 +1777,12 @@ impl CefOsrManager {
         let init_url = url.to_string();
         let entry_state = state.clone();
         let priv_flag = is_private;
-        let cached_priv = self.private_ctx.lock().ok().and_then(|g| g.clone());
-        let create_priv_holder = Arc::new(Mutex::new(cached_priv));
+        let priv_slot = Arc::clone(&self.private_ctx);
+        let veil_proxy = self
+            .veil_cfg
+            .read()
+            .map(|c| c.proxy_url.clone())
+            .unwrap_or_default();
 
         let target_fps = detect_monitor_refresh_hz() as i32;
         run_on_cef_ui(move || {
@@ -1487,19 +1804,28 @@ impl CefOsrManager {
                 Arc::new(Mutex::new(Vec::with_capacity(2048))),
             );
             let mut req_ctx = if priv_flag {
-                let existing = create_priv_holder
-                    .lock()
-                    .ok()
+                let mut slot = priv_slot.lock().ok();
+                let existing = slot
+                    .as_ref()
                     .and_then(|g| g.as_ref().map(|s| s.0.clone()));
-                existing.or_else(|| {
+                if let Some(c) = existing {
+                    Some(c)
+                } else {
                     let rcs = RequestContextSettings {
                         size: std::mem::size_of::<cef::sys::_cef_request_context_settings_t>(),
-                        cache_path: CefString::default(), // Empty cache_path = strictly in-memory ephemeral session
+                        cache_path: CefString::default(), // Empty cache_path = strictly in-memory ephemeral Veil session
                         persist_session_cookies: 0,
                         ..Default::default()
                     };
-                    request_context_create_context(Some(&rcs), None)
-                })
+                    let created = request_context_create_context(Some(&rcs), None);
+                    if let Some(ref c) = created {
+                        apply_proxy_to_context(c, &veil_proxy);
+                        if let Some(ref mut g) = slot {
+                            **g = Some(SendRequestContext(c.clone()));
+                        }
+                    }
+                    created
+                }
             } else {
                 None
             };
@@ -1897,6 +2223,11 @@ impl CefOsrManager {
             }
             std::thread::sleep(Duration::from_millis(16));
         }
+        // Explicitly release all CEF ref-counted objects BEFORE cef::shutdown() to prevent teardown crashes.
+        self.tabs.clear();
+        if let Ok(mut g) = self.private_ctx.lock() {
+            *g = None;
+        }
         let _ = self.next_shutdown_guard.fetch_add(1, Ordering::Relaxed);
         shutdown();
     }
@@ -1959,5 +2290,22 @@ mod tests {
         assert!(doh_template_for(DnsProvider::Quad9).contains("quad9.net"));
         assert!(doh_template_for(DnsProvider::Google).contains("dns.google"));
         assert!(doh_template_for(DnsProvider::System).is_empty());
+    }
+
+    #[test]
+    fn rewrites_localized_google_only_without_loop() {
+        let out = rewrite_google_url_for_veil(
+            "https://www.google.co.id/search?q=rust+browser",
+            VeilRegion::Switzerland,
+        )
+        .unwrap();
+        assert!(out.starts_with("https://www.google.com/search?q=rust+browser"));
+        assert!(out.contains("gl=ch") && out.contains("ncr=1"));
+        assert!(rewrite_google_url_for_veil(&out, VeilRegion::Switzerland).is_none());
+        assert!(rewrite_google_url_for_veil(
+            "https://www.google.co.id/search?q=test",
+            VeilRegion::Off
+        )
+        .is_none());
     }
 }

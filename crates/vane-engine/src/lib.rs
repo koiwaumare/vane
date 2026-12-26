@@ -45,8 +45,10 @@ pub use backend::{
     VRenderPipeline, VANE_SDK_VERSION,
 };
 pub use cef_osr::{
-    detect_monitor_refresh_hz, find_cef_runtime_dir, prepare_cef_dll_directory, CefCursorKind,
-    CefEvent, CefFrameUpdate, CefOsrManager, MouseButtonType,
+    collect_valid_extension_dirs, detect_monitor_refresh_hz, find_cef_runtime_dir,
+    prepare_cef_dll_directory, rewrite_google_url_for_veil, CefCursorKind, CefEvent,
+    CefFrameUpdate, CefOsrManager, MouseButtonType, ShieldCategory, ShieldMode,
+    VaneShieldEngine, VeilNetworkConfig,
 };
 pub use capture::{
     capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,

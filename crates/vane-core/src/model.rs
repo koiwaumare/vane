@@ -440,6 +440,208 @@ impl AudioSpatialMode {
     }
 }
 
+fn default_veil_custom_search() -> String {
+    "https://searx.be/search?q={query}".to_string()
+}
+
+fn default_shield_mode() -> u8 {
+    2
+}
+
+/// Community & privacy-preserving search engines available exclusively in **Vane Veil**.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VeilSearchEngine {
+    #[default]
+    Startpage,
+    Searxng,
+    GoogleGlobalNcr,
+    Brave,
+    DuckDuckGo,
+    Custom,
+}
+
+impl VeilSearchEngine {
+    pub const ALL: [VeilSearchEngine; 6] = [
+        VeilSearchEngine::Startpage,
+        VeilSearchEngine::Searxng,
+        VeilSearchEngine::GoogleGlobalNcr,
+        VeilSearchEngine::Brave,
+        VeilSearchEngine::DuckDuckGo,
+        VeilSearchEngine::Custom,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Startpage => "startpage",
+            Self::Searxng => "searxng",
+            Self::GoogleGlobalNcr => "google_ncr",
+            Self::Brave => "brave",
+            Self::DuckDuckGo => "duckduckgo",
+            Self::Custom => "custom",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "startpage" | "anon_google" => Some(Self::Startpage),
+            "searxng" | "searx" => Some(Self::Searxng),
+            "google_ncr" | "google" | "ncr" => Some(Self::GoogleGlobalNcr),
+            "brave" => Some(Self::Brave),
+            "duckduckgo" | "ddg" => Some(Self::DuckDuckGo),
+            "custom" => Some(Self::Custom),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Startpage => "Startpage (Anon Google)",
+            Self::Searxng => "SearXNG (Community)",
+            Self::GoogleGlobalNcr => "Google Global NCR",
+            Self::Brave => "Brave Search",
+            Self::DuckDuckGo => "DuckDuckGo (Unfiltered)",
+            Self::Custom => "Custom Search",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            Self::Startpage => "Startpage",
+            Self::Searxng => "SearXNG",
+            Self::GoogleGlobalNcr => "Google NCR",
+            Self::Brave => "Brave",
+            Self::DuckDuckGo => "DDG",
+            Self::Custom => "Custom",
+        }
+    }
+
+    pub fn search_url(self, encoded_query: &str, gl_code: &str, custom_template: &str) -> String {
+        let gl = if gl_code.trim().is_empty() { "ch" } else { gl_code.trim() };
+        match self {
+            Self::Startpage => format!("https://www.startpage.com/sp/search?q={encoded_query}"),
+            Self::Searxng => format!("https://searx.be/search?q={encoded_query}"),
+            Self::GoogleGlobalNcr => format!(
+                "https://www.google.com/search?q={encoded_query}&gl={gl}&hl=en&pws=0&safe=off&ncr=1"
+            ),
+            Self::Brave => format!("https://search.brave.com/search?q={encoded_query}"),
+            Self::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded_query}&kp=-2&kl=wt-wt"),
+            Self::Custom => {
+                let tpl = custom_template.trim();
+                if tpl.contains("{query}") {
+                    tpl.replace("{query}", encoded_query)
+                } else if tpl.contains("%s") {
+                    tpl.replace("%s", encoded_query)
+                } else if tpl.starts_with("http://") || tpl.starts_with("https://") {
+                    format!("{tpl}{encoded_query}")
+                } else {
+                    format!("https://searx.be/search?q={encoded_query}")
+                }
+            }
+        }
+    }
+}
+
+/// Virtual region profile applied strictly inside **Vane Veil** sessions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum VeilRegion {
+    Off,
+    #[default]
+    Switzerland,
+    UnitedStates,
+    Singapore,
+    Netherlands,
+    Japan,
+}
+
+impl VeilRegion {
+    pub const ALL: [VeilRegion; 6] = [
+        VeilRegion::Switzerland,
+        VeilRegion::UnitedStates,
+        VeilRegion::Singapore,
+        VeilRegion::Netherlands,
+        VeilRegion::Japan,
+        VeilRegion::Off,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            Self::Off => "off",
+            Self::Switzerland => "ch",
+            Self::UnitedStates => "us",
+            Self::Singapore => "sg",
+            Self::Netherlands => "nl",
+            Self::Japan => "jp",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "off" | "direct" | "none" => Some(Self::Off),
+            "ch" | "switzerland" => Some(Self::Switzerland),
+            "us" | "usa" | "united_states" => Some(Self::UnitedStates),
+            "sg" | "singapore" => Some(Self::Singapore),
+            "nl" | "netherlands" => Some(Self::Netherlands),
+            "jp" | "japan" => Some(Self::Japan),
+            _ => None,
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            Self::Off => "Off (Direct)",
+            Self::Switzerland => "Switzerland",
+            Self::UnitedStates => "United States",
+            Self::Singapore => "Singapore",
+            Self::Netherlands => "Netherlands",
+            Self::Japan => "Japan",
+        }
+    }
+
+    pub fn gl_code(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::Switzerland => "ch",
+            Self::UnitedStates => "us",
+            Self::Singapore => "sg",
+            Self::Netherlands => "nl",
+            Self::Japan => "jp",
+        }
+    }
+
+    pub fn accept_language(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::Switzerland => "en-US,en;q=0.9,de-CH;q=0.8",
+            Self::UnitedStates => "en-US,en;q=0.9",
+            Self::Singapore => "en-SG,en;q=0.9",
+            Self::Netherlands => "en-GB,en;q=0.9,nl-NL;q=0.8",
+            Self::Japan => "en-US,en;q=0.9,ja-JP;q=0.8",
+        }
+    }
+
+    pub fn timezone(self) -> &'static str {
+        match self {
+            Self::Off => "",
+            Self::Switzerland => "Europe/Zurich",
+            Self::UnitedStates => "America/New_York",
+            Self::Singapore => "Asia/Singapore",
+            Self::Netherlands => "Europe/Amsterdam",
+            Self::Japan => "Asia/Tokyo",
+        }
+    }
+
+    pub fn coords(self) -> Option<(f64, f64)> {
+        match self {
+            Self::Off => None,
+            Self::Switzerland => Some((47.3769, 8.5417)),
+            Self::UnitedStates => Some((40.7128, -74.0060)),
+            Self::Singapore => Some((1.3521, 103.8198)),
+            Self::Netherlands => Some((52.3676, 4.9041)),
+            Self::Japan => Some((35.6762, 139.6503)),
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum SearchEngine {
     #[default]
@@ -1149,6 +1351,20 @@ pub struct AppStateSnapshot {
     pub vengine_render_mode: VEngineRenderMode,
     #[serde(default)]
     pub velements_density: VElementsDensity,
+    #[serde(default)]
+    pub veil_search_engine: VeilSearchEngine,
+    #[serde(default = "default_veil_custom_search")]
+    pub veil_custom_search_url: String,
+    #[serde(default)]
+    pub veil_region: VeilRegion,
+    #[serde(default)]
+    pub veil_proxy_url: String,
+    #[serde(default = "default_shield_mode")]
+    pub shield_default_mode: u8,
+    #[serde(default)]
+    pub shield_custom_rules: Vec<String>,
+    #[serde(default)]
+    pub shield_site_stats: std::collections::BTreeMap<String, [u32; 4]>,
 }
 
 impl Default for AppStateSnapshot {
@@ -1264,6 +1480,13 @@ impl Default for AppStateSnapshot {
             newtab_card_style: default_newtab_card_style(),
             vengine_render_mode: VEngineRenderMode::default(),
             velements_density: VElementsDensity::default(),
+            veil_search_engine: VeilSearchEngine::default(),
+            veil_custom_search_url: default_veil_custom_search(),
+            veil_region: VeilRegion::default(),
+            veil_proxy_url: String::new(),
+            shield_default_mode: default_shield_mode(),
+            shield_custom_rules: Vec::new(),
+            shield_site_stats: std::collections::BTreeMap::new(),
         }
     }
 }
@@ -1500,5 +1723,27 @@ mod tests {
         let parsed: AppStateSnapshot = serde_json::from_value(val).unwrap();
         assert_eq!(parsed.vengine_render_mode, VEngineRenderMode::HybridMigration);
         assert_eq!(parsed.velements_density, VElementsDensity::Auto);
+    }
+
+    #[test]
+    fn veil_search_and_region_round_trip_and_urls() {
+        for e in VeilSearchEngine::ALL {
+            let j = serde_json::to_string(&e).unwrap();
+            assert_eq!(serde_json::from_str::<VeilSearchEngine>(&j).unwrap(), e);
+            assert_eq!(VeilSearchEngine::from_id(e.id()), Some(e));
+        }
+        for r in VeilRegion::ALL {
+            let j = serde_json::to_string(&r).unwrap();
+            assert_eq!(serde_json::from_str::<VeilRegion>(&j).unwrap(), r);
+            assert_eq!(VeilRegion::from_id(r.id()), Some(r));
+        }
+        let sp = VeilSearchEngine::Startpage.search_url("rust+lang", "ch", "");
+        assert!(sp.contains("startpage.com/sp/search?q=rust+lang"));
+        let sx = VeilSearchEngine::Searxng.search_url("rust+lang", "ch", "");
+        assert!(sx.contains("searx.be/search?q=rust+lang"));
+        let gn = VeilSearchEngine::GoogleGlobalNcr.search_url("test", "sg", "");
+        assert!(gn.contains("gl=sg") && gn.contains("ncr=1") && gn.contains("safe=off"));
+        let cust = VeilSearchEngine::Custom.search_url("hello", "ch", "https://whoogle.local/search?q={query}");
+        assert_eq!(cust, "https://whoogle.local/search?q=hello");
     }
 }

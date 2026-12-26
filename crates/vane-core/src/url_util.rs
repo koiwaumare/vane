@@ -1,6 +1,6 @@
 use url::Url;
 
-use crate::model::SearchEngine;
+use crate::model::{SearchEngine, VeilRegion, VeilSearchEngine};
 
 pub fn is_vane_url(raw_url: &str) -> bool {
     raw_url.trim().to_ascii_lowercase().starts_with("vane://")
@@ -35,6 +35,40 @@ pub fn normalize_input_url_with_engine(raw: &str, engine: SearchEngine) -> Strin
     }
     let query = url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect::<String>();
     engine.search_url(&query)
+}
+
+/// Normalizes omnibox/homepage input specifically for **Vane Veil** private tabs,
+/// routing queries through community uncensored engines or global NCR Google.
+pub fn normalize_input_url_for_veil(
+    raw: &str,
+    engine: VeilSearchEngine,
+    region: VeilRegion,
+    custom_template: &str,
+) -> String {
+    let trimmed = raw.trim();
+    if trimmed.is_empty() {
+        return "vane://newtab".to_string();
+    }
+    let lower = trimmed.to_ascii_lowercase();
+    if lower.starts_with("vane://")
+        || lower.starts_with("http://")
+        || lower.starts_with("https://")
+        || lower.starts_with("file://")
+        || lower.starts_with("view-source:")
+        || lower.starts_with("about:")
+    {
+        return trimmed.to_string();
+    }
+    if !trimmed.contains(' ') && (trimmed.contains('.') || trimmed.starts_with("localhost")) {
+        let scheme = if trimmed.starts_with("localhost") || trimmed.starts_with("127.0.0.1") {
+            "http"
+        } else {
+            "https"
+        };
+        return format!("{scheme}://{trimmed}");
+    }
+    let query = url::form_urlencoded::byte_serialize(trimmed.as_bytes()).collect::<String>();
+    engine.search_url(&query, region.gl_code(), custom_template)
 }
 
 pub fn extract_host(raw_url: &str) -> Option<String> {

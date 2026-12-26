@@ -1,6 +1,12 @@
-# VaneSDK (`v0.4.1`) — Browser Platform SDK & `vEngine` CEF 158 Core
+# VaneSDK (`v0.5.0`) — Browser Platform SDK & `vEngine` CEF 158 Core
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
+
+**`v1.6.14` (`VaneSDK v0.5.0`)** introduces:
+- **Native Chrome Extensions in `vEngine` 158 OSR** (`--load-extension` + native `chrome-extension://` rendering inside OSR tabs with pending-restart notice on `vane://extensions`).
+- **`Vane Veil` Ephemeral Private Mode** (obsidian dark-glass homepage redesign, private-only virtual location/timezone/geolocation/`Accept-Language` spoofing, Google NCR/global URL rewrite, private-only `SOCKS5`/`HTTP`/Tor proxy, and community uncensored search engines: `Startpage`, `SearXNG`, `Google Global NCR`, `Brave`, `DuckDuckGo`, `Custom`).
+- **From-Scratch `VaneShieldEngine` (`crates/vane-sdk/src/shield.rs`)** — `O(labels)` reversed-domain trie, `Off / Basic / Moderate / Strict` modes, per-site overrides, EasyList-style custom rules, Element Picker cosmetic CSS hiding, strict-mode tracking-param stripping, upgraded Shield popover, and full **`vane://shield` Dashboard**.
+- **Stability & Crash Guards** — FFI `catch_unwind` guards on CEF callbacks, explicit tab & `RequestContext` drop order before `cef::shutdown()`, audio frame bounds checking, and viewport/RGBA size guards before `ColorImage` / `set_partial`.
 
 **`v1.6.13` (`VaneSDK v0.4.1`)** tunes the **CEF 158.0.7 Windowless OSR** engine with **D3D11 GPU rasterization & hardware video decode**, **monitor-matched `60–144 Hz` frame pacing**, **word-aligned `u32` BGRA→RGBA swizzle + dirty-rect `set_partial` texture uploads** (zero per-frame 8 MB allocations), **kinetic inertial scrolling + sub-pixel trackpad glides**, **deduplicated mouse-move IPC**, **edge-to-edge HTML5 fullscreen**, **native clipboard/undo/redo**, and **Vane AI disabled by default**.
 
@@ -26,6 +32,7 @@
 - **Milestone 2 (`v1.6.10`):** `VaneSDK v0.2.0` — `taffy` Flex/Grid, `resvg` SVG, WebP/GIF, SPA hydration.
 - **Milestone 3 (`v1.6.11`):** `VaneSDK v0.3.0` — embedded **`boa_engine 0.20`** as `vJS` + interactive REPL drawer.
 - **Milestone 4 (`v1.6.12`):** `VaneSDK v0.4.0` — **real `vEngine` CEF 158 Windowless OSR core**, branded **`vEngineWorker.exe`**, pre-socket **`vShield`**, direct PCM **`vAudio` DSP**, and smart DRM auto-routing.
+- **Milestone 5 (`v1.6.14`):** `VaneSDK v0.5.0` — **`VaneShieldEngine`** (`O(labels)` trie + `vane://shield` dashboard + Element Picker), **native Chrome Extensions (`--load-extension`)**, and **`Vane Veil`** ephemeral private mode with virtual location, Veil-only proxy, and uncensored community search.
 
 ---
 
