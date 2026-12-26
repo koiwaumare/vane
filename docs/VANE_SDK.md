@@ -2,6 +2,11 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.15` (`VaneSDK v0.5.0`)** delivers:
+- **Crisp 1:1 DPI-Native OSR Rendering:** Embeds `PerMonitorV2` DPI manifests into `Vane.exe` & `vEngineWorker.exe`, clamps DPR up to `4.0`, triggers immediate `notify_screen_info_changed()` / `was_resized()` / `invalidate()` on tab creation and frame-size mismatch, snaps OSR rects to exact physical pixels, switches textures to `TextureOptions::NEAREST`, and eliminates stretched frames via clipped native-size blitting.
+- **3-Layer YouTube Ad Blocker (`VaneShieldEngine`):** Socket-level YouTube ad/beacon filtering (`doubleclick`, `2mdn`, `imasdk`, `/get_midroll_info`, `/api/stats/atr`, `/youtubei/v1/log_event`), cosmetic hiding of ad slots & anti-adblock modals, and document-start `youtube_adblock_js` (`ytInitialPlayerResponse` / `ytInitialData` traps, `JSON.parse` / `Response` / `XHR` pruning, automatic skip/mute/16x fast-forward & modal dismissal) with live `__VANE_SHIELD_YT__:` counters.
+- **`Vane Veil` Quick Access:** Adds `ThePornDudes` (`https://theporndudes.com/`) exclusively on `Vane Veil` private tabs.
+
 **`v1.6.14` (`VaneSDK v0.5.0`)** introduces:
 - **Native Chrome Extensions in `vEngine` 158 OSR** (`--load-extension` + native `chrome-extension://` rendering inside OSR tabs with pending-restart notice on `vane://extensions`).
 - **`Vane Veil` Ephemeral Private Mode** (obsidian dark-glass homepage redesign, private-only virtual location/timezone/geolocation/`Accept-Language` spoofing, Google NCR/global URL rewrite, private-only `SOCKS5`/`HTTP`/Tor proxy, and community uncensored search engines: `Startpage`, `SearXNG`, `Google Global NCR`, `Brave`, `DuckDuckGo`, `Custom`).

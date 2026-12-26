@@ -13802,7 +13802,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.14 · VaneSDK v0.5.0 + CEF 158 OSR ({})", self.state.vengine_render_mode.short_label())),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.15 · VaneSDK v0.5.0 + CEF 158 OSR ({})", self.state.vengine_render_mode.short_label())),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -14251,24 +14251,30 @@ impl VaneApp {
         egui_rect: egui::Rect,
         allow_kb: bool,
     ) {
+        let ppp = ppp.max(1.0);
+        let min_px_x = (egui_rect.min.x * ppp).round();
+        let min_px_y = (egui_rect.min.y * ppp).round();
+        let max_px_x = (egui_rect.max.x * ppp).round();
+        let max_px_y = (egui_rect.max.y * ppp).round();
+        let snapped_rect = egui::Rect::from_min_max(
+            egui::pos2(min_px_x / ppp, min_px_y / ppp),
+            egui::pos2(max_px_x / ppp, max_px_y / ppp),
+        );
+        if snapped_rect.width() < 2.0 || snapped_rect.height() < 2.0 {
+            return;
+        }
         let is_priv_tab = self
             .tab_index(tab_id)
             .is_some_and(|i| self.state.tabs[i].is_private);
         if let Some(ref mut cef) = self.cef_osr {
-            if egui_rect.width() < 2.0 || egui_rect.height() < 2.0 {
-                return;
-            }
             cef.ensure_tab(
                 tab_id,
                 tab_url,
                 is_priv_tab,
-                egui_rect.width(),
-                egui_rect.height(),
+                snapped_rect.width(),
+                snapped_rect.height(),
                 ppp,
             );
-        }
-        if egui_rect.width() < 2.0 || egui_rect.height() < 2.0 {
-            return;
         }
         self.visible_cef_tabs.push(tab_id);
         let last_gen = self.cef_textures.get(&tab_id).map(|(_, g)| *g).unwrap_or(0);
@@ -14304,7 +14310,7 @@ impl VaneApp {
                             tex.set_partial(
                                 [x as usize, y as usize],
                                 sub_img,
-                                egui::TextureOptions::LINEAR,
+                                egui::TextureOptions::NEAREST,
                             );
                             *g = generation;
                         }
@@ -14320,7 +14326,7 @@ impl VaneApp {
                                 &full_rgba,
                             );
                             if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
-                                tex.set(img, egui::TextureOptions::LINEAR);
+                                tex.set(img, egui::TextureOptions::NEAREST);
                                 *g = fgen;
                             }
                         }
@@ -14340,13 +14346,13 @@ impl VaneApp {
                             &self.cef_upload_scratch,
                         );
                         if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
-                            tex.set(color_img, egui::TextureOptions::LINEAR);
+                            tex.set(color_img, egui::TextureOptions::NEAREST);
                             *g = generation;
                         } else {
                             let tex = ui.ctx().load_texture(
                                 format!("cef_osr_tab_{tab_id}"),
                                 color_img,
-                                egui::TextureOptions::LINEAR,
+                                egui::TextureOptions::NEAREST,
                             );
                             self.cef_textures.insert(tab_id, (tex, generation));
                         }
@@ -14355,17 +14361,25 @@ impl VaneApp {
             }
         }
         if let Some((tex, _)) = self.cef_textures.get(&tab_id) {
-            ui.painter().image(
+            let [tw, th] = tex.size();
+            let native_size = egui::vec2(tw as f32 / ppp, th as f32 / ppp);
+            if native_size.x < snapped_rect.width() - 0.5
+                || native_size.y < snapped_rect.height() - 0.5
+            {
+                ui.painter().rect_filled(snapped_rect, 0.0, p.canvas);
+            }
+            let paint_rect = egui::Rect::from_min_size(snapped_rect.min, native_size);
+            ui.painter().with_clip_rect(snapped_rect).image(
                 tex.id(),
-                egui_rect,
+                paint_rect,
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
         } else {
-            ui.painter().rect_filled(egui_rect, 0.0, p.canvas);
+            ui.painter().rect_filled(snapped_rect, 0.0, p.canvas);
         }
         let resp = ui.interact(
-            egui_rect,
+            snapped_rect,
             ui.id().with(("cef_osr_canvas", tab_id)),
             egui::Sense::click_and_drag(),
         );
@@ -14381,7 +14395,7 @@ impl VaneApp {
                 ui,
                 cef,
                 tab_id,
-                egui_rect,
+                snapped_rect,
                 &resp,
                 &mut self.cef_focused_tab,
                 input_state,

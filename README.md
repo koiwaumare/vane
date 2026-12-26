@@ -2,6 +2,12 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.15)
+
+- **Crisp 1:1 DPI-Native `vEngine` OSR:** Embedded Windows `PerMonitorV2` DPI manifests in both `Vane.exe` and `vEngineWorker.exe`, immediate DPR/resize resync on tab creation and mismatch, physical-pixel rect snapping, `TextureOptions::NEAREST`, and clipped native-size blitting eliminate bilinear softening and stretch blur.
+- **3-Layer YouTube Ad Blocker (`VaneShieldEngine`):** Blocks YouTube ad/beacon endpoints at the socket layer (preserving BotGuard and playback streams), injects YouTube cosmetic rules at document start, and runs idempotent `youtube_adblock_js` (pruning `adPlacements` / `playerAds` / `adSlots` from SSR globals, `JSON.parse`, `Response`, and `XHR`, auto-skipping/fast-forwarding any residual ads, dismissing enforcement modals, and reporting live Shield counts).
+- **`Vane Veil` Quick Access:** Includes `ThePornDudes` (`https://theporndudes.com/`) exclusively on Vane Veil private tabs (never shown on normal New Tab pages).
+
 ## Highlights (v1.6.14)
 
 - **Native Chrome Extensions (`vEngine` 158 OSR):** Loads enabled unpacked MV2/MV3 extensions natively via `--load-extension`, renders `chrome-extension://` pages inside OSR tabs, and shows a pending-restart banner on `vane://extensions` when extensions change.

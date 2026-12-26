@@ -138,6 +138,13 @@ pub const BUILTIN_AD_DOMAINS: &[&str] = &[
     "doubleclick.net",
     "googlesyndication.com",
     "googleadservices.com",
+    "googleads.g.doubleclick.net",
+    "pubads.g.doubleclick.net",
+    "static.doubleclick.net",
+    "ad.doubleclick.net",
+    "s0.2mdn.net",
+    "imasdk.googleapis.com",
+    "ads.google.com",
     "adservice.google.com",
     "ads.youtube.com",
     "pagead2.googlesyndication.com",
@@ -242,7 +249,41 @@ pub const BUILTIN_POPUP_DOMAINS: &[&str] = &[
     "adf.ly",
 ];
 
-const BASIC_AD_PATHS: &[&str] = &["/pagead/", "/adserver", "/ads.js", "/api/stats/ads"];
+const BASIC_AD_PATHS: &[&str] = &[
+    "/pagead/",
+    "/adserver",
+    "/ads.js",
+    "/api/stats/ads",
+    "/get_midroll_info",
+    "/api/stats/atr",
+    "/pagead/adview",
+    "/pagead/interaction",
+    "/pcs/activeview",
+    "/youtubei/v1/log_event",
+];
+const YOUTUBE_COSMETIC_SELECTORS: &[&str] = &[
+    "ytd-ad-slot-renderer",
+    "ytd-in-feed-ad-layout-renderer",
+    "ytd-banner-promo-renderer",
+    "ytd-statement-banner-renderer",
+    "ytd-promoted-sparkles-web-renderer",
+    "ytd-promoted-sparkles-text-search-renderer",
+    "ytd-display-ad-renderer",
+    "ytd-companion-slot-renderer",
+    "ytd-action-companion-ad-renderer",
+    "ytd-player-legacy-desktop-watch-ads-renderer",
+    "#masthead-ad",
+    "#player-ads",
+    ".ytp-ad-module",
+    ".ytp-ad-overlay-container",
+    ".ytp-ad-text-overlay",
+    ".ytp-ad-player-overlay",
+    ".ytp-ad-player-overlay-layout",
+    "ytd-engagement-panel-section-list-renderer[target-id=\"engagement-panel-ads\"]",
+    "ytd-rich-item-renderer:has(ytd-ad-slot-renderer)",
+    "ytd-enforcement-message-view-model",
+    "tp-yt-paper-dialog:has(ytd-enforcement-message-view-model)",
+];
 const MODERATE_TRACKER_PATHS: &[&str] = &["/gtag/js", "/ptracking", "/log_event?"];
 const STRICT_TELEMETRY_PATHS: &[&str] = &[
     "/collect?",
@@ -723,6 +764,13 @@ impl VaneShieldEngine {
         if mode.as_u8() >= ShieldMode::Moderate.as_u8() {
             selectors.extend_from_slice(BUILTIN_COSMETIC_SELECTORS);
         }
+        if is_youtube_host(&norm) && mode.as_u8() >= ShieldMode::Basic.as_u8() {
+            for sel in YOUTUBE_COSMETIC_SELECTORS {
+                if !selectors.contains(sel) {
+                    selectors.push(sel);
+                }
+            }
+        }
         if let Some(custom) = self.cosmetic_rules.get(&norm) {
             for sel in custom {
                 let t = sel.trim();
@@ -738,7 +786,293 @@ impl VaneShieldEngine {
         css.push_str(" { display: none !important; visibility: hidden !important; }");
         Some(css)
     }
+
+    /// Generates the idempotent 3-layer YouTube ad-pruning, skip & anti-adblock defense script.
+    ///
+    /// Returns `None` if global Shield is off, the site is allowlisted (`Off`), or `site_host`
+    /// is not `youtube.com` / `*.youtube.com`.
+    pub fn youtube_adblock_js(&self, site_host: &str) -> Option<String> {
+        if !self.global_enabled {
+            return None;
+        }
+        let norm = normalize_domain(site_host);
+        if !is_youtube_host(&norm) {
+            return None;
+        }
+        if self.effective_mode_for_site(&norm) == ShieldMode::Off {
+            return None;
+        }
+        Some(YOUTUBE_ADBLOCK_JS.to_string())
+    }
 }
+
+fn is_youtube_host(norm_host: &str) -> bool {
+    norm_host == "youtube.com" || norm_host.ends_with(".youtube.com")
+}
+
+const YOUTUBE_ADBLOCK_JS: &str = r#"(function(){
+  if (window.__vaneYtShieldV2) return;
+  window.__vaneYtShieldV2 = true;
+
+  var AD_KEYS = [
+    "adPlacements",
+    "playerAds",
+    "adSlots",
+    "adBreakHeartbeatParams",
+    "adBreaks",
+    "enforcementMessageViewModel"
+  ];
+  var AD_RENDERERS = [
+    "adSlotRenderer",
+    "promotedSparklesWebRenderer",
+    "promotedSparklesTextSearchRenderer",
+    "displayAdRenderer",
+    "bannerPromoRenderer",
+    "statementBannerRenderer",
+    "mealbarPromoRenderer",
+    "inFeedAdLayoutRenderer",
+    "actionCompanionAdRenderer"
+  ];
+
+  var lastLogAt = {};
+  function reportBlock(reason) {
+    try {
+      var now = Date.now();
+      if (!lastLogAt[reason] || now - lastLogAt[reason] > 1800) {
+        lastLogAt[reason] = now;
+        console.log("__VANE_SHIELD_YT__:" + reason);
+      }
+    } catch (_) {}
+  }
+
+  function isAdItem(item) {
+    if (!item || typeof item !== "object") return false;
+    for (var i = 0; i < AD_RENDERERS.length; i++) {
+      if (Object.prototype.hasOwnProperty.call(item, AD_RENDERERS[i])) return true;
+    }
+    try {
+      var rich = item.richItemRenderer && item.richItemRenderer.content;
+      if (rich && Object.prototype.hasOwnProperty.call(rich, "adSlotRenderer")) return true;
+    } catch (_) {}
+    return false;
+  }
+
+  function pruneYtAds(obj, depth) {
+    if (!obj || typeof obj !== "object" || (depth || 0) > 16) return obj;
+    var d = (depth || 0) + 1;
+    var pruned = false;
+    if (Array.isArray(obj)) {
+      for (var i = obj.length - 1; i >= 0; i--) {
+        if (isAdItem(obj[i])) {
+          obj.splice(i, 1);
+          pruned = true;
+        } else {
+          pruneYtAds(obj[i], d);
+        }
+      }
+      if (pruned) reportBlock("feed-ad-pruned");
+      return obj;
+    }
+    for (var k = 0; k < AD_KEYS.length; k++) {
+      var key = AD_KEYS[k];
+      if (Object.prototype.hasOwnProperty.call(obj, key)) {
+        if (Array.isArray(obj[key])) {
+          if (obj[key].length > 0) pruned = true;
+          obj[key] = [];
+        } else {
+          if (obj[key]) pruned = true;
+          delete obj[key];
+        }
+      }
+    }
+    if (pruned) reportBlock("player-ad-pruned");
+    var keys = Object.keys(obj);
+    for (var j = 0; j < keys.length; j++) {
+      var ck = keys[j];
+      if (ck === "responseContext" || ck === "videoDetails" || ck === "streamingData") continue;
+      var val = obj[ck];
+      if (val && typeof val === "object") {
+        pruneYtAds(val, d);
+      }
+    }
+    return obj;
+  }
+
+  function installGlobalTrap(prop) {
+    try {
+      var stored = window[prop];
+      if (stored && typeof stored === "object") {
+        try { pruneYtAds(stored, 0); } catch (_) {}
+      }
+      Object.defineProperty(window, prop, {
+        configurable: true,
+        enumerable: true,
+        get: function() { return stored; },
+        set: function(v) {
+          try { if (v && typeof v === "object") pruneYtAds(v, 0); } catch (_) {}
+          stored = v;
+        }
+      });
+    } catch (_) {}
+  }
+  installGlobalTrap("ytInitialPlayerResponse");
+  installGlobalTrap("ytInitialData");
+
+  // Wrap JSON.parse for YouTube player/feed responses
+  try {
+    var origParse = JSON.parse;
+    JSON.parse = function(text, reviver) {
+      var res = origParse.call(this, text, reviver);
+      try {
+        if (res && typeof res === "object" && (
+          Object.prototype.hasOwnProperty.call(res, "adPlacements") ||
+          Object.prototype.hasOwnProperty.call(res, "playerAds") ||
+          Object.prototype.hasOwnProperty.call(res, "adSlots") ||
+          Object.prototype.hasOwnProperty.call(res, "onResponseReceivedActions") ||
+          Object.prototype.hasOwnProperty.call(res, "onResponseReceivedEndpoints")
+        )) {
+          pruneYtAds(res, 0);
+        }
+      } catch (_) {}
+      return res;
+    };
+  } catch (_) {}
+
+  // Wrap Response.prototype.json & .text for /youtubei/v1/
+  try {
+    var origJson = Response.prototype.json;
+    Response.prototype.json = function() {
+      var url = this.url || "";
+      return origJson.call(this).then(function(data) {
+        try {
+          if (url.indexOf("/youtubei/v1/") !== -1 || (data && (data.adPlacements || data.playerAds || data.adSlots))) {
+            pruneYtAds(data, 0);
+          }
+        } catch (_) {}
+        return data;
+      });
+    };
+  } catch (_) {}
+
+  try {
+    var origText = Response.prototype.text;
+    Response.prototype.text = function() {
+      var url = this.url || "";
+      return origText.call(this).then(function(txt) {
+        try {
+          if (url.indexOf("/youtubei/v1/") !== -1 && txt && (
+            txt.indexOf("adPlacements") !== -1 ||
+            txt.indexOf("playerAds") !== -1 ||
+            txt.indexOf("adSlots") !== -1 ||
+            txt.indexOf("adSlotRenderer") !== -1
+          )) {
+            var parsed = JSON.parse(txt);
+            pruneYtAds(parsed, 0);
+            return JSON.stringify(parsed);
+          }
+        } catch (_) {}
+        return txt;
+      });
+    };
+  } catch (_) {}
+
+  // Wrap XMLHttpRequest open + responseText for /youtubei/v1/
+  try {
+    var origOpen = XMLHttpRequest.prototype.open;
+    XMLHttpRequest.prototype.open = function(method, url) {
+      try { this._vaneUrl = typeof url === "string" ? url : String(url || ""); } catch (_) {}
+      return origOpen.apply(this, arguments);
+    };
+    var rtDesc = Object.getOwnPropertyDescriptor(XMLHttpRequest.prototype, "responseText");
+    if (rtDesc && typeof rtDesc.get === "function") {
+      Object.defineProperty(XMLHttpRequest.prototype, "responseText", {
+        configurable: true,
+        enumerable: rtDesc.enumerable,
+        get: function() {
+          var raw = rtDesc.get.call(this);
+          try {
+            if (this._vaneUrl && this._vaneUrl.indexOf("/youtubei/v1/") !== -1 && raw && (
+              raw.indexOf("adPlacements") !== -1 ||
+              raw.indexOf("playerAds") !== -1 ||
+              raw.indexOf("adSlots") !== -1
+            )) {
+              var parsed = JSON.parse(raw);
+              pruneYtAds(parsed, 0);
+              return JSON.stringify(parsed);
+            }
+          } catch (_) {}
+          return raw;
+        }
+      });
+    }
+  } catch (_) {}
+
+  // Player ad-skip, mute/fast-forward, and anti-adblock popup removal
+  var wasAdShowing = false;
+  var savedMuted = false;
+
+  function sweepYouTubeAds() {
+    try {
+      // Remove anti-adblock enforcement modals and resume if paused
+      var dialogs = document.querySelectorAll("tp-yt-paper-dialog, ytd-enforcement-message-view-model");
+      for (var d = 0; d < dialogs.length; d++) {
+        var el = dialogs[d];
+        if (el.tagName === "YTD-ENFORCEMENT-MESSAGE-VIEW-MODEL" || el.querySelector("ytd-enforcement-message-view-model")) {
+          el.remove();
+          var rv = document.querySelector("video.html5-main-video");
+          if (rv && rv.paused) {
+            try { rv.play().catch(function(){}); } catch (_) {}
+          }
+          reportBlock("anti-adblock-dismissed");
+        }
+      }
+
+      var closeBtns = document.querySelectorAll(".ytp-ad-overlay-close-button");
+      for (var c = 0; c < closeBtns.length; c++) {
+        try { closeBtns[c].click(); } catch (_) {}
+      }
+
+      var skipBtns = document.querySelectorAll(".ytp-ad-skip-button, .ytp-ad-skip-button-modern, .ytp-skip-ad-button");
+      for (var s = 0; s < skipBtns.length; s++) {
+        try {
+          skipBtns[s].click();
+          reportBlock("video-ad-skipped");
+        } catch (_) {}
+      }
+
+      var player = document.getElementById("movie_player");
+      var video = document.querySelector("video.html5-main-video") || document.querySelector("video");
+      var adActive = !!(player && (player.classList.contains("ad-showing") || player.classList.contains("ad-interrupting")));
+      if (adActive && video) {
+        if (!wasAdShowing) {
+          savedMuted = !!video.muted;
+          wasAdShowing = true;
+          reportBlock("video-ad-fast-forwarded");
+        }
+        video.muted = true;
+        try { video.playbackRate = 16; } catch (_) {}
+        if (isFinite(video.duration) && video.duration > 0.1) {
+          try { video.currentTime = Math.max(0, video.duration - 0.05); } catch (_) {}
+        }
+      } else if (wasAdShowing && video) {
+        wasAdShowing = false;
+        video.muted = savedMuted;
+        try { video.playbackRate = 1; } catch (_) {}
+      }
+    } catch (_) {}
+  }
+
+  try {
+    var obs = new MutationObserver(sweepYouTubeAds);
+    var startObs = function() {
+      var root = document.documentElement || document.body;
+      if (root) obs.observe(root, { childList: true, subtree: true, attributes: true, attributeFilter: ["class"] });
+    };
+    startObs();
+    if (!document.documentElement) document.addEventListener("DOMContentLoaded", startObs, { once: true });
+  } catch (_) {}
+  setInterval(sweepYouTubeAds, 200);
+})();"#;
 
 impl VaneModule for VaneShieldEngine {
     fn info(&self) -> VaneModuleInfo {
@@ -850,5 +1184,75 @@ mod tests {
         let css = shield.cosmetic_css_for_site("news.example").unwrap();
         assert!(css.contains("ytd-ad-slot-renderer"));
         assert!(css.contains("#annoying-banner"));
+    }
+
+    #[test]
+    fn youtube_shield_blocks_ad_endpoints_and_generates_script_and_cosmetics() {
+        let mut shield = VaneShieldEngine::new();
+        shield.rebuild_from_config(true, 1, &BTreeMap::new(), &[], &[], &BTreeMap::new());
+
+        // Socket-level YouTube ad/beacon endpoints blocked even in Basic mode.
+        assert!(shield
+            .evaluate_request(
+                "https://googleads.g.doubleclick.net/pagead/viewthroughconversion/123/",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_some());
+        assert!(shield
+            .evaluate_request(
+                "https://www.youtube.com/get_midroll_info?v=abc",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_some());
+        assert!(shield
+            .evaluate_request(
+                "https://www.youtube.com/api/stats/atr?ns=yt",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_some());
+        assert!(shield
+            .evaluate_request(
+                "https://www.youtube.com/youtubei/v1/log_event?alt=json",
+                "https://www.youtube.com/"
+            )
+            .is_some());
+
+        // Critical playback & BotGuard endpoints MUST stay allowed.
+        assert!(shield
+            .evaluate_request(
+                "https://jnn-pa.googleapis.com/$rpc/google.internal.waa.v1.Waa/Create",
+                "https://www.youtube.com/"
+            )
+            .is_none());
+        assert!(shield
+            .evaluate_request(
+                "https://www.youtube.com/youtubei/v1/player?prettyPrint=false",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_none());
+        assert!(shield
+            .evaluate_request(
+                "https://rr1---sn-example.googlevideo.com/videoplayback?id=123",
+                "https://www.youtube.com/watch?v=abc"
+            )
+            .is_none());
+
+        // Cosmetic CSS includes YouTube ad & enforcement selectors on youtube.com even in Basic mode.
+        let css = shield.cosmetic_css_for_site("www.youtube.com").unwrap();
+        assert!(css.contains("ytd-ad-slot-renderer"));
+        assert!(css.contains("ytd-enforcement-message-view-model"));
+        assert!(css.contains(".ytp-ad-player-overlay-layout"));
+
+        // YouTube adblock JS only fires on youtube.com hosts and disables cleanly when Off.
+        let js = shield.youtube_adblock_js("www.youtube.com").unwrap();
+        assert!(js.contains("window.__vaneYtShieldV2"));
+        assert!(js.contains("pruneYtAds"));
+        assert!(js.contains("__VANE_SHIELD_YT__:"));
+        assert!(shield.youtube_adblock_js("example.com").is_none());
+
+        let mut off_sites = BTreeMap::new();
+        off_sites.insert("youtube.com".to_string(), ShieldMode::Off.as_u8());
+        shield.rebuild_from_config(true, 2, &off_sites, &[], &[], &BTreeMap::new());
+        assert!(shield.youtube_adblock_js("www.youtube.com").is_none());
     }
 }

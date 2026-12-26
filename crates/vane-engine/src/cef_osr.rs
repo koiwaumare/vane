@@ -689,7 +689,7 @@ wrap_render_handler! {
                     height: vp.logical_h.max(64) as i32,
                 };
                 si.size = std::mem::size_of::<cef::sys::_cef_screen_info_t>();
-                si.device_scale_factor = vp.ppp.clamp(1.0, 3.0);
+                si.device_scale_factor = vp.ppp.clamp(1.0, 4.0);
                 si.depth = 24;
                 si.depth_per_component = 8;
                 si.is_monochrome = 0;
@@ -1147,6 +1147,27 @@ wrap_display_handler! {
                 }
                 return 1;
             }
+            if let Some(rule) = msg.strip_prefix("__VANE_SHIELD_YT__:") {
+                let cleaned = rule.trim().to_string();
+                if !cleaned.is_empty() {
+                    let page_url = self
+                        .state
+                        .page_url
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default();
+                    let _ = self.state.events_tx.send(CefEvent::Blocked {
+                        tab_id: self.state.tab_id,
+                        site_host: "youtube.com".to_string(),
+                        url: page_url,
+                        host: "youtube.com".to_string(),
+                        rule: cleaned,
+                        category: ShieldCategory::Ads,
+                    });
+                    (self.state.repaint_cb)();
+                }
+                return 1;
+            }
             let lvl = if level == LogSeverity::WARNING {
                 "warn"
             } else if level == LogSeverity::ERROR {
@@ -1214,6 +1235,9 @@ wrap_load_handler! {
                         let js = build_cosmetic_inject_js(&css);
                         f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
                     }
+                    if let Some(yt_js) = shield.youtube_adblock_js(&site_host) {
+                        f.execute_java_script(Some(&CefString::from(yt_js.as_str())), Some(&empty), 0);
+                    }
                 }
                 if self.state.is_private {
                     let region = self
@@ -1235,9 +1259,6 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
-            if !self.state.is_private {
-                return;
-            }
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 let Some(f) = frame else {
                     return;
@@ -1245,15 +1266,37 @@ wrap_load_handler! {
                 if f.is_main() == 0 {
                     return;
                 }
-                let region = self
-                    .state
-                    .veil_cfg
-                    .read()
-                    .map(|c| c.region)
-                    .unwrap_or(VeilRegion::Off);
-                if let Some(js) = build_veil_spoof_js(region) {
-                    let empty = CefString::default();
-                    f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
+                let frame_url = CefString::from(&f.url()).to_string();
+                let url_now = if !frame_url.is_empty() {
+                    frame_url
+                } else {
+                    self.state
+                        .page_url
+                        .lock()
+                        .map(|g| g.clone())
+                        .unwrap_or_default()
+                };
+                let site_host = extract_host(&url_now).unwrap_or_default();
+                let empty = CefString::default();
+                if let Ok(shield) = self.state.shield.read() {
+                    if let Some(css) = shield.cosmetic_css_for_site(&site_host) {
+                        let js = build_cosmetic_inject_js(&css);
+                        f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
+                    }
+                    if let Some(yt_js) = shield.youtube_adblock_js(&site_host) {
+                        f.execute_java_script(Some(&CefString::from(yt_js.as_str())), Some(&empty), 0);
+                    }
+                }
+                if self.state.is_private {
+                    let region = self
+                        .state
+                        .veil_cfg
+                        .read()
+                        .map(|c| c.region)
+                        .unwrap_or(VeilRegion::Off);
+                    if let Some(js) = build_veil_spoof_js(region) {
+                        f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
+                    }
                 }
             }));
         }
@@ -1328,6 +1371,11 @@ wrap_life_span_handler! {
             if let Some(b) = browser {
                 if let Ok(mut slot) = self.state.browser.lock() {
                     *slot = Some(SendBrowser(b.clone()));
+                }
+                if let Some(h) = b.host() {
+                    h.notify_screen_info_changed();
+                    h.was_resized();
+                    h.invalidate(PaintElementType::VIEW);
                 }
             }
         }
@@ -1594,6 +1642,7 @@ struct CefTabEntry {
     hidden: bool,
     last_url: String,
     is_private: bool,
+    last_resync: Instant,
 }
 
 /// High-level manager for `vEngine` Chromium/CEF 158 Windowless OSR browser tabs.
@@ -1711,7 +1760,7 @@ impl CefOsrManager {
     ) {
         let lw = logical_w.round().max(64.0) as u32;
         let lh = logical_h.round().max(64.0) as u32;
-        let dpr = ppp.clamp(1.0, 3.0);
+        let dpr = ppp.clamp(1.0, 4.0);
 
         if let Some(entry) = self.tabs.get_mut(&tab_id) {
             let mut changed = false;
@@ -1723,7 +1772,16 @@ impl CefOsrManager {
                     changed = true;
                 }
             }
-            if changed {
+            let size_mismatch = !changed
+                && entry.last_resync.elapsed() >= Duration::from_millis(350)
+                && entry.state.frame.lock().is_ok_and(|fb| {
+                    fb.width > 0
+                        && fb.height > 0
+                        && ((fb.width as f32 - (lw as f32 * dpr)).abs() > 2.5
+                            || (fb.height as f32 - (lh as f32 * dpr)).abs() > 2.5)
+                });
+            if changed || size_mismatch {
+                entry.last_resync = Instant::now();
                 let b_arc = Arc::clone(&entry.state.browser);
                 run_on_cef_ui(move || {
                     if let Ok(g) = b_arc.lock() {
@@ -1731,6 +1789,9 @@ impl CefOsrManager {
                             if let Some(h) = sb.0.host() {
                                 h.notify_screen_info_changed();
                                 h.was_resized();
+                                if size_mismatch {
+                                    h.invalidate(PaintElementType::VIEW);
+                                }
                             }
                         }
                     }
@@ -1847,6 +1908,7 @@ impl CefOsrManager {
                 hidden: false,
                 last_url: url.to_string(),
                 is_private,
+                last_resync: Instant::now(),
             },
         );
     }

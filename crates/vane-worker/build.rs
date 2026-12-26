@@ -11,6 +11,7 @@ fn main() {
 
     let out_dir = PathBuf::from(env::var("OUT_DIR").expect("OUT_DIR missing"));
     let ico_path = out_dir.join("vane.ico");
+    let manifest_path = out_dir.join("vengine_worker.manifest");
     let rc_path = out_dir.join("vengine_worker.rc");
     let res_path = out_dir.join("vengine_worker.res");
 
@@ -18,13 +19,27 @@ fn main() {
     let ico_bytes = build_ico_bytes(sizes);
     fs::write(&ico_path, ico_bytes).expect("failed to write vane.ico");
 
+    let manifest_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
+  <asmv3:application>
+    <asmv3:windowsSettings>
+      <dpiAware xmlns="http://schemas.microsoft.com/SMI/2005/WindowsSettings">true/pm</dpiAware>
+      <dpiAwareness xmlns="http://schemas.microsoft.com/SMI/2016/WindowsSettings">PerMonitorV2</dpiAwareness>
+    </asmv3:windowsSettings>
+  </asmv3:application>
+</assembly>
+"#;
+    fs::write(&manifest_path, manifest_xml).expect("failed to write vengine_worker.manifest");
+
     let ico_rc_escaped = ico_path.to_string_lossy().replace('\\', "\\\\");
+    let manifest_rc_escaped = manifest_path.to_string_lossy().replace('\\', "\\\\");
     let rc_content = format!(
         r#"1 ICON "{ico_rc_escaped}"
+1 24 "{manifest_rc_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 1,6,14,0
-PRODUCTVERSION 1,6,14,0
+FILEVERSION 1,6,15,0
+PRODUCTVERSION 1,6,15,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -37,12 +52,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Vane\0"
             VALUE "FileDescription", "Vane Engine Worker\0"
-            VALUE "FileVersion", "1.6.14.0\0"
+            VALUE "FileVersion", "1.6.15.0\0"
             VALUE "InternalName", "vEngineWorker\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Vane\0"
             VALUE "OriginalFilename", "vEngineWorker.exe\0"
             VALUE "ProductName", "Vane\0"
-            VALUE "ProductVersion", "1.6.14\0"
+            VALUE "ProductVersion", "1.6.15\0"
         END
     END
     BLOCK "VarFileInfo"
