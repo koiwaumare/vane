@@ -104,6 +104,7 @@ pub struct InternalPageData {
     pub ext_progress_pct: u32,
     pub ext_progress_msg: String,
     pub top_blocked_domains: Vec<(String, u64)>,
+    pub notes_json: String,
 }
 
 fn html_escape(input: &str) -> String {
@@ -2705,6 +2706,7 @@ fn page_nav(active: &str) -> String {
         ("History", "vane://history"),
         ("Downloads", "vane://downloads"),
         ("Extensions", "vane://extensions"),
+        ("Notes", "vane://notes"),
         ("Inspector", "vane://inspector"),
         ("Settings", "vane://settings"),
     ];
@@ -3977,7 +3979,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.6.1 · Made by koiwaumare · Chromium {}</p>
+        <p class="page-sub">Vane 1.6.2 · Made by koiwaumare · Chromium {}</p>
       </div>
     </div>
   </div>
@@ -5238,6 +5240,340 @@ fn build_vault_page(data: &InternalPageData) -> (String, String) {
     ("Vane Vault".to_string(), page_shell("Vane Vault", data, &body))
 }
 
+fn build_notes_page(data: &InternalPageData) -> (String, String) {
+    let dark = data.dark_mode;
+    let (bg_main, bg_side, bg_list, bg_sel, border, ink, muted, amber, amber_soft) = if dark {
+        ("#1E1E20", "#171719", "#1B1B1D", "#3B311B", "#2E2E33", "#F4F4F6", "#9A9AA6", "#F5B82E", "rgba(245,184,46,0.18)")
+    } else {
+        ("#FFFFFF", "#F2F2F4", "#FAFAFC", "#FDEFB2", "#E5E5EA", "#1C1C1E", "#6E6E73", "#D99100", "rgba(217,145,0,0.15)")
+    };
+    let initial_json = if data.notes_json.trim().is_empty() {
+        r#"{"folders":[{"id":"quick","name":"Quick Notes"},{"id":"clips","name":"Web Clips"},{"id":"personal","name":"Personal"}],"notes":[]}"#.to_string()
+    } else {
+        data.notes_json.replace("</script", "<\\/script")
+    };
+    let html = format!(
+        r##"<!DOCTYPE html><html lang="en"><head><meta charset="utf-8"><title>Vane Notes</title><style>
+*{{box-sizing:border-box}}
+html,body{{margin:0;height:100%;font-family:-apple-system,BlinkMacSystemFont,"Segoe UI",Roboto,sans-serif;background:{bg_main};color:{ink};overflow:hidden}}
+.app{{display:grid;grid-template-columns:216px 272px minmax(0,1fr);height:100vh;width:100vw}}
+@media(max-width:780px){{.app{{grid-template-columns:180px 210px minmax(0,1fr)}}}}
+.pane-folders{{background:{bg_side};border-right:1px solid {border};display:flex;flex-direction:column;min-height:0;padding:12px 10px}}
+.brand-row{{display:flex;align-items:center;gap:8px;padding:4px 8px 12px;font-weight:700;font-size:15px;letter-spacing:-0.02em}}
+.brand-dot{{width:24px;height:24px;border-radius:7px;background:{amber};color:#fff;display:inline-flex;align-items:center;justify-content:center;font-size:13px;font-weight:800}}
+.f-sec{{font-size:10.5px;font-weight:700;color:{muted};text-transform:uppercase;letter-spacing:0.05em;padding:10px 8px 4px}}
+.f-list{{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:2px}}
+.f-item{{display:flex;align-items:center;justify-content:space-between;gap:8px;border:0;background:transparent;color:{ink};border-radius:8px;padding:7px 10px;font-size:13px;font-weight:500;cursor:pointer;text-align:left;width:100%}}
+.f-item:hover{{background:rgba(128,128,136,0.12)}}
+.f-item.active{{background:{amber_soft};color:{amber};font-weight:600}}
+.f-cnt{{font-size:11.5px;color:{muted};font-variant-numeric:tabular-nums}}
+.f-item.active .f-cnt{{color:{amber}}}
+.f-foot{{border-top:1px solid {border};padding-top:8px;margin-top:8px}}
+.f-add{{display:flex;align-items:center;gap:6px;width:100%;border:0;background:transparent;color:{amber};font-size:12.8px;font-weight:600;padding:6px 10px;border-radius:8px;cursor:pointer}}
+.f-add:hover{{background:{amber_soft}}}
+.pane-list{{background:{bg_list};border-right:1px solid {border};display:flex;flex-direction:column;min-height:0}}
+.l-top{{padding:12px 12px 10px;border-bottom:1px solid {border}}}
+.l-title{{font-size:16px;font-weight:700;margin:0 0 8px;letter-spacing:-0.02em}}
+.l-search{{width:100%;height:32px;border-radius:9px;border:1px solid {border};background:{bg_main};color:{ink};padding:0 11px;font-size:12.8px;outline:none}}
+.l-search:focus{{border-color:{amber}}}
+.n-scroll{{flex:1;overflow-y:auto;padding:8px}}
+.n-grp{{font-size:11px;font-weight:700;color:{muted};padding:8px 8px 4px;text-transform:uppercase;letter-spacing:0.04em}}
+.n-card{{display:block;width:100%;text-align:left;border:0;border-radius:10px;background:transparent;color:{ink};padding:10px 12px;margin-bottom:2px;cursor:pointer}}
+.n-card:hover{{background:rgba(128,128,136,0.10)}}
+.n-card.active{{background:{bg_sel}}}
+.n-card-t{{font-size:13.2px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px}}
+.n-card-m{{font-size:11.6px;color:{muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
+.pane-ed{{background:{bg_main};display:flex;flex-direction:column;min-height:0;min-width:0;position:relative}}
+.ed-bar{{display:flex;align-items:center;gap:4px;padding:9px 14px;border-bottom:1px solid {border};flex-wrap:wrap}}
+.tb-btn{{height:30px;padding:0 9px;border-radius:7px;border:0;background:transparent;color:{ink};font-size:12.5px;font-weight:600;cursor:pointer;display:inline-flex;align-items:center;gap:5px}}
+.tb-btn:hover{{background:rgba(128,128,136,0.14)}}
+.tb-btn.amber{{color:{amber}}}
+.tb-btn.danger{{color:#DC2626}}
+.tb-sep{{width:1px;height:18px;background:{border};margin:0 4px}}
+.tb-status{{margin-left:auto;font-size:11.3px;color:{muted};padding-right:4px}}
+.fmt-pop{{display:none;position:absolute;top:48px;left:130px;z-index:20;background:{bg_list};border:1px solid {border};border-radius:12px;padding:10px;box-shadow:0 12px 32px rgba(0,0,0,0.22);width:260px}}
+.fmt-pop.open{{display:block}}
+.fmt-row{{display:flex;gap:5px;flex-wrap:wrap;margin-bottom:7px}}
+.fmt-chip{{border:1px solid {border};background:{bg_main};color:{ink};border-radius:7px;padding:5px 9px;font-size:12px;font-weight:600;cursor:pointer}}
+.fmt-chip:hover{{border-color:{amber};color:{amber}}}
+.ed-meta{{text-align:center;font-size:11.5px;color:{muted};padding:10px 16px 4px;flex-shrink:0}}
+.ed-src{{text-align:center;font-size:11.3px;color:{amber};padding:0 16px 6px;flex-shrink:0}}
+.ed-wrap{{flex:1;overflow-y:auto;padding:8px 34px 48px}}
+.ed-title{{width:100%;border:0;background:transparent;color:{ink};font-size:24px;font-weight:800;letter-spacing:-0.025em;outline:none;margin:0 0 10px}}
+.ed-body{{min-height:60vh;outline:none;font-size:14.5px;line-height:1.62;color:{ink}}}
+.ed-body h2{{font-size:18px;margin:12px 0 6px}}
+.ed-body h3{{font-size:15.5px;margin:10px 0 4px}}
+.ed-body pre,.ed-body code{{font-family:ui-monospace,Consolas,monospace;background:rgba(128,128,136,0.14);border-radius:5px;padding:1px 5px}}
+.ed-body table{{border-collapse:collapse;width:100%;margin:10px 0}}
+.ed-body td,.ed-body th{{border:1px solid {border};padding:6px 10px;min-width:60px}}
+.chk-line{{display:flex;align-items:center;gap:8px;margin:4px 0}}
+.chk-line input{{width:16px;height:16px;accent-color:{amber};cursor:pointer}}
+.empty-ed{{display:flex;flex-direction:column;align-items:center;justify-content:center;height:100%;color:{muted};gap:8px;font-size:14px}}
+</style></head><body>
+<div class="app">
+  <aside class="pane-folders">
+    <div class="brand-row"><span class="brand-dot">N</span><span>Vane Notes</span></div>
+    <div class="f-sec">Library</div>
+    <div id="f-list" class="f-list"></div>
+    <div class="f-foot"><button type="button" id="btn-new-folder" class="f-add">+ New Folder</button></div>
+  </aside>
+  <section class="pane-list">
+    <div class="l-top">
+      <h1 id="l-title" class="l-title">All Notes</h1>
+      <input id="n-search" class="l-search" type="search" placeholder="Search notes">
+    </div>
+    <div id="n-scroll" class="n-scroll"></div>
+  </section>
+  <main class="pane-ed">
+    <header class="ed-bar">
+      <button type="button" class="tb-btn amber" id="btn-new-note">+ New</button>
+      <span class="tb-sep"></span>
+      <button type="button" class="tb-btn" id="btn-pin" title="Pin / Unpin">Pin</button>
+      <button type="button" class="tb-btn" id="btn-fmt" title="Format">Aa</button>
+      <button type="button" class="tb-btn" id="btn-chk" title="Add checklist item">&#9744; Check</button>
+      <button type="button" class="tb-btn" id="btn-tbl" title="Insert table">Table</button>
+      <span class="tb-sep"></span>
+      <button type="button" class="tb-btn" id="btn-export" title="Export Markdown">Export .md</button>
+      <button type="button" class="tb-btn danger" id="btn-del" title="Delete note">Delete</button>
+      <span id="save-state" class="tb-status">Saved</span>
+    </header>
+    <div id="fmt-pop" class="fmt-pop">
+      <div class="fmt-row">
+        <button type="button" class="fmt-chip" data-blk="H2">Heading</button>
+        <button type="button" class="fmt-chip" data-blk="H3">Subheading</button>
+        <button type="button" class="fmt-chip" data-blk="P">Body</button>
+        <button type="button" class="fmt-chip" data-blk="PRE">Mono</button>
+      </div>
+      <div class="fmt-row">
+        <button type="button" class="fmt-chip" data-fmt="bold"><b>B</b></button>
+        <button type="button" class="fmt-chip" data-fmt="italic"><i>I</i></button>
+        <button type="button" class="fmt-chip" data-fmt="underline"><u>U</u></button>
+        <button type="button" class="fmt-chip" data-fmt="strikeThrough"><s>S</s></button>
+      </div>
+      <div class="fmt-row" style="margin:0">
+        <button type="button" class="fmt-chip" data-fmt="insertUnorderedList">&bull; List</button>
+        <button type="button" class="fmt-chip" data-fmt="insertOrderedList">1. List</button>
+      </div>
+    </div>
+    <div id="ed-meta" class="ed-meta"></div>
+    <div id="ed-src" class="ed-src"></div>
+    <div id="ed-wrap" class="ed-wrap">
+      <input id="ed-title" class="ed-title" type="text" placeholder="Note title">
+      <div id="ed-body" class="ed-body" contenteditable="true"></div>
+    </div>
+  </main>
+</div>
+<script id="notes-seed" type="application/json">{initial_json}</script>
+<script>
+(function(){{
+  const seed = JSON.parse(document.getElementById("notes-seed").textContent || "{{}}");
+  let store = {{
+    folders: Array.isArray(seed.folders) && seed.folders.length ? seed.folders : [
+      {{id:"quick",name:"Quick Notes"}},{{id:"clips",name:"Web Clips"}},{{id:"personal",name:"Personal"}}
+    ],
+    notes: Array.isArray(seed.notes) ? seed.notes : []
+  }};
+  let activeFolder = "all";
+  let activeNoteId = (store.notes.find(n => !n.deleted) || {{}}).id || null;
+  let searchQ = "";
+  let saveTimer = null;
+
+  function nowSecs(){{ return Math.floor(Date.now()/1000); }}
+  function esc(s){{ return String(s||"").replace(/&/g,"&amp;").replace(/</g,"&lt;").replace(/>/g,"&gt;"); }}
+  function stripHtml(h){{ const d = document.createElement("div"); d.innerHTML = h || ""; return (d.textContent||"").replace(/\s+/g," ").trim(); }}
+  function fmtDate(sec){{
+    if(!sec) return "";
+    const d = new Date(sec * 1000);
+    return d.toLocaleString(undefined, {{ month:"short", day:"numeric", hour:"2-digit", minute:"2-digit" }});
+  }}
+  function persist(){{
+    const st = document.getElementById("save-state");
+    if(st) st.textContent = "Saving...";
+    clearTimeout(saveTimer);
+    saveTimer = setTimeout(function(){{
+      try {{
+        if(window.ipc && window.ipc.postMessage){{
+          window.ipc.postMessage("vane_notes_save:" + JSON.stringify(store));
+        }}
+        if(st) st.textContent = "Saved";
+      }} catch(_){{ if(st) st.textContent = "Error"; }}
+    }}, 320);
+  }}
+  function currentNote(){{ return store.notes.find(n => n.id === activeNoteId) || null; }}
+  function filteredNotes(){{
+    const q = searchQ.trim().toLowerCase();
+    return store.notes.filter(n => {{
+      if(activeFolder === "trash"){{ if(!n.deleted) return false; }}
+      else {{
+        if(n.deleted) return false;
+        if(activeFolder === "pinned" && !n.pinned) return false;
+        else if(activeFolder !== "all" && activeFolder !== "pinned" && n.folder_id !== activeFolder) return false;
+      }}
+      if(!q) return true;
+      return (n.title||"").toLowerCase().includes(q) || stripHtml(n.body_html).toLowerCase().includes(q);
+    }}).sort((a,b) => (b.pinned - a.pinned) || ((b.updated_secs||0) - (a.updated_secs||0)));
+  }}
+  function renderFolders(){{
+    const root = document.getElementById("f-list");
+    root.innerHTML = "";
+    const items = [
+      {{ id:"all", name:"All Notes", cnt: store.notes.filter(n=>!n.deleted).length }},
+      {{ id:"pinned", name:"Pinned", cnt: store.notes.filter(n=>!n.deleted && n.pinned).length }},
+      ...store.folders.map(f => ({{ id:f.id, name:f.name, cnt: store.notes.filter(n=>!n.deleted && n.folder_id===f.id).length }})),
+      {{ id:"trash", name:"Recently Deleted", cnt: store.notes.filter(n=>n.deleted).length }}
+    ];
+    items.forEach(it => {{
+      const b = document.createElement("button");
+      b.type = "button";
+      b.className = "f-item" + (activeFolder === it.id ? " active" : "");
+      b.innerHTML = `<span>${{esc(it.name)}}</span><span class="f-cnt">${{it.cnt}}</span>`;
+      b.onclick = () => {{
+        activeFolder = it.id;
+        document.getElementById("l-title").textContent = it.name;
+        const list = filteredNotes();
+        if(!list.some(n => n.id === activeNoteId)) activeNoteId = (list[0]||{{}}).id || null;
+        renderAll();
+      }};
+      root.appendChild(b);
+    }});
+  }}
+  function renderList(){{
+    const root = document.getElementById("n-scroll");
+    root.innerHTML = "";
+    const list = filteredNotes();
+    if(!list.length){{
+      root.innerHTML = '<div style="padding:24px 12px;text-align:center;color:{muted};font-size:12.8px;">No notes here yet. Click + New to create one.</div>';
+      return;
+    }}
+    const now = nowSecs();
+    const groups = [
+      ["Pinned", list.filter(n => n.pinned && activeFolder !== "trash")],
+      ["Today", list.filter(n => (!n.pinned || activeFolder==="trash") && (now - (n.updated_secs||0)) < 86400)],
+      ["Previous 7 Days", list.filter(n => (!n.pinned || activeFolder==="trash") && (now - (n.updated_secs||0)) >= 86400 && (now - (n.updated_secs||0)) < 604800)],
+      ["Earlier", list.filter(n => (!n.pinned || activeFolder==="trash") && (now - (n.updated_secs||0)) >= 604800)]
+    ];
+    groups.forEach(([lbl, arr]) => {{
+      if(!arr.length) return;
+      const g = document.createElement("div"); g.className = "n-grp"; g.textContent = lbl; root.appendChild(g);
+      arr.forEach(n => {{
+        const c = document.createElement("button");
+        c.type = "button";
+        c.className = "n-card" + (n.id === activeNoteId ? " active" : "");
+        const prev = stripHtml(n.body_html).slice(0, 72) || "No additional text";
+        c.innerHTML = `<div class="n-card-t">${{esc(n.title || "Untitled Note")}}</div><div class="n-card-m">${{esc(fmtDate(n.updated_secs))}} &middot; ${{esc(prev)}}</div>`;
+        c.onclick = () => {{ activeNoteId = n.id; renderList(); renderEditor(); }};
+        root.appendChild(c);
+      }});
+    }});
+  }}
+  function renderEditor(){{
+    const n = currentNote();
+    const wrap = document.getElementById("ed-wrap");
+    const meta = document.getElementById("ed-meta");
+    const src = document.getElementById("ed-src");
+    const pinBtn = document.getElementById("btn-pin");
+    const delBtn = document.getElementById("btn-del");
+    if(!n){{
+      wrap.style.opacity = "0.4";
+      document.getElementById("ed-title").value = "";
+      document.getElementById("ed-body").innerHTML = "";
+      meta.textContent = "Select a note or click + New";
+      src.textContent = "";
+      return;
+    }}
+    wrap.style.opacity = "1";
+    document.getElementById("ed-title").value = n.title || "";
+    document.getElementById("ed-body").innerHTML = n.body_html || "";
+    meta.textContent = "Edited " + fmtDate(n.updated_secs);
+    src.innerHTML = n.source_url ? `Clipped from <a style="color:{amber}" href="${{esc(n.source_url)}}">${{esc(n.source_url.slice(0,68))}}</a>` : "";
+    pinBtn.textContent = n.pinned ? "Unpin" : "Pin";
+    delBtn.textContent = n.deleted ? "Restore" : "Delete";
+  }}
+  function renderAll(){{ renderFolders(); renderList(); renderEditor(); }}
+  document.getElementById("n-search").addEventListener("input", e => {{ searchQ = e.target.value; renderList(); }});
+  document.getElementById("ed-title").addEventListener("input", e => {{
+    const n = currentNote(); if(!n) return;
+    n.title = e.target.value; n.updated_secs = nowSecs();
+    document.getElementById("ed-meta").textContent = "Edited " + fmtDate(n.updated_secs);
+    renderList(); persist();
+  }});
+  document.getElementById("ed-body").addEventListener("input", e => {{
+    const n = currentNote(); if(!n) return;
+    n.body_html = e.target.innerHTML; n.updated_secs = nowSecs();
+    document.getElementById("ed-meta").textContent = "Edited " + fmtDate(n.updated_secs);
+    renderList(); persist();
+  }});
+  document.getElementById("btn-new-note").onclick = () => {{
+    const fid = (activeFolder !== "all" && activeFolder !== "pinned" && activeFolder !== "trash") ? activeFolder : "quick";
+    const id = "note-" + Date.now();
+    const t = nowSecs();
+    store.notes.unshift({{ id, folder_id: fid, title: "New Note", body_html: "", pinned: false, created_secs: t, updated_secs: t, source_url: "", deleted: false }});
+    activeNoteId = id;
+    if(activeFolder === "trash") activeFolder = "all";
+    renderAll(); persist();
+    document.getElementById("ed-title").select();
+  }};
+  document.getElementById("btn-new-folder").onclick = () => {{
+    const name = prompt("New folder name:");
+    if(!name || !name.trim()) return;
+    const id = "f-" + Date.now();
+    store.folders.push({{ id, name: name.trim() }});
+    activeFolder = id;
+    document.getElementById("l-title").textContent = name.trim();
+    renderAll(); persist();
+  }};
+  document.getElementById("btn-pin").onclick = () => {{
+    const n = currentNote(); if(!n) return;
+    n.pinned = !n.pinned; n.updated_secs = nowSecs();
+    renderAll(); persist();
+  }};
+  document.getElementById("btn-del").onclick = () => {{
+    const n = currentNote(); if(!n) return;
+    n.deleted = !n.deleted; n.updated_secs = nowSecs();
+    const list = filteredNotes();
+    activeNoteId = (list[0]||{{}}).id || null;
+    renderAll(); persist();
+  }};
+  const fmtPop = document.getElementById("fmt-pop");
+  document.getElementById("btn-fmt").onclick = (ev) => {{ ev.stopPropagation(); fmtPop.classList.toggle("open"); }};
+  document.addEventListener("click", (ev) => {{ if(!fmtPop.contains(ev.target)) fmtPop.classList.remove("open"); }});
+  fmtPop.querySelectorAll("[data-blk]").forEach(b => b.onclick = () => {{
+    document.getElementById("ed-body").focus();
+    document.execCommand("formatBlock", false, b.getAttribute("data-blk"));
+    fmtPop.classList.remove("open");
+  }});
+  fmtPop.querySelectorAll("[data-fmt]").forEach(b => b.onclick = () => {{
+    document.getElementById("ed-body").focus();
+    document.execCommand(b.getAttribute("data-fmt"), false, null);
+  }});
+  document.getElementById("btn-chk").onclick = () => {{
+    const ed = document.getElementById("ed-body"); ed.focus();
+    const row = document.createElement("div"); row.className = "chk-line";
+    row.innerHTML = '<input type="checkbox"><span>&nbsp;</span>';
+    ed.appendChild(row);
+    const n = currentNote(); if(n){{ n.body_html = ed.innerHTML; n.updated_secs = nowSecs(); persist(); }}
+  }};
+  document.getElementById("btn-tbl").onclick = () => {{
+    const ed = document.getElementById("ed-body"); ed.focus();
+    const tbl = document.createElement("table");
+    tbl.innerHTML = "<tr><th>Column 1</th><th>Column 2</th></tr><tr><td>&nbsp;</td><td>&nbsp;</td></tr>";
+    ed.appendChild(tbl);
+    const n = currentNote(); if(n){{ n.body_html = ed.innerHTML; n.updated_secs = nowSecs(); persist(); }}
+  }};
+  document.getElementById("btn-export").onclick = () => {{
+    const n = currentNote(); if(!n) return;
+    const md = "# " + (n.title || "Note") + "\n\n" + stripHtml(n.body_html);
+    const blob = new Blob([md], {{ type: "text/markdown" }});
+    const a = document.createElement("a"); a.href = URL.createObjectURL(blob);
+    a.download = (n.title || "note").replace(/[^\w\-]+/g, "_") + ".md"; a.click();
+  }};
+  renderAll();
+}})();
+</script></body></html>"##
+    );
+    ("Vane Notes".to_string(), html)
+}
+
 pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, String) {
     match url.trim().to_ascii_lowercase().as_str() {
         "vane://extensions" => build_extensions(data),
@@ -5247,6 +5583,7 @@ pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, 
         "vane://settings" => build_settings(data),
         "vane://pdf" => build_pdf_studio(data),
         "vane://vault" => build_vault_page(data),
+        "vane://notes" => build_notes_page(data),
         _ => build_newtab(data),
     }
 }
@@ -5377,6 +5714,7 @@ mod tests {
             ext_progress_pct: 0,
             ext_progress_msg: String::new(),
             top_blocked_domains: vec![("doubleclick.net".to_string(), 8), ("googlesyndication.com".to_string(), 4)],
+            notes_json: String::new(),
         }
     }
 

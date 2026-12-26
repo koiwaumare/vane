@@ -1,4 +1,5 @@
 pub mod adblock_update;
+pub mod audio_viz;
 pub mod capture;
 pub mod cws;
 pub mod favicon;
@@ -17,7 +18,7 @@ use std::sync::atomic::{AtomicBool, AtomicU64, Ordering};
 use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use raw_window_handle::HasWindowHandle;
-use vane_core::{is_vane_url, DnsProvider, LoadedExtension, ShieldConfig, ShieldEngine};
+use vane_core::{is_vane_url, DnsProvider, LoadedExtension, ShieldConfig, ShieldEngine, WindowSurfaceStyle};
 use wry::dpi::{PhysicalPosition, PhysicalSize};
 use wry::{
     NewWindowResponse, PageLoadEvent, PermissionKind, PermissionResponse, Rect, WebContext,
@@ -28,6 +29,7 @@ use wry::{
 use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 
 pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
+pub use audio_viz::{AudioSpectrumCapture, SpectrumSnapshot, NUM_VIZ_BANDS};
 pub use capture::{
     capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,
     crop_captured_to_png_bytes, CapturedFrame,
@@ -136,6 +138,7 @@ pub enum EngineEvent {
     CopyImagePng { b64: String },
     SavePdfRequested { filename: String, b64: String },
     NewtabSuggestRequested { tab_id: u64, query: String },
+    NotesSaveRequested { json: String },
     Notice { message: String, is_error: bool },
 }
 
@@ -1536,6 +1539,7 @@ pub fn sync_active_extensions_dir_versioned(
     Ok((gen_dir, enabled.len()))
 }
 
+#[cfg(test)]
 fn parse_cdp_target_ws_url(json_body: &str, page_url: &str) -> Option<String> {
     let val: serde_json::Value = serde_json::from_str(json_body).ok()?;
     let arr = val.as_array()?;
@@ -1601,9 +1605,39 @@ fn query_cdp_json(port: u16) -> Option<String> {
     Some(text.split_once("\r\n\r\n").map(|(_, b)| b).unwrap_or(&text).to_string())
 }
 
-fn query_cdp_devtools_ws_url(port: u16, page_url: &str) -> Option<String> {
-    let body = query_cdp_json(port)?;
-    parse_cdp_target_ws_url(&body, page_url)
+#[cfg(target_os = "windows")]
+fn find_all_devtools_hwnds() -> HashSet<isize> {
+    use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        EnumWindows, GetWindowTextW, GetWindowThreadProcessId,
+    };
+
+    struct Ctx {
+        found: HashSet<isize>,
+    }
+    unsafe extern "system" fn cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+        let ctx = &mut *(lparam as *mut Ctx);
+        let mut buf = [0u16; 128];
+        let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+        if len > 0 {
+            let title = String::from_utf16_lossy(&buf[..len as usize]);
+            if title == "DevTools" || title.starts_with("DevTools - ") || title.starts_with("DevTools – ") {
+                let mut pid: u32 = 0;
+                GetWindowThreadProcessId(hwnd, &mut pid);
+                if pid != 0 {
+                    ctx.found.insert(hwnd as isize);
+                }
+            }
+        }
+        1
+    }
+    let mut ctx = Ctx {
+        found: HashSet::new(),
+    };
+    unsafe {
+        let _ = EnumWindows(Some(cb), &mut ctx as *mut Ctx as LPARAM);
+    }
+    ctx.found
 }
 
 /// Discovers the live `chrome-extension://<id>/dashboard.html` URL for uBlock Origin Lite
@@ -1626,159 +1660,116 @@ fn parse_ubol_extension_dashboard(json_body: &str) -> Option<String> {
     }
     None
 }
+/// Applies native Windows 10/11 backdrop materials (`window-vibrancy` crate) safely
+/// on an opaque WGL host window without triggering `.with_transparent(true)` black boxes.
+pub fn apply_window_surface_style<W: HasWindowHandle>(
+    parent: &W,
+    style: WindowSurfaceStyle,
+    dark_mode: bool,
+    accent_rgb: [u8; 3],
+) {
+    #[cfg(target_os = "windows")]
+    {
+        use core::ffi::c_void;
+        use core::mem::size_of;
+        use raw_window_handle::RawWindowHandle;
+        use windows_sys::Win32::Foundation::HWND;
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE,
+            LWA_ALPHA, WS_EX_LAYERED,
+        };
 
-/// Self-contained local real CDP WebSocket DevTools frontend (Elements + Live Picker +
-/// Styles/Computed + Console REPL + Network + Application) — ZERO Bing redirects.
-fn build_cdp_devtools_html(ws_url: &str, dark_mode: bool) -> String {
-    let (bg, bg2, border, ink, muted, accent, tag_c, attr_c, val_c) = if dark_mode {
-        ("#1E1E22", "#25252B", "#34343C", "#E4E4EA", "#9494A3", "#60A5FA", "#7DD3FC", "#FDE68A", "#86EFAC")
-    } else {
-        ("#FFFFFF", "#F6F7F9", "#E2E5EB", "#181C24", "#64748B", "#2563EB", "#1D4ED8", "#B45309", "#15803D")
-    };
-    let ws_js = serde_json::to_string(ws_url).unwrap_or_else(|_| "\"\"".to_string());
-    format!(
-        r#"<!DOCTYPE html><html><head><meta charset="utf-8"><style>
-*{{box-sizing:border-box}}html,body{{margin:0;height:100%;font-family:ui-monospace,"Cascadia Code",Consolas,monospace;font-size:11.5px;background:{bg};color:{ink};overflow:hidden}}
-.app{{display:flex;flex-direction:column;height:100vh}}
-.tabs{{display:flex;align-items:center;gap:2px;height:30px;background:{bg2};border-bottom:1px solid {border};padding:0 6px;flex-shrink:0}}
-.tab{{border:0;background:transparent;color:{muted};padding:4px 9px;font:600 11px system-ui,sans-serif;cursor:pointer;border-bottom:2px solid transparent}}
-.tab.active{{color:{accent};border-bottom-color:{accent}}}
-.badge{{margin-left:auto;font:500 10px system-ui,sans-serif;color:{muted};padding:2px 7px;border-radius:999px;border:1px solid {border}}}
-.pane{{display:none;flex:1;min-height:0;overflow:hidden}}.pane.active{{display:flex}}
-.el-split{{flex:1;display:flex;min-width:0;min-height:0}}
-.tree{{flex:1.4;overflow:auto;padding:8px;white-space:pre;line-height:1.55}}
-.styles{{flex:1;min-width:150px;border-left:1px solid {border};overflow:auto;padding:8px;background:{bg2}}}
-.node{{padding:1px 4px;border-radius:4px;cursor:pointer}}.node:hover{{background:rgba(37,99,235,.09)}}.node.sel{{background:rgba(37,99,235,.18)}}
-.t-tag{{color:{tag_c}}}.t-attr{{color:{attr_c}}}.t-val{{color:{val_c}}}
-.col-pane{{flex:1;display:flex;flex-direction:column;min-height:0}}
-.log-list{{flex:1;overflow:auto;padding:8px;display:flex;flex-direction:column;gap:4px}}
-.log{{padding:3px 6px;border-bottom:1px solid {border};white-space:pre-wrap;word-break:break-word}}
-.log.error{{color:#DC2626}}.log.warning{{color:#D97706}}
-.repl{{display:flex;border-top:1px solid {border};background:{bg2};padding:4px 8px;gap:6px}}
-.repl input{{flex:1;border:0;background:transparent;color:{ink};outline:none;font:11.5px ui-monospace,Consolas,monospace}}
-table{{width:100%;border-collapse:collapse}}th,td{{text-align:left;padding:5px 8px;border-bottom:1px solid {border};font-size:11px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;max-width:220px}}
-th{{background:{bg2};color:{muted};position:sticky;top:0}}
-</style></head><body><div class="app">
-<nav class="tabs">
-  <button class="tab" id="btn-pick" title="Inspect element">⌖ Pick</button>
-  <button class="tab active" data-p="elements">Elements</button>
-  <button class="tab" data-p="console">Console</button>
-  <button class="tab" data-p="network">Network</button>
-  <button class="tab" data-p="app">Application</button>
-  <span class="badge" id="cdp-st">Connecting…</span>
-</nav>
-<section class="pane active" id="p-elements"><div class="el-split"><div class="tree" id="dom-tree">Loading live DOM via CDP…</div><div class="styles" id="styles-pane"><strong style="font-family:system-ui">Computed Styles</strong><div id="styles-body" style="margin-top:6px;color:{muted}">Select any element</div></div></div></section>
-<section class="pane col-pane" id="p-console"><div class="log-list" id="log-list"></div><form class="repl" id="repl-form"><span style="color:{accent}">&gt;</span><input id="repl-inp" placeholder="Evaluate JS in active tab…"></form></section>
-<section class="pane" id="p-network" style="overflow:auto"><table><thead><tr><th>Method</th><th>Status</th><th>Type</th><th>URL</th></tr></thead><tbody id="net-body"></tbody></table></section>
-<section class="pane" id="p-app" style="overflow:auto;padding:10px;white-space:pre-wrap" id="app-pane"><div id="app-body">Click Application tab to read localStorage &amp; cookies.</div></section>
-</div><script>
-(function(){{
-  const wsUrl = {ws_js};
-  const stEl = document.getElementById('cdp-st');
-  let seq = 1; const cbs = {{}}; let picking = false; const reqMap = {{}};
-  function send(method, params, cb){{
-    if(!ws || ws.readyState !== 1) return;
-    const id = seq++; if(cb) cbs[id] = cb;
-    ws.send(JSON.stringify({{ id, method, params: params || {{}} }}));
-  }}
-  function esc(s){{ return String(s||'').replace(/&/g,'&amp;').replace(/</g,'&lt;').replace(/>/g,'&gt;'); }}
-  function logRow(lvl, txt){{
-    const d = document.createElement('div'); d.className = 'log ' + lvl; d.textContent = txt;
-    const l = document.getElementById('log-list'); l.appendChild(d); l.scrollTop = l.scrollHeight;
-  }}
-  function renderNode(n, depth, root){{
-    if(!n || n.nodeType !== 1 || root.childElementCount > 240) return;
-    const el = document.createElement('div'); el.className = 'node';
-    el.style.paddingLeft = (6 + depth * 12) + 'px';
-    let attrs = '';
-    if(n.attributes) for(let i=0;i<Math.min(n.attributes.length,6);i+=2) attrs += ' <span class="t-attr">' + esc(n.attributes[i]) + '</span>=<span class="t-val">"' + esc(String(n.attributes[i+1]).slice(0,36)) + '"</span>';
-    el.innerHTML = '&lt;<span class="t-tag">' + esc(n.localName || n.nodeName.toLowerCase()) + '</span>' + attrs + '&gt;';
-    el.addEventListener('mouseenter', function(){{ send('Overlay.highlightNode', {{ nodeId: n.nodeId, highlightConfig: {{ showInfo: true, contentColor: {{ r:59,g:130,b:246,a:0.25 }}, borderColor: {{ r:37,g:99,b:235,a:0.85 }} }} }}); }});
-    el.addEventListener('click', function(ev){{
-      ev.stopPropagation();
-      document.querySelectorAll('.node.sel').forEach(x=>x.classList.remove('sel'));
-      el.classList.add('sel');
-      send('CSS.getComputedStyleForNode', {{ nodeId: n.nodeId }}, function(res){{
-        const sb = document.getElementById('styles-body'); sb.innerHTML = '';
-        if(res && res.computedStyle){{
-          const keep = ['display','position','width','height','margin','padding','color','background-color','font-family','font-size','font-weight','border-radius','z-index','flex-direction','gap'];
-          res.computedStyle.filter(p=>keep.includes(p.name)).forEach(p=>{{
-            const row = document.createElement('div'); row.style.padding='2px 0';
-            row.innerHTML = '<span class="t-attr">'+esc(p.name)+'</span>: <span class="t-val">'+esc(p.value)+'</span>';
-            sb.appendChild(row);
-          }});
-        }}
-      }});
-    }});
-    root.appendChild(el);
-    if(n.children) n.children.slice(0, 32).forEach(ch => renderNode(ch, depth + 1, root));
-  }}
-  function loadDom(){{
-    send('DOM.getDocument', {{ depth: 5 }}, function(res){{
-      const t = document.getElementById('dom-tree'); t.innerHTML = '';
-      if(res && res.root) renderNode(res.root.children ? res.root.children[0] : res.root, 0, t);
-    }});
-  }}
-  function loadApp(){{
-    send('Runtime.evaluate', {{ expression: 'JSON.stringify({{url:location.href,localStorage:Object.entries(localStorage||{{}}).slice(0,30),cookies:document.cookie}})', returnByValue: true }}, function(res){{
-      try {{
-        const v = JSON.parse(res.result.value);
-        document.getElementById('app-body').textContent = 'URL: ' + v.url + '\n\nCookies:\n' + (v.cookies||'(empty)') + '\n\nlocalStorage:\n' + (v.localStorage.map(p=>p[0]+' = '+String(p[1]).slice(0,80)).join('\n')||'(empty)');
-      }} catch(e){{}}
-    }});
-  }}
-  document.querySelectorAll('.tab[data-p]').forEach(btn=>btn.addEventListener('click', function(){{
-    document.querySelectorAll('.tab[data-p]').forEach(b=>b.classList.remove('active'));
-    document.querySelectorAll('.pane').forEach(p=>p.classList.remove('active'));
-    btn.classList.add('active');
-    const id = btn.getAttribute('data-p');
-    document.getElementById('p-'+id).classList.add('active');
-    if(id==='elements') loadDom();
-    if(id==='app') loadApp();
-  }}));
-  document.getElementById('btn-pick').addEventListener('click', function(){{
-    picking = !picking;
-    this.classList.toggle('active', picking);
-    send('Overlay.setInspectMode', {{ mode: picking ? 'searchForNode' : 'none', highlightConfig: {{ showInfo: true, contentColor: {{ r:59,g:130,b:246,a:0.28 }} }} }});
-  }});
-  document.getElementById('repl-form').addEventListener('submit', function(ev){{
-    ev.preventDefault(); const inp = document.getElementById('repl-inp'); const code = inp.value.trim(); if(!code) return; inp.value = '';
-    logRow('info', '> ' + code);
-    send('Runtime.evaluate', {{ expression: code, returnByValue: true }}, function(res){{
-      if(res && res.exceptionDetails) logRow('error', res.exceptionDetails.text || 'Error');
-      else if(res && res.result) logRow('log', String(res.result.value !== undefined ? JSON.stringify(res.result.value) : (res.result.description || 'undefined')));
-    }});
-  }});
-  const ws = new WebSocket(wsUrl);
-  ws.onopen = function(){{
-    stEl.textContent = 'Live CDP'; stEl.style.color = '{accent}';
-    send('DOM.enable'); send('CSS.enable'); send('Overlay.enable'); send('Runtime.enable'); send('Network.enable');
-    setTimeout(loadDom, 120);
-  }};
-  ws.onerror = function(){{ stEl.textContent = 'CDP blocked'; stEl.style.color = '#DC2626'; }};
-  ws.onmessage = function(ev){{
-    const msg = JSON.parse(ev.data);
-    if(msg.id && cbs[msg.id]){{ const fn = cbs[msg.id]; delete cbs[msg.id]; fn(msg.result); return; }}
-    if(msg.method === 'Runtime.consoleAPICalled'){{
-      const txt = (msg.params.args||[]).map(a=>a.value!==undefined?String(a.value):(a.description||a.type)).join(' ');
-      logRow(msg.params.type || 'log', txt);
-    }} else if(msg.method === 'Network.requestWillBeSent'){{
-      reqMap[msg.params.requestId] = {{ m: msg.params.request.method, u: msg.params.request.url, t: msg.params.type || 'Other' }};
-    }} else if(msg.method === 'Network.responseReceived'){{
-      const r = reqMap[msg.params.requestId] || {{ m:'GET', u:msg.params.response.url, t:msg.params.type||'Other' }};
-      const tr = document.createElement('tr');
-      const st = msg.params.response.status;
-      tr.innerHTML = '<td>'+esc(r.m)+'</td><td style="color:'+(st>=400?'#DC2626':'#16A34A')+'">'+st+'</td><td>'+esc(r.t)+'</td><td title="'+esc(r.u)+'">'+esc(r.u.slice(0,96))+'</td>';
-      document.getElementById('net-body').prepend(tr);
-    }} else if(msg.method === 'Overlay.inspectNodeRequested'){{
-      picking = false; document.getElementById('btn-pick').classList.remove('active');
-      send('Overlay.setInspectMode', {{ mode: 'none' }});
-      loadDom();
-    }}
-  }};
-}})();
-</script></body></html>"#
-    )
+        let _ = window_vibrancy::clear_mica(parent);
+        let _ = window_vibrancy::clear_acrylic(parent);
+        let _ = window_vibrancy::clear_tabbed(parent);
+
+        let Ok(handle) = parent.window_handle() else {
+            return;
+        };
+        let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+            return;
+        };
+        let hwnd = win32.hwnd.get() as HWND;
+        if hwnd.is_null() {
+            return;
+        }
+
+        unsafe {
+            let dark: i32 = if dark_mode { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &dark as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+
+            // Reset layered window alpha unless Transparent mode is explicitly chosen
+            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+            if style == WindowSurfaceStyle::Transparent {
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_LAYERED as isize));
+                let _ = SetLayeredWindowAttributes(hwnd, 0, 236, LWA_ALPHA);
+            } else if (ex & (WS_EX_LAYERED as isize)) != 0 {
+                let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
+            }
+
+            // DWMWA_SYSTEMBACKDROP_TYPE = 38 (Win11 22H2+): 1=None, 2=Mica, 3=Acrylic, 4=Tabbed
+            let backdrop: i32 = match style {
+                WindowSurfaceStyle::Opaque | WindowSurfaceStyle::MaterialYou => 1,
+                WindowSurfaceStyle::Glass => 2,
+                WindowSurfaceStyle::Transparent | WindowSurfaceStyle::LiquidGlass => 3,
+            };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                38,
+                &backdrop as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+
+            // Specular tinted frame border on Liquid Glass / Material You
+            let b_rgb = match style {
+                WindowSurfaceStyle::LiquidGlass => {
+                    if dark_mode { [120, 165, 235] } else { [205, 224, 250] }
+                }
+                WindowSurfaceStyle::MaterialYou => accent_rgb,
+                _ => {
+                    if dark_mode { [56, 62, 74] } else { [204, 212, 226] }
+                }
+            };
+            let colorref: u32 = ((b_rgb[2] as u32) << 16)
+                | ((b_rgb[1] as u32) << 8)
+                | (b_rgb[0] as u32);
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR as u32,
+                &colorref as *const u32 as *const c_void,
+                size_of::<u32>() as u32,
+            );
+        }
+
+        match style {
+            WindowSurfaceStyle::Glass => {
+                let _ = window_vibrancy::apply_mica(parent, Some(dark_mode));
+            }
+            WindowSurfaceStyle::LiquidGlass => {
+                let _ = window_vibrancy::apply_tabbed(parent, Some(dark_mode));
+            }
+            WindowSurfaceStyle::Transparent => {
+                let tint = if dark_mode {
+                    (20, 24, 34, 180)
+                } else {
+                    (244, 247, 252, 180)
+                };
+                let _ = window_vibrancy::apply_acrylic(parent, Some(tint));
+            }
+            WindowSurfaceStyle::Opaque | WindowSurfaceStyle::MaterialYou => {}
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (parent, style, dark_mode, accent_rgb);
 }
 
 pub struct VaneEngine {
@@ -1788,8 +1779,10 @@ pub struct VaneEngine {
     staging_dir: PathBuf,
     active_staging_dir: PathBuf,
     cdp_port: u16,
-    devtools_view: Option<WebView>,
-    devtools_target_url: String,
+    devtools_hwnd: Option<isize>,
+    devtools_tab_id: Option<u64>,
+    devtools_open_requested_at: Option<std::time::Instant>,
+    devtools_known_hwnds: HashSet<isize>,
     devtools_last_rect: Option<ContentRect>,
     devtools_visible: bool,
     download_dir: Arc<Mutex<PathBuf>>,
@@ -1994,8 +1987,10 @@ impl VaneEngine {
             active_staging_dir: staging_dir.clone(),
             staging_dir,
             cdp_port,
-            devtools_view: None,
-            devtools_target_url: String::new(),
+            devtools_hwnd: None,
+            devtools_tab_id: None,
+            devtools_open_requested_at: None,
+            devtools_known_hwnds: HashSet::new(),
             devtools_last_rect: None,
             devtools_visible: false,
             download_dir: Arc::new(Mutex::new(PathBuf::new())),
@@ -2443,6 +2438,14 @@ impl VaneEngine {
                         });
                         rp_ipc();
                     }
+                } else if let Some(json_str) = body.strip_prefix("vane_notes_save:") {
+                    let trimmed = json_str.trim();
+                    if !trimmed.is_empty() {
+                        let _ = tx_ipc.send(EngineEvent::NotesSaveRequested {
+                            json: trimmed.to_string(),
+                        });
+                        rp_ipc();
+                    }
                 } else if let Some(cmd) = body.strip_prefix("vane_cmd:") {
                     let trimmed = cmd.trim();
                     if !trimmed.is_empty() {
@@ -2793,12 +2796,58 @@ impl VaneEngine {
     }
 
     pub fn hide_docked_devtools(&mut self) {
-        if self.devtools_visible {
-            if let Some(dv) = &self.devtools_view {
-                let _ = dv.set_visible(false);
+        #[cfg(target_os = "windows")]
+        if let Some(raw) = self.devtools_hwnd.take() {
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
+            unsafe {
+                let h = raw as HWND;
+                if IsWindow(h) != 0 {
+                    let _ = PostMessageW(h, WM_CLOSE, 0, 0);
+                }
             }
-            self.devtools_visible = false;
         }
+        self.devtools_tab_id = None;
+        self.devtools_open_requested_at = None;
+        self.devtools_last_rect = None;
+        self.devtools_visible = false;
+    }
+
+    /// Undocks the real native Chromium DevTools window back into a standalone floating window.
+    pub fn pop_out_devtools(&mut self) {
+        #[cfg(target_os = "windows")]
+        if let Some(raw) = self.devtools_hwnd.take() {
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetWindowLongPtrW, IsWindow, SetParent, SetWindowLongPtrW, SetWindowPos,
+                GWL_STYLE, SWP_FRAMECHANGED, SWP_NOZORDER, WS_CHILD, WS_OVERLAPPEDWINDOW,
+                WS_VISIBLE,
+            };
+            unsafe {
+                let h = raw as HWND;
+                if IsWindow(h) != 0 {
+                    let style = GetWindowLongPtrW(h, GWL_STYLE);
+                    let new_style = (style & !(WS_CHILD as isize))
+                        | (WS_OVERLAPPEDWINDOW as isize)
+                        | (WS_VISIBLE as isize);
+                    let _ = SetParent(h, core::ptr::null_mut());
+                    SetWindowLongPtrW(h, GWL_STYLE, new_style);
+                    let _ = SetWindowPos(
+                        h,
+                        core::ptr::null_mut(),
+                        120,
+                        90,
+                        1040,
+                        680,
+                        SWP_NOZORDER | SWP_FRAMECHANGED,
+                    );
+                }
+            }
+        }
+        self.devtools_tab_id = None;
+        self.devtools_open_requested_at = None;
+        self.devtools_last_rect = None;
+        self.devtools_visible = false;
     }
 
     pub fn discover_ubol_dashboard_url(&self) -> Option<String> {
@@ -2806,15 +2855,16 @@ impl VaneEngine {
         parse_ubol_extension_dashboard(&body)
     }
 
-    /// Docks a self-contained local CDP WebSocket DevTools frontend (Elements + Picker +
-    /// Styles + Console REPL + Network + Application) inside the main window — ZERO Bing redirects.
+    /// Docks the 100% REAL native Chromium DevTools (`ICoreWebView2::OpenDevToolsWindow`)
+    /// inside Vane's right/bottom DevTools pane via Win32 `SetParent` + style reparenting.
     pub fn sync_docked_devtools<W: HasWindowHandle>(
         &mut self,
         parent: &W,
+        tab_id: u64,
         open: bool,
         rect: ContentRect,
         active_page_url: &str,
-        dark_mode: bool,
+        _dark_mode: bool,
     ) -> bool {
         if !open
             || active_page_url.is_empty()
@@ -2824,55 +2874,116 @@ impl VaneEngine {
             self.hide_docked_devtools();
             return false;
         }
-        let Some(ws_url) = query_cdp_devtools_ws_url(self.cdp_port, active_page_url) else {
-            self.hide_docked_devtools();
-            return false;
-        };
-        let key = format!("{ws_url}|{}", if dark_mode { "d" } else { "l" });
-        let html = build_cdp_devtools_html(&ws_url, dark_mode);
 
-        if let Some(dv) = &self.devtools_view {
-            if self.devtools_target_url != key {
-                let _ = dv.load_html(&html);
-                self.devtools_target_url = key;
-            }
-            if !self.devtools_visible {
-                let _ = dv.set_visible(true);
-                self.devtools_visible = true;
-            }
-            if self.devtools_last_rect != Some(rect) {
-                #[cfg(target_os = "windows")]
-                set_bounds_sync(dv, rect);
-                #[cfg(not(target_os = "windows"))]
-                let _ = dv.set_bounds(to_wry_rect(rect));
-                self.devtools_last_rect = Some(rect);
-            }
-            return true;
-        }
-
-        #[allow(unused_mut)]
-        let mut builder = WebViewBuilder::new_with_web_context(&mut self.context_plain)
-            .with_bounds(to_wry_rect(rect))
-            .with_html(&html)
-            .with_devtools(false);
         #[cfg(target_os = "windows")]
         {
-            builder = builder
-                .with_scroll_bar_style(ScrollBarStyle::FluentOverlay)
-                .with_theme(if dark_mode {
-                    Theme::Dark
-                } else {
-                    Theme::Light
-                });
-        }
+            use raw_window_handle::RawWindowHandle;
+            use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                GetWindowLongPtrW, IsWindow, SetParent, SetWindowLongPtrW, SetWindowPos,
+                ShowWindow, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
+                WS_BORDER, WS_CAPTION, WS_CHILD, WS_DLGFRAME, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+            };
 
-        if let Ok(dv) = builder.build_as_child(parent) {
-            self.devtools_view = Some(dv);
-            self.devtools_target_url = key;
-            self.devtools_last_rect = Some(rect);
-            self.devtools_visible = true;
+            // Already docked for a different tab -> close old so new tab gets its own real DevTools
+            if self.devtools_tab_id.is_some_and(|t| t != tab_id) {
+                self.hide_docked_devtools();
+            }
+
+            if let Some(raw) = self.devtools_hwnd {
+                let h = raw as HWND;
+                let alive = unsafe { IsWindow(h) != 0 };
+                if !alive {
+                    self.devtools_hwnd = None;
+                    self.devtools_tab_id = None;
+                    self.devtools_visible = false;
+                } else {
+                    unsafe {
+                        if !self.devtools_visible {
+                            ShowWindow(h, SW_SHOW);
+                            self.devtools_visible = true;
+                        }
+                        if self.devtools_last_rect != Some(rect) {
+                            let _ = SetWindowPos(
+                                h,
+                                core::ptr::null_mut(),
+                                rect.x,
+                                rect.y,
+                                rect.width.max(120),
+                                rect.height.max(120),
+                                SWP_NOZORDER | SWP_NOACTIVATE,
+                            );
+                            self.devtools_last_rect = Some(rect);
+                        }
+                    }
+                    return true;
+                }
+            }
+
+            // Spawn WebView2's REAL DevTools window once per tab
+            if self.devtools_open_requested_at.is_none() {
+                if let Some(view) = self.views.get(&tab_id) {
+                    self.devtools_known_hwnds = find_all_devtools_hwnds();
+                    self.devtools_tab_id = Some(tab_id);
+                    self.devtools_open_requested_at = Some(std::time::Instant::now());
+                    view.open_devtools();
+                }
+                return true;
+            }
+
+            // Poll briefly for the newly opened DevTools HWND and dock it inside our window
+            let elapsed = self
+                .devtools_open_requested_at
+                .map(|t| t.elapsed())
+                .unwrap_or_default();
+            if elapsed > std::time::Duration::from_secs(6) {
+                self.devtools_open_requested_at = None;
+                return false;
+            }
+
+            let Ok(handle) = parent.window_handle() else {
+                return false;
+            };
+            let RawWindowHandle::Win32(win32) = handle.as_raw() else {
+                return false;
+            };
+            let parent_hwnd = win32.hwnd.get() as HWND;
+            let now_hwnds = find_all_devtools_hwnds();
+            if let Some(&new_raw) = now_hwnds.difference(&self.devtools_known_hwnds).next() {
+                let dt_hwnd = new_raw as HWND;
+                unsafe {
+                    let style = GetWindowLongPtrW(dt_hwnd, GWL_STYLE);
+                    let child_style = (style
+                        & !((WS_CAPTION
+                            | WS_THICKFRAME
+                            | WS_POPUP
+                            | WS_BORDER
+                            | WS_DLGFRAME) as isize))
+                        | (WS_CHILD as isize)
+                        | (WS_VISIBLE as isize);
+                    let _ = SetParent(dt_hwnd, parent_hwnd);
+                    SetWindowLongPtrW(dt_hwnd, GWL_STYLE, child_style);
+                    let _ = SetWindowPos(
+                        dt_hwnd,
+                        core::ptr::null_mut(),
+                        rect.x,
+                        rect.y,
+                        rect.width.max(120),
+                        rect.height.max(120),
+                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                    );
+                    ShowWindow(dt_hwnd, SW_SHOW);
+                }
+                self.devtools_hwnd = Some(new_raw);
+                self.devtools_last_rect = Some(rect);
+                self.devtools_visible = true;
+                self.devtools_open_requested_at = None;
+            }
             true
-        } else {
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = (parent, tab_id, rect);
             false
         }
     }
@@ -3092,10 +3203,7 @@ impl VaneEngine {
     }
 
     pub fn shutdown(&mut self) {
-        self.devtools_view = None;
-        self.devtools_visible = false;
-        self.devtools_last_rect = None;
-        self.devtools_target_url.clear();
+        self.hide_docked_devtools();
         for tid in self.private_tabs.drain().collect::<Vec<_>>() {
             if let Some(view) = self.views.remove(&tid) {
                 let _ = view.clear_all_browsing_data();

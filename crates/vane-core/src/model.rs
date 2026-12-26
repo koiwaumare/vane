@@ -491,6 +491,68 @@ pub struct DownloadEntry {
     pub size_bytes: u64,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
+pub enum WindowSurfaceStyle {
+    #[default]
+    Opaque,
+    Transparent,
+    Glass,
+    LiquidGlass,
+    MaterialYou,
+}
+
+impl WindowSurfaceStyle {
+    pub const ALL: [WindowSurfaceStyle; 5] = [
+        WindowSurfaceStyle::Opaque,
+        WindowSurfaceStyle::Transparent,
+        WindowSurfaceStyle::Glass,
+        WindowSurfaceStyle::LiquidGlass,
+        WindowSurfaceStyle::MaterialYou,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            WindowSurfaceStyle::Opaque => "Opaque",
+            WindowSurfaceStyle::Transparent => "Transparent",
+            WindowSurfaceStyle::Glass => "Windows Glass",
+            WindowSurfaceStyle::LiquidGlass => "Liquid Glass",
+            WindowSurfaceStyle::MaterialYou => "Material You",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            WindowSurfaceStyle::Opaque => "Opaque",
+            WindowSurfaceStyle::Transparent => "Translucent",
+            WindowSurfaceStyle::Glass => "Mica Glass",
+            WindowSurfaceStyle::LiquidGlass => "Liquid",
+            WindowSurfaceStyle::MaterialYou => "Material U",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            WindowSurfaceStyle::Opaque => "opaque",
+            WindowSurfaceStyle::Transparent => "transparent",
+            WindowSurfaceStyle::Glass => "glass",
+            WindowSurfaceStyle::LiquidGlass => "liquid_glass",
+            WindowSurfaceStyle::MaterialYou => "material_you",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "opaque" | "solid" => Some(WindowSurfaceStyle::Opaque),
+            "transparent" | "translucent" => Some(WindowSurfaceStyle::Transparent),
+            "glass" | "mica" | "windows_glass" => Some(WindowSurfaceStyle::Glass),
+            "liquid_glass" | "liquid" | "acrylic" => Some(WindowSurfaceStyle::LiquidGlass),
+            "material_you" | "material_u" | "material" | "m3" => Some(WindowSurfaceStyle::MaterialYou),
+            _ => None,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum ThemeMode {
     Ink,
@@ -866,6 +928,8 @@ pub struct AppStateSnapshot {
     pub ext_pin_new_to_toolbar: bool,
     #[serde(default)]
     pub pinned_extension_ids: Vec<String>,
+    #[serde(default)]
+    pub window_surface_style: WindowSurfaceStyle,
 }
 
 impl Default for AppStateSnapshot {
@@ -965,6 +1029,7 @@ impl Default for AppStateSnapshot {
             ext_developer_mode: true,
             ext_pin_new_to_toolbar: true,
             pinned_extension_ids: Vec::new(),
+            window_surface_style: WindowSurfaceStyle::Opaque,
         }
     }
 }

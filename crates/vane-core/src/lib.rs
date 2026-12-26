@@ -1,6 +1,7 @@
 pub mod command;
 pub mod extensions;
 pub mod model;
+pub mod notes;
 pub mod router;
 pub mod shield;
 pub mod store;
@@ -16,8 +17,9 @@ pub use model::{
     AccentTheme, AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark, BookmarkFolder,
     DnsProvider, DownloadEntry, DownloadStatus, HistoryEntry, NewsFeedMode, PaneFocus,
     SearchEngine, ShieldConfig, SplitViewState, StartupMode, Tab, TabGroup, TabGroupColor,
-    ThemeMode, VEngineBackend,
+    ThemeMode, VEngineBackend, WindowSurfaceStyle,
 };
+pub use notes::{load_notes, save_notes_atomic, NoteFolder, NoteItem, NotesStore};
 pub use router::suspend_idle_tabs;
 pub use shield::ShieldEngine;
 pub use store::{load_state, save_state_atomic, LoadOutcome, STATE_VERSION};

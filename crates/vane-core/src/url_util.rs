@@ -162,6 +162,7 @@ pub fn short_title_for_url(raw_url: &str) -> String {
         "vane://history" => return "History".to_string(),
         "vane://downloads" => return "Downloads".to_string(),
         "vane://settings" => return "Settings".to_string(),
+        "vane://notes" => return "Vane Notes".to_string(),
         _ => {}
     }
     if lower.starts_with("view-source:") {

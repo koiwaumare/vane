@@ -1,5 +1,7 @@
 use eframe::egui::{self, Color32, CornerRadius, Rect, Stroke, Visuals};
-use vane_core::{AccentTheme, TabGroupColor, ThemeMode};
+use material_colors::color::Argb;
+use material_colors::theme::ThemeBuilder;
+use vane_core::{AccentTheme, TabGroupColor, ThemeMode, WindowSurfaceStyle};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
@@ -527,6 +529,67 @@ fn build_visuals_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) 
     visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
 
     visuals
+}
+
+fn argb_to_color32(a: Argb) -> Color32 {
+    Color32::from_rgb(a.red, a.green, a.blue)
+}
+
+/// Computes a full Material You (M3) HCT tonal palette from a seed color via `material-colors`,
+/// or applies Liquid Glass specular highlights on top of Vane's base palette.
+pub fn palette_with_style(
+    mode: ThemeMode,
+    accent: AccentTheme,
+    custom_hex: &str,
+    sidebar_hex: &str,
+    tab_hex: &str,
+    handle_hex: &str,
+    style: WindowSurfaceStyle,
+) -> Palette {
+    let mut p = palette_with_custom_parts(mode, accent, custom_hex, sidebar_hex, tab_hex, handle_hex);
+    let dark = matches!(mode, ThemeMode::Ink);
+    match style {
+        WindowSurfaceStyle::MaterialYou => {
+            let seed_c = p.accent;
+            let theme = ThemeBuilder::with_source(Argb::new(255, seed_c.r(), seed_c.g(), seed_c.b()))
+                .build();
+            let s = if dark { &theme.schemes.dark } else { &theme.schemes.light };
+            p.frame_bg = argb_to_color32(s.surface_container);
+            p.canvas = argb_to_color32(s.surface);
+            p.surface = argb_to_color32(s.surface_container_low);
+            p.surface_hover = argb_to_color32(s.surface_container_high);
+            p.surface_active = argb_to_color32(s.primary_container);
+            p.surface_elevated = argb_to_color32(s.surface_container_lowest);
+            p.border = argb_to_color32(s.outline_variant);
+            p.hairline = argb_to_color32(s.outline_variant);
+            p.ink = argb_to_color32(s.on_surface);
+            p.ink_muted = argb_to_color32(s.on_surface_variant);
+            p.accent = argb_to_color32(s.primary);
+            p.accent_on = argb_to_color32(s.on_primary);
+            p.accent_soft = Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), if dark { 52 } else { 36 });
+            p.tab_active_bg = argb_to_color32(s.secondary_container);
+            p.handle_col = argb_to_color32(s.outline);
+        }
+        WindowSurfaceStyle::LiquidGlass => {
+            if dark {
+                p.border = Color32::from_rgb(0x4A, 0x58, 0x70);
+                p.hairline = Color32::from_rgb(0x3E, 0x4B, 0x62);
+                p.surface_elevated = Color32::from_rgb(0x22, 0x29, 0x36);
+            } else {
+                p.frame_bg = Color32::from_rgb(0xEE, 0xF3, 0xFB);
+                p.border = Color32::from_rgb(0xC8, 0xD8, 0xF0);
+                p.hairline = Color32::from_rgb(0xD8, 0xE3, 0xF5);
+                p.surface_elevated = Color32::from_rgb(0xFC, 0xFD, 0xFF);
+            }
+        }
+        WindowSurfaceStyle::Glass => {
+            if !dark {
+                p.frame_bg = Color32::from_rgb(0xF1, 0xF4, 0xF9);
+            }
+        }
+        WindowSurfaceStyle::Opaque | WindowSurfaceStyle::Transparent => {}
+    }
+    p
 }
 
 #[allow(dead_code)]
