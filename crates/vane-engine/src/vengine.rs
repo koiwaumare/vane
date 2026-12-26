@@ -43,7 +43,7 @@ pub fn build_vengine_report(
     let subsystems = vec![
         VEngineSubsystem {
             name: "vEngine Native Core",
-            stack: "VaneSDK v0.4.0 · vEngine 158 Windowless OSR + Pure-Rust SDK".to_string(),
+            stack: "VaneSDK v0.4.1 · vEngine 158 D3D11 GPU OSR + Pure-Rust SDK".to_string(),
             status: "Active",
             detail: "Blink + V8 + Skia + WebGL/WebGPU + VP9/AV1 HTML5 video rendered into egui with branded vEngineWorker.exe subprocesses.".to_string(),
         },

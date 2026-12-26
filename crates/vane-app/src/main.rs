@@ -51,8 +51,9 @@ use vane_engine::{
     discard_staged_extension, finalize_staged_extension,
     start_native_window_resize, uninstall_extension_folder, webview2_runtime_version,
     AdblockUpdateChecker,
-    AdblockUpdateStatus, AudioSpectrumCapture, CapturedFrame, CefCursorKind, CefEvent, CefOsrManager,
-    ContentRect, ContextMenuInfo, CwsInstallEvent, CwsInstaller, EngineEvent,
+    AdblockUpdateStatus, AudioSpectrumCapture, CapturedFrame, CefCursorKind, CefEvent,
+    CefFrameUpdate, CefOsrManager, ContentRect, ContextMenuInfo, CwsInstallEvent, CwsInstaller,
+    EngineEvent,
     FaviconLoader, FxRatesFetcher, ExtensionCardData, InternalPageData, MediaInfo, NewsFetcher, NewsItem, ResizeEdge,
     SearchSuggester, VColor, VHttpMethod, VNetRequest, VRenderBlock, VRenderDocument,
     VRenderMFetcher, VaneEngine, WallpaperPhoto,
@@ -327,6 +328,8 @@ struct VaneApp {
     cef_init_error: Option<String>,
     cef_custom_hosts: Arc<std::sync::RwLock<Vec<String>>>,
     cef_console_logs: HashMap<u64, Vec<String>>,
+    cef_input_states: HashMap<u64, cef_bridge::CefInputState>,
+    cef_upload_scratch: Vec<u8>,
     visible_cef_tabs: Vec<u64>,
     settings_feedback: Option<(String, Instant)>,
     last_ai_panel_url: String,
@@ -816,6 +819,8 @@ impl VaneApp {
             cef_init_error,
             cef_custom_hosts,
             cef_console_logs: HashMap::new(),
+            cef_input_states: HashMap::new(),
+            cef_upload_scratch: Vec::with_capacity(1920 * 1080 * 4),
             visible_cef_tabs: Vec::new(),
             settings_feedback: None,
             last_ai_panel_url: GEMINI_URL.to_string(),
@@ -1252,9 +1257,28 @@ impl VaneApp {
                     self.refresh_open_internal_tabs();
                     ctx.request_repaint();
                 }
+                CefEvent::FullscreenChanged { tab_id, fullscreen } => {
+                    if fullscreen {
+                        if self.fullscreen_tab.is_none() {
+                            self.pre_fullscreen_maximized =
+                                ctx.input(|i| i.viewport().maximized.unwrap_or(false));
+                        }
+                        self.fullscreen_tab = Some(tab_id);
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+                    } else if self.fullscreen_tab == Some(tab_id) {
+                        self.fullscreen_tab = None;
+                        ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+                        if self.pre_fullscreen_maximized {
+                            ctx.send_viewport_cmd(egui::ViewportCommand::Maximized(true));
+                        }
+                        self.window_frame_theme = None;
+                    }
+                    ctx.request_repaint();
+                }
                 CefEvent::BrowserClosed { tab_id } => {
                     self.cef_textures.remove(&tab_id);
                     self.cef_cursors.remove(&tab_id);
+                    self.cef_input_states.remove(&tab_id);
                 }
             }
         }
@@ -2598,6 +2622,7 @@ impl VaneApp {
         self.cef_textures.remove(&tab_id);
         self.cef_cursors.remove(&tab_id);
         self.cef_console_logs.remove(&tab_id);
+        self.cef_input_states.remove(&tab_id);
         if self.cef_focused_tab == Some(tab_id) {
             self.cef_focused_tab = None;
         }
@@ -3128,6 +3153,7 @@ impl VaneApp {
                 }
                 self.cef_textures.remove(id);
                 self.cef_cursors.remove(id);
+                self.cef_input_states.remove(id);
             }
             if force {
                 self.set_notice(format!("Put {count} idle tab(s) to sleep."), false);
@@ -3738,6 +3764,11 @@ impl VaneApp {
         } else if cmd == "toggle_max" {
             let is_max = ctx.input(|i| i.viewport().maximized.unwrap_or(false));
             if let Some(fs_id) = self.fullscreen_tab.take() {
+                if let Some(ref cef) = self.cef_osr {
+                    if cef.has_tab(fs_id) {
+                        cef.exit_fullscreen(fs_id);
+                    }
+                }
                 self.engine.exit_fullscreen(fs_id);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
                 if self.pre_fullscreen_maximized {
@@ -4312,7 +4343,11 @@ impl VaneApp {
             if i.modifiers.ctrl && i.key_pressed(egui::Key::Num0) {
                 zoom_delta = Some(None);
             }
-            if i.modifiers.ctrl && i.modifiers.shift && i.key_pressed(egui::Key::A) {
+            if self.state.enable_vane_ai
+                && i.modifiers.ctrl
+                && i.modifiers.shift
+                && i.key_pressed(egui::Key::A)
+            {
                 self.ai_bar_open = !self.ai_bar_open;
                 self.ai_island_open = self.ai_bar_open;
                 self.ai_bar_left_at = None;
@@ -4407,6 +4442,11 @@ impl VaneApp {
         }
         if toggle_max {
             if let Some(fs_id) = self.fullscreen_tab.take() {
+                if let Some(ref cef) = self.cef_osr {
+                    if cef.has_tab(fs_id) {
+                        cef.exit_fullscreen(fs_id);
+                    }
+                }
                 self.engine.exit_fullscreen(fs_id);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
                 if self.pre_fullscreen_maximized {
@@ -5233,11 +5273,14 @@ impl eframe::App for VaneApp {
                 && pos.y >= screen.min.y
                 && pos.y <= screen.min.y + 46.0
         });
-        if !vane_fg || is_minimized {
+        if !self.state.enable_vane_ai || !vane_fg || is_minimized {
             self.ai_bar_open = false;
             self.ai_island_open = false;
             self.ai_popup_hovered = false;
             self.ai_popup_focused = false;
+            if !self.state.enable_vane_ai {
+                self.state.ai_panel_open = false;
+            }
             self.ai_bar_left_at = None;
         } else if in_top_right_ai_zone
             || self.ai_popup_hovered
@@ -5272,11 +5315,37 @@ impl eframe::App for VaneApp {
                 screen.height(),
                 ppp,
             );
-            egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(0))
-                .show(ctx, |_ui| {});
             self.last_pane_rect = full_rect;
-            self.engine.sync_fullscreen_pane(fs_id, frame, full_rect);
+            let cef_owns_fs = self.cef_osr.as_ref().is_some_and(|c| c.has_tab(fs_id));
+            if cef_owns_fs {
+                let fs_url = self
+                    .tab_index(fs_id)
+                    .map(|i| self.state.tabs[i].url.clone())
+                    .unwrap_or_default();
+                let fs_palette = theme::palette_with_style(
+                    self.state.theme,
+                    self.state.accent,
+                    &self.state.custom_accent_hex,
+                    &self.state.custom_sidebar_hex,
+                    &self.state.custom_tab_hex,
+                    &self.state.custom_handle_hex,
+                    self.state.window_surface_style,
+                );
+                self.visible_cef_tabs.clear();
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(0))
+                    .show(ctx, |ui| {
+                        self.paint_cef_osr_canvas(ui, fs_palette, ppp, fs_id, &fs_url, screen, true);
+                    });
+                if let Some(ref mut cef) = self.cef_osr {
+                    cef.sync_visible_tabs(&self.visible_cef_tabs);
+                }
+            } else {
+                egui::CentralPanel::default()
+                    .frame(egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(0))
+                    .show(ctx, |_ui| {});
+                self.engine.sync_fullscreen_pane(fs_id, frame, full_rect);
+            }
             return;
         }
 
@@ -6056,7 +6125,7 @@ impl eframe::App for VaneApp {
 
                 // Right-side Gemini AI & Google Lens Side Panel
                 let ai_gutter = 8.0_f32;
-                let avail = if self.state.ai_panel_open && avail_full.width() > 620.0 {
+                let avail = if self.state.enable_vane_ai && self.state.ai_panel_open && avail_full.width() > 620.0 {
                     let ai_w = self
                         .state
                         .ai_panel_width
@@ -6625,7 +6694,9 @@ impl eframe::App for VaneApp {
         self.render_suggest_context_menu_viewport(ctx, p, frame, focused_id);
 
         // Floating Dynamic Island AI Pill (ONLY when hovered/open inside focused Vane!)
-        self.render_ai_island_viewport(ctx, p, frame, focused_id);
+        if self.state.enable_vane_ai {
+            self.render_ai_island_viewport(ctx, p, frame, focused_id);
+        }
 
         // True Android-style Circle to Search lasso overlay
         self.render_circle_to_search_viewport(ctx, p, frame);
@@ -13864,6 +13935,136 @@ impl VaneApp {
     }
 
     #[allow(clippy::too_many_arguments)]
+    fn paint_cef_osr_canvas(
+        &mut self,
+        ui: &mut egui::Ui,
+        p: theme::Palette,
+        ppp: f32,
+        tab_id: u64,
+        tab_url: &str,
+        egui_rect: egui::Rect,
+        allow_kb: bool,
+    ) {
+        let is_priv_tab = self
+            .tab_index(tab_id)
+            .is_some_and(|i| self.state.tabs[i].is_private);
+        if let Some(ref mut cef) = self.cef_osr {
+            cef.ensure_tab(
+                tab_id,
+                tab_url,
+                is_priv_tab,
+                egui_rect.width(),
+                egui_rect.height(),
+                ppp,
+            );
+        }
+        self.visible_cef_tabs.push(tab_id);
+        let last_gen = self.cef_textures.get(&tab_id).map(|(_, g)| *g).unwrap_or(0);
+        let update = self.cef_osr.as_ref().and_then(|c| {
+            c.take_frame_update_into(tab_id, last_gen, &mut self.cef_upload_scratch)
+        });
+        if let Some(upd) = update {
+            match upd {
+                CefFrameUpdate::Partial {
+                    x,
+                    y,
+                    width,
+                    height,
+                    generation,
+                } => {
+                    let can_patch = self.cef_textures.get(&tab_id).is_some_and(|(tex, _)| {
+                        let [tw, th] = tex.size();
+                        (x as usize) + (width as usize) <= tw
+                            && (y as usize) + (height as usize) <= th
+                    });
+                    if can_patch {
+                        let sub_img = egui::ColorImage::from_rgba_unmultiplied(
+                            [width as usize, height as usize],
+                            &self.cef_upload_scratch,
+                        );
+                        if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
+                            tex.set_partial(
+                                [x as usize, y as usize],
+                                sub_img,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            *g = generation;
+                        }
+                    } else if let Some((fw, fh, full_rgba, fgen)) = self
+                        .cef_osr
+                        .as_ref()
+                        .and_then(|c| c.take_frame_if_updated(tab_id, 0))
+                    {
+                        let img = egui::ColorImage::from_rgba_unmultiplied(
+                            [fw as usize, fh as usize],
+                            &full_rgba,
+                        );
+                        if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
+                            tex.set(img, egui::TextureOptions::LINEAR);
+                            *g = fgen;
+                        }
+                    }
+                }
+                CefFrameUpdate::Full {
+                    width,
+                    height,
+                    generation,
+                } => {
+                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
+                        [width as usize, height as usize],
+                        &self.cef_upload_scratch,
+                    );
+                    if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
+                        tex.set(color_img, egui::TextureOptions::LINEAR);
+                        *g = generation;
+                    } else {
+                        let tex = ui.ctx().load_texture(
+                            format!("cef_osr_tab_{tab_id}"),
+                            color_img,
+                            egui::TextureOptions::LINEAR,
+                        );
+                        self.cef_textures.insert(tab_id, (tex, generation));
+                    }
+                }
+            }
+        }
+        if let Some((tex, _)) = self.cef_textures.get(&tab_id) {
+            ui.painter().image(
+                tex.id(),
+                egui_rect,
+                egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                egui::Color32::WHITE,
+            );
+        } else {
+            ui.painter().rect_filled(egui_rect, 0.0, p.canvas);
+        }
+        let resp = ui.interact(
+            egui_rect,
+            ui.id().with(("cef_osr_canvas", tab_id)),
+            egui::Sense::click_and_drag(),
+        );
+        if resp.hovered() {
+            if let Some(&cur) = self.cef_cursors.get(&tab_id) {
+                ui.ctx()
+                    .set_cursor_icon(cef_bridge::egui_cursor_from_cef(cur));
+            }
+        }
+        let input_state = self.cef_input_states.entry(tab_id).or_default();
+        if let Some(ref cef) = self.cef_osr {
+            cef_bridge::forward_egui_input_to_cef(
+                ui,
+                cef,
+                tab_id,
+                egui_rect,
+                &resp,
+                &mut self.cef_focused_tab,
+                input_state,
+                allow_kb,
+            );
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
     fn render_pane(
         &mut self,
         ui: &mut egui::Ui,
@@ -13890,77 +14091,10 @@ impl VaneApp {
         let tab_url_opt = self.tab_index(tab_id).map(|i| self.state.tabs[i].url.clone());
         if let Some(tab_url) = tab_url_opt {
             if self.should_render_cef_osr(tab_id, &tab_url) {
-                let is_priv_tab = self
-                    .tab_index(tab_id)
-                    .is_some_and(|i| self.state.tabs[i].is_private);
-                if let Some(ref mut cef) = self.cef_osr {
-                    cef.ensure_tab(
-                        tab_id,
-                        &tab_url,
-                        is_priv_tab,
-                        egui_rect.width(),
-                        egui_rect.height(),
-                        ppp,
-                    );
-                }
-                self.visible_cef_tabs.push(tab_id);
-                let last_gen = self.cef_textures.get(&tab_id).map(|(_, g)| *g).unwrap_or(0);
-                let updated_frame = self
-                    .cef_osr
-                    .as_ref()
-                    .and_then(|c| c.take_frame_if_updated(tab_id, last_gen));
-                if let Some((fw, fh, rgba, gen)) = updated_frame {
-                    let color_img = egui::ColorImage::from_rgba_unmultiplied(
-                        [fw as usize, fh as usize],
-                        &rgba,
-                    );
-                    if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
-                        tex.set(color_img, egui::TextureOptions::LINEAR);
-                        *g = gen;
-                    } else {
-                        let tex = ui.ctx().load_texture(
-                            format!("cef_osr_tab_{tab_id}"),
-                            color_img,
-                            egui::TextureOptions::LINEAR,
-                        );
-                        self.cef_textures.insert(tab_id, (tex, gen));
-                    }
-                }
-                if let Some((tex, _)) = self.cef_textures.get(&tab_id) {
-                    ui.painter().image(
-                        tex.id(),
-                        egui_rect,
-                        egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                        egui::Color32::WHITE,
-                    );
-                } else {
-                    ui.painter().rect_filled(egui_rect, 0.0, p.canvas);
-                }
-                let resp = ui.interact(
-                    egui_rect,
-                    ui.id().with(("cef_osr_canvas", tab_id)),
-                    egui::Sense::click_and_drag(),
-                );
-                if resp.hovered() {
-                    if let Some(&cur) = self.cef_cursors.get(&tab_id) {
-                        ui.ctx()
-                            .set_cursor_icon(cef_bridge::egui_cursor_from_cef(cur));
-                    }
-                }
                 let allow_kb = !ui.ctx().wants_keyboard_input()
                     && !self.omnibox_focused
                     && self.context_menu.is_none();
-                if let Some(ref cef) = self.cef_osr {
-                    cef_bridge::forward_egui_input_to_cef(
-                        ui,
-                        cef,
-                        tab_id,
-                        egui_rect,
-                        &resp,
-                        &mut self.cef_focused_tab,
-                        allow_kb,
-                    );
-                }
+                self.paint_cef_osr_canvas(ui, p, ppp, tab_id, &tab_url, egui_rect, allow_kb);
                 return;
             }
             if self.should_render_native(tab_id, &tab_url) {
@@ -15094,8 +15228,10 @@ impl VaneApp {
             actions.push(Some(("save_img", "Save image as...".to_string(), "")));
             actions.push(Some(("copy_img_px", "Copy image".to_string(), "")));
             actions.push(Some(("copy_img", "Copy image address".to_string(), "")));
-            actions.push(Some(("lens_img", "Search image with Vane Lens".to_string(), "")));
-            actions.push(Some(("gemini_img", "Ask Gemini about image".to_string(), "")));
+            if self.state.enable_vane_ai {
+                actions.push(Some(("lens_img", "Search image with Vane Lens".to_string(), "")));
+                actions.push(Some(("gemini_img", "Ask Gemini about image".to_string(), "")));
+            }
             actions.push(Some(("qr_img", "Create QR code for image".to_string(), "")));
             actions.push(None);
         }
@@ -15117,8 +15253,10 @@ impl VaneApp {
         actions.push(Some(("forward", "Forward".to_string(), "Alt+Right")));
         actions.push(Some(("reload", "Reload".to_string(), "Ctrl+R")));
         actions.push(None);
-        actions.push(Some(("ask_gemini_tab", "Ask Gemini".to_string(), "")));
-        actions.push(Some(("circle_search", "Circle to Search this tab".to_string(), "")));
+        if self.state.enable_vane_ai {
+            actions.push(Some(("ask_gemini_tab", "Ask Gemini".to_string(), "")));
+            actions.push(Some(("circle_search", "Circle to Search this tab".to_string(), "")));
+        }
         actions.push(Some(("clip_note", "Clip to Vane Notes".to_string(), "")));
         if !is_vane_url(&info.page_url) && !info.page_url.is_empty() {
             actions.push(Some(("translate_page", "Translate to English".to_string(), "")));
@@ -16870,7 +17008,8 @@ impl VaneApp {
         frame: &eframe::Frame,
         focused_id: u64,
     ) {
-        if self.fullscreen_tab.is_some()
+        if !self.state.enable_vane_ai
+            || self.fullscreen_tab.is_some()
             || self.quick_search_open
             || self.settings_window_open
             || self.circle_search_frame.is_some()

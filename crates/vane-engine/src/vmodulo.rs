@@ -45,7 +45,7 @@ pub fn build_vmodulo_runtime(
             status: if native_tab_count > 0 { "CEF OSR Active" } else { "Isolated" },
             isolated: true,
             detail: format!(
-                "VaneSDK v0.4.0 · vEngine {vengine_ver} · CEF 158.0.7 Windowless OSR · vEngineWorker.exe · {render_mode_label} · {native_tab_count} CEF / {renderer_procs} proc(s)"
+                "VaneSDK v0.4.1 · vEngine {vengine_ver} · D3D11 GPU OSR · Dirty-Rect Partial Upload · Smooth Scroll · vEngineWorker.exe · {render_mode_label} · {native_tab_count} CEF / {renderer_procs} proc(s)"
             ),
         },
         VModuloDescriptor {

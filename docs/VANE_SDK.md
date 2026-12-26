@@ -1,8 +1,8 @@
-# VaneSDK (`v0.4.0`) — Browser Platform SDK & `vEngine` CEF 158 Core
+# VaneSDK (`v0.4.1`) — Browser Platform SDK & `vEngine` CEF 158 Core
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
-**Milestone 4 (`v1.6.12`, `VaneSDK v0.4.0`)** embeds open-source **Chromium 158 (`cef` 158.0.7 Windowless OSR)** directly inside Vane's `egui` shell (`vElements`), eliminating synthetic UI forms, black resize glitches, and `msedgewebview2.exe` subprocesses for web browsing — while patching Chromium's key privacy, adblock, and audio limitations in pure Rust.
+**`v1.6.13` (`VaneSDK v0.4.1`)** tunes the **CEF 158.0.7 Windowless OSR** engine with **D3D11 GPU rasterization & hardware video decode**, **monitor-matched `60–144 Hz` frame pacing**, **word-aligned `u32` BGRA→RGBA swizzle + dirty-rect `set_partial` texture uploads** (zero per-frame 8 MB allocations), **kinetic inertial scrolling + sub-pixel trackpad glides**, **deduplicated mouse-move IPC**, **edge-to-edge HTML5 fullscreen**, **native clipboard/undo/redo**, and **Vane AI disabled by default**.
 
 ---
 

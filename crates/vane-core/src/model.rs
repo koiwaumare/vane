@@ -1050,7 +1050,7 @@ pub struct AppStateSnapshot {
     pub preferred_language: String,
     #[serde(default = "default_true")]
     pub pdf_studio_enabled: bool,
-    #[serde(default = "default_true")]
+    #[serde(default)]
     pub enable_vane_ai: bool,
     #[serde(default = "default_true")]
     pub enable_vane_acoustics: bool,
@@ -1192,7 +1192,7 @@ impl Default for AppStateSnapshot {
             site_perm_location: "ask".to_string(),
             preferred_language: "en-US".to_string(),
             pdf_studio_enabled: true,
-            enable_vane_ai: true,
+            enable_vane_ai: false,
             enable_vane_acoustics: true,
             enable_tab_previews: true,
             enable_privacy_report: true,

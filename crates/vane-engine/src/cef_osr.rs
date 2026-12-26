@@ -48,6 +48,47 @@ use vane_core::{extract_host, DnsProvider, ShieldEngine};
 
 use crate::audio_viz::{AudioSpectrumCapture, VaneAudioDspConfig, VaneAudioDspOutput, VaneAudioDspProcessor};
 
+/// Frame update returned by `CefOsrManager::take_frame_update_into`.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum CefFrameUpdate {
+    Full {
+        width: u32,
+        height: u32,
+        generation: u64,
+    },
+    Partial {
+        x: u32,
+        y: u32,
+        width: u32,
+        height: u32,
+        generation: u64,
+    },
+}
+
+/// Detects the primary Windows monitor's native refresh rate (`60..=144` Hz).
+#[cfg(target_os = "windows")]
+pub fn detect_monitor_refresh_hz() -> u32 {
+    use windows_sys::Win32::Graphics::Gdi::{
+        EnumDisplaySettingsW, DEVMODEW, ENUM_CURRENT_SETTINGS,
+    };
+    unsafe {
+        let mut dm: DEVMODEW = std::mem::zeroed();
+        dm.dmSize = std::mem::size_of::<DEVMODEW>() as u16;
+        if EnumDisplaySettingsW(std::ptr::null(), ENUM_CURRENT_SETTINGS, &mut dm) != 0 {
+            let hz = dm.dmDisplayFrequency;
+            if (30..=240).contains(&hz) {
+                return hz.clamp(60, 144);
+            }
+        }
+    }
+    60
+}
+
+#[cfg(not(target_os = "windows"))]
+pub fn detect_monitor_refresh_hz() -> u32 {
+    60
+}
+
 /// Default Chromium-158-compatible desktop User-Agent so YouTube/Google/Gmail serve full desktop UI.
 pub const VENGINE_USER_AGENT: &str = "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/158.0.0.0 Safari/537.36";
 
@@ -158,6 +199,7 @@ pub enum CefEvent {
     },
     OpenNewTab { url: String },
     MediaState { tab_id: u64, playing: bool },
+    FullscreenChanged { tab_id: u64, fullscreen: bool },
     ContextMenu {
         tab_id: u64,
         x: i32,
@@ -188,6 +230,8 @@ pub struct CefFrameBuffer {
     pub height: u32,
     pub rgba: Vec<u8>,
     pub generation: u64,
+    pub dirty_box: Option<(u32, u32, u32, u32)>,
+    pub full_dirty: bool,
     pub popup_shown: bool,
     pub popup_rect: (i32, i32, i32, i32),
     pub popup_width: u32,
@@ -196,6 +240,26 @@ pub struct CefFrameBuffer {
 }
 
 impl CefFrameBuffer {
+    fn mark_dirty(&mut self, x: u32, y: u32, w: u32, h: u32) {
+        if w == 0 || h == 0 || self.full_dirty {
+            return;
+        }
+        let x2 = x.saturating_add(w).min(self.width);
+        let y2 = y.saturating_add(h).min(self.height);
+        if x >= x2 || y >= y2 {
+            return;
+        }
+        self.dirty_box = Some(match self.dirty_box {
+            Some((ox, oy, ow, oh)) => {
+                let nx1 = ox.min(x);
+                let ny1 = oy.min(y);
+                let nx2 = ox.saturating_add(ow).max(x2).min(self.width);
+                let ny2 = oy.saturating_add(oh).max(y2).min(self.height);
+                (nx1, ny1, nx2.saturating_sub(nx1), ny2.saturating_sub(ny1))
+            }
+            None => (x, y, x2 - x, y2 - y),
+        });
+    }
     fn composite_popup(&mut self) {
         if !self.popup_shown
             || self.popup_width == 0
@@ -240,15 +304,74 @@ impl CefFrameBuffer {
     }
 }
 
+/// Fast word-level BGRA8 → RGBA8 pixel swizzle (little-endian: `[B, G, R, A]` -> `[R, G, B, A]`).
+#[inline]
+fn bgra_u32_to_rgba_u32(px: u32) -> u32 {
+    (px & 0xFF00_FF00) | ((px & 0x00FF_0000) >> 16) | ((px & 0x0000_00FF) << 16)
+}
+
 /// Converts a CEF BGRA8 pixel buffer into tightly packed RGBA8.
 #[inline]
 fn copy_bgra_to_rgba(src: &[u8], dst: &mut Vec<u8>) {
-    dst.resize(src.len(), 255);
-    for (s, d) in src.chunks_exact(4).zip(dst.chunks_exact_mut(4)) {
-        d[0] = s[2]; // R
-        d[1] = s[1]; // G
-        d[2] = s[0]; // B
-        d[3] = s[3]; // A
+    let n = src.len() & !3;
+    dst.resize(n, 255);
+    for (s, d) in src[..n].chunks_exact(4).zip(dst[..n].chunks_exact_mut(4)) {
+        let px = u32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
+        d.copy_from_slice(&bgra_u32_to_rgba_u32(px).to_ne_bytes());
+    }
+}
+
+/// Converts ONLY the dirty sub-rectangle `(rx, ry, rw, rh)` from a full BGRA8 buffer
+/// directly into the matching rows of an existing full RGBA8 framebuffer.
+fn copy_bgra_subrect_to_rgba(
+    src: &[u8],
+    full_w: u32,
+    rx: u32,
+    ry: u32,
+    rw: u32,
+    rh: u32,
+    dst_full: &mut [u8],
+) {
+    let stride = (full_w as usize) * 4;
+    let row_bytes = (rw as usize) * 4;
+    let x_off = (rx as usize) * 4;
+    for row in 0..rh as usize {
+        let base = (ry as usize + row) * stride + x_off;
+        if base + row_bytes > src.len() || base + row_bytes > dst_full.len() {
+            break;
+        }
+        let s_row = &src[base..base + row_bytes];
+        let d_row = &mut dst_full[base..base + row_bytes];
+        for (s, d) in s_row.chunks_exact(4).zip(d_row.chunks_exact_mut(4)) {
+            let px = u32::from_ne_bytes([s[0], s[1], s[2], s[3]]);
+            d.copy_from_slice(&bgra_u32_to_rgba_u32(px).to_ne_bytes());
+        }
+    }
+}
+
+/// Computes the clamped union bounding box of CEF dirty rectangles.
+fn union_dirty_rects(rects: &[Rect], max_w: u32, max_h: u32) -> Option<(u32, u32, u32, u32)> {
+    let mut x1 = u32::MAX;
+    let mut y1 = u32::MAX;
+    let mut x2 = 0u32;
+    let mut y2 = 0u32;
+    for r in rects {
+        if r.width <= 0 || r.height <= 0 {
+            continue;
+        }
+        let rx1 = r.x.max(0) as u32;
+        let ry1 = r.y.max(0) as u32;
+        let rx2 = (r.x.saturating_add(r.width)).max(0) as u32;
+        let ry2 = (r.y.saturating_add(r.height)).max(0) as u32;
+        x1 = x1.min(rx1.min(max_w));
+        y1 = y1.min(ry1.min(max_h));
+        x2 = x2.max(rx2.min(max_w));
+        y2 = y2.max(ry2.min(max_h));
+    }
+    if x1 < x2 && y1 < y2 {
+        Some((x1, y1, x2 - x1, y2 - y1))
+    } else {
+        None
     }
 }
 
@@ -357,10 +480,23 @@ wrap_app! {
                 "no-pings",
                 "enable-smooth-scrolling",
                 "enable-gpu-rasterization",
+                "enable-zero-copy",
+                "enable-accelerated-video-decode",
+                "enable-accelerated-mjpeg-decode",
+                "ignore-gpu-blocklist",
+                "disable-gpu-vsync",
             ];
             for sw in switches {
                 cmd.append_switch(Some(&CefString::from(sw)));
             }
+            cmd.append_switch_with_value(
+                Some(&CefString::from("use-angle")),
+                Some(&CefString::from("d3d11")),
+            );
+            cmd.append_switch_with_value(
+                Some(&CefString::from("enable-features")),
+                Some(&CefString::from("CanvasOopRasterization,PlatformHEVCDecoderSupport,DirectCompositionVideoOverlays,MediaFoundationD3D11VideoCapture")),
+            );
             cmd.append_switch_with_value(
                 Some(&CefString::from("autoplay-policy")),
                 Some(&CefString::from("no-user-gesture-required")),
@@ -434,12 +570,13 @@ wrap_render_handler! {
         fn on_popup_show(&self, _browser: Option<&mut Browser>, show: ::std::os::raw::c_int) {
             if let Ok(mut fb) = self.state.frame.lock() {
                 fb.popup_shown = show != 0;
+                fb.full_dirty = true;
                 if show == 0 {
                     fb.popup_rgba.clear();
                     fb.popup_width = 0;
                     fb.popup_height = 0;
-                    fb.generation = fb.generation.wrapping_add(1);
                 }
+                fb.generation = fb.generation.wrapping_add(1);
             }
             (self.state.repaint_cb)();
         }
@@ -447,6 +584,7 @@ wrap_render_handler! {
         fn on_popup_size(&self, _browser: Option<&mut Browser>, rect: Option<&Rect>) {
             if let (Some(r), Ok(mut fb)) = (rect, self.state.frame.lock()) {
                 fb.popup_rect = (r.x, r.y, r.width, r.height);
+                fb.full_dirty = true;
             }
         }
 
@@ -454,7 +592,7 @@ wrap_render_handler! {
             &self,
             _browser: Option<&mut Browser>,
             type_: PaintElementType,
-            _dirty_rects: Option<&[Rect]>,
+            dirty_rects: Option<&[Rect]>,
             buffer: *const u8,
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
@@ -462,19 +600,40 @@ wrap_render_handler! {
             if buffer.is_null() || width <= 0 || height <= 0 {
                 return;
             }
-            let len = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+            let w = width as u32;
+            let h = height as u32;
+            let len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
             let src = unsafe { std::slice::from_raw_parts(buffer, len) };
             if let Ok(mut fb) = self.state.frame.lock() {
                 if type_ == PaintElementType::VIEW {
-                    fb.width = width as u32;
-                    fb.height = height as u32;
-                    copy_bgra_to_rgba(src, &mut fb.rgba);
-                    fb.composite_popup();
+                    let same_size = fb.width == w && fb.height == h && fb.rgba.len() == len;
+                    let partial_box = if same_size && !fb.popup_shown && !fb.full_dirty {
+                        dirty_rects
+                            .and_then(|rs| union_dirty_rects(rs, w, h))
+                            .filter(|&(_, _, dw, dh)| {
+                                (dw as u64) * (dh as u64) * 100 <= (w as u64) * (h as u64) * 55
+                            })
+                    } else {
+                        None
+                    };
+                    if let Some((rx, ry, rw, rh)) = partial_box {
+                        copy_bgra_subrect_to_rgba(src, w, rx, ry, rw, rh, &mut fb.rgba);
+                        fb.mark_dirty(rx, ry, rw, rh);
+                    } else {
+                        fb.width = w;
+                        fb.height = h;
+                        copy_bgra_to_rgba(src, &mut fb.rgba);
+                        fb.composite_popup();
+                        fb.full_dirty = true;
+                        fb.dirty_box = None;
+                    }
                 } else if type_ == PaintElementType::POPUP {
-                    fb.popup_width = width as u32;
-                    fb.popup_height = height as u32;
+                    fb.popup_width = w;
+                    fb.popup_height = h;
                     copy_bgra_to_rgba(src, &mut fb.popup_rgba);
                     fb.composite_popup();
+                    fb.full_dirty = true;
+                    fb.dirty_box = None;
                 }
                 fb.generation = fb.generation.wrapping_add(1);
             }
@@ -726,6 +885,18 @@ wrap_display_handler! {
                     (self.state.repaint_cb)();
                 }
             }
+        }
+
+        fn on_fullscreen_mode_change(
+            &self,
+            _browser: Option<&mut Browser>,
+            fullscreen: ::std::os::raw::c_int,
+        ) {
+            let _ = self.state.events_tx.send(CefEvent::FullscreenChanged {
+                tab_id: self.state.tab_id,
+                fullscreen: fullscreen != 0,
+            });
+            (self.state.repaint_cb)();
         }
 
         fn on_favicon_urlchange(
@@ -1296,11 +1467,12 @@ impl CefOsrManager {
         let cached_priv = self.private_ctx.lock().ok().and_then(|g| g.clone());
         let create_priv_holder = Arc::new(Mutex::new(cached_priv));
 
+        let target_fps = detect_monitor_refresh_hz() as i32;
         run_on_cef_ui(move || {
             let win_info = WindowInfo::default().set_as_windowless(cef::sys::HWND(std::ptr::null_mut()));
             let browser_settings = BrowserSettings {
                 size: std::mem::size_of::<cef::sys::_cef_browser_settings_t>(),
-                windowless_frame_rate: 60,
+                windowless_frame_rate: target_fps,
                 javascript: State::ENABLED,
                 local_storage: State::ENABLED,
                 webgl: State::ENABLED,
@@ -1561,6 +1733,111 @@ impl CefOsrManager {
         self.tabs.get(&tab_id).is_some_and(|e| e.is_private)
     }
 
+    pub fn target_fps(&self) -> u32 {
+        detect_monitor_refresh_hz()
+    }
+
+    pub fn copy(&self, tab_id: u64) {
+        self.with_browser(tab_id, |b| {
+            if let Some(f) = b.focused_frame().or_else(|| b.main_frame()) {
+                f.copy();
+            }
+        });
+    }
+
+    pub fn cut(&self, tab_id: u64) {
+        self.with_browser(tab_id, |b| {
+            if let Some(f) = b.focused_frame().or_else(|| b.main_frame()) {
+                f.cut();
+            }
+        });
+    }
+
+    pub fn paste(&self, tab_id: u64) {
+        self.with_browser(tab_id, |b| {
+            if let Some(f) = b.focused_frame().or_else(|| b.main_frame()) {
+                f.paste();
+            }
+        });
+    }
+
+    pub fn select_all(&self, tab_id: u64) {
+        self.with_browser(tab_id, |b| {
+            if let Some(f) = b.focused_frame().or_else(|| b.main_frame()) {
+                f.select_all();
+            }
+        });
+    }
+
+    pub fn undo(&self, tab_id: u64) {
+        self.with_browser(tab_id, |b| {
+            if let Some(f) = b.focused_frame().or_else(|| b.main_frame()) {
+                f.undo();
+            }
+        });
+    }
+
+    pub fn redo(&self, tab_id: u64) {
+        self.with_browser(tab_id, |b| {
+            if let Some(f) = b.focused_frame().or_else(|| b.main_frame()) {
+                f.redo();
+            }
+        });
+    }
+
+    pub fn exit_fullscreen(&self, tab_id: u64) {
+        self.exec_js(tab_id, "if (document.fullscreenElement) { document.exitFullscreen().catch(()=>{}); }");
+    }
+
+    /// Zero-allocation dirty-rect frame fetcher: writes either only the changed
+    /// sub-rectangle (`CefFrameUpdate::Partial`) or the full frame (`CefFrameUpdate::Full`)
+    /// into caller-owned `out_rgba`.
+    pub fn take_frame_update_into(
+        &self,
+        tab_id: u64,
+        last_gen: u64,
+        out_rgba: &mut Vec<u8>,
+    ) -> Option<CefFrameUpdate> {
+        let entry = self.tabs.get(&tab_id)?;
+        let mut fb = entry.state.frame.lock().ok()?;
+        if fb.generation == last_gen || fb.width == 0 || fb.height == 0 || fb.rgba.is_empty() {
+            return None;
+        }
+        let gen = fb.generation;
+        if last_gen > 0 && !fb.full_dirty {
+            if let Some((rx, ry, rw, rh)) = fb.dirty_box.take() {
+                let stride = (fb.width as usize) * 4;
+                let row_bytes = (rw as usize) * 4;
+                let x_off = (rx as usize) * 4;
+                out_rgba.clear();
+                out_rgba.reserve(row_bytes * rh as usize);
+                for row in 0..rh as usize {
+                    let base = (ry as usize + row) * stride + x_off;
+                    if base + row_bytes > fb.rgba.len() {
+                        break;
+                    }
+                    out_rgba.extend_from_slice(&fb.rgba[base..base + row_bytes]);
+                }
+                return Some(CefFrameUpdate::Partial {
+                    x: rx,
+                    y: ry,
+                    width: rw,
+                    height: rh,
+                    generation: gen,
+                });
+            }
+        }
+        fb.full_dirty = false;
+        fb.dirty_box = None;
+        out_rgba.clear();
+        out_rgba.extend_from_slice(&fb.rgba);
+        Some(CefFrameUpdate::Full {
+            width: fb.width,
+            height: fb.height,
+            generation: gen,
+        })
+    }
+
     pub fn take_frame_if_updated(
         &self,
         tab_id: u64,
@@ -1644,6 +1921,8 @@ mod tests {
             height: 2,
             rgba: vec![0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255, 0, 0, 0, 255],
             generation: 1,
+            dirty_box: None,
+            full_dirty: false,
             popup_shown: true,
             popup_rect: (1, 0, 1, 1),
             popup_width: 1,
@@ -1653,6 +1932,25 @@ mod tests {
         fb.composite_popup();
         assert_eq!(&fb.rgba[0..4], &[0, 0, 0, 255]);
         assert_eq!(&fb.rgba[4..8], &[255, 128, 64, 255]);
+    }
+
+    #[test]
+    fn subrect_bgra_swizzle_updates_only_target_region() {
+        // 2x2 BGRA source: all pixels different
+        let src = [
+            10u8, 20, 30, 255,   40, 50, 60, 255,
+            70, 80, 90, 255,     100, 110, 120, 255,
+        ];
+        let mut dst = vec![0u8; 16];
+        copy_bgra_subrect_to_rgba(&src, 2, 1, 1, 1, 1, &mut dst);
+        assert_eq!(&dst[0..12], &[0u8; 12]);
+        assert_eq!(&dst[12..16], &[120, 110, 100, 255]);
+    }
+
+    #[test]
+    fn monitor_refresh_rate_is_clamped_sensibly() {
+        let hz = detect_monitor_refresh_hz();
+        assert!((60..=144).contains(&hz), "unexpected refresh rate: {hz}");
     }
 
     #[test]

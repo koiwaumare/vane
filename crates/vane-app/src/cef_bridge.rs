@@ -1,4 +1,7 @@
-//! Clean input/cursor/DSP bridge between `eframe::egui` and `vane_engine::CefOsrManager`.
+//! High-craft input, smooth-scroll physics, clipboard, and DSP bridge between
+//! `eframe::egui` and `vane_engine::CefOsrManager`.
+
+use std::time::Instant;
 
 use eframe::egui;
 use vane_core::AppStateSnapshot;
@@ -10,6 +13,20 @@ pub const EVENTFLAG_ALT_DOWN: u32 = 1 << 3;
 pub const EVENTFLAG_LEFT_MOUSE_BUTTON: u32 = 1 << 4;
 pub const EVENTFLAG_MIDDLE_MOUSE_BUTTON: u32 = 1 << 5;
 pub const EVENTFLAG_RIGHT_MOUSE_BUTTON: u32 = 1 << 6;
+
+/// Per-tab input state eliminating redundant IPC traffic and powering smooth inertial scrolling.
+#[derive(Default)]
+pub struct CefInputState {
+    last_mouse: Option<(i32, i32, u32)>,
+    was_hovered: bool,
+    scroll_vel_x: f32,
+    scroll_vel_y: f32,
+    scroll_rem_x: f32,
+    scroll_rem_y: f32,
+    scroll_anchor: (i32, i32),
+    scroll_mods: u32,
+    last_tick: Option<Instant>,
+}
 
 pub fn build_dsp_config_from_state(state: &AppStateSnapshot) -> VaneAudioDspConfig {
     VaneAudioDspConfig {
@@ -139,6 +156,7 @@ pub fn egui_key_to_vk(key: egui::Key) -> Option<i32> {
     Some(vk)
 }
 
+#[allow(clippy::too_many_arguments)]
 pub fn forward_egui_input_to_cef(
     ui: &egui::Ui,
     cef: &CefOsrManager,
@@ -146,9 +164,17 @@ pub fn forward_egui_input_to_cef(
     rect: egui::Rect,
     resp: &egui::Response,
     focused_tab: &mut Option<u64>,
+    state: &mut CefInputState,
     allow_keyboard: bool,
 ) {
     let ctx = ui.ctx();
+    let now = Instant::now();
+    let dt = state
+        .last_tick
+        .map(|t| (now - t).as_secs_f32().clamp(0.001, 0.05))
+        .unwrap_or(0.016);
+    state.last_tick = Some(now);
+
     let hovered = resp.hovered();
     let events = ctx.input(|i| {
         (
@@ -158,10 +184,9 @@ pub fn forward_egui_input_to_cef(
             i.pointer.primary_down(),
             i.pointer.middle_down(),
             i.pointer.secondary_down(),
-            i.raw_scroll_delta,
         )
     });
-    let (ev_list, mods, hover_pos, p_down, m_down, s_down, scroll) = events;
+    let (ev_list, mods, hover_pos, p_down, m_down, s_down) = events;
     let mut base_mod = cef_modifiers_from_egui(mods);
     if p_down {
         base_mod |= EVENTFLAG_LEFT_MOUSE_BUTTON;
@@ -173,33 +198,61 @@ pub fn forward_egui_input_to_cef(
         base_mod |= EVENTFLAG_RIGHT_MOUSE_BUTTON;
     }
 
+    // Deduplicated mouse move & clean single hover-leave event
     if let Some(pos) = hover_pos {
         if rect.contains(pos) {
             let x = (pos.x - rect.min.x).round() as i32;
             let y = (pos.y - rect.min.y).round() as i32;
-            cef.send_mouse_move(tab_id, x, y, base_mod, false);
-        } else if resp.drag_stopped() {
+            let key = (x, y, base_mod);
+            if state.last_mouse != Some(key) {
+                cef.send_mouse_move(tab_id, x, y, base_mod, false);
+                state.last_mouse = Some(key);
+            }
+            state.was_hovered = true;
+            state.scroll_anchor = (x, y);
+            state.scroll_mods = base_mod;
+        } else if state.was_hovered && !p_down {
             cef.send_mouse_move(tab_id, -1, -1, base_mod, true);
+            state.was_hovered = false;
+            state.last_mouse = None;
         }
-    }
-
-    if hovered && (scroll.x.abs() > 0.01 || scroll.y.abs() > 0.01) {
-        let (x, y) = hover_pos
-            .map(|p| ((p.x - rect.min.x).round() as i32, (p.y - rect.min.y).round() as i32))
-            .unwrap_or((rect.width() as i32 / 2, rect.height() as i32 / 2));
-        cef.send_mouse_wheel(
-            tab_id,
-            x,
-            y,
-            (scroll.x * 2.0).round() as i32,
-            (scroll.y * 2.0).round() as i32,
-            base_mod,
-        );
+    } else if state.was_hovered && !p_down {
+        cef.send_mouse_move(tab_id, -1, -1, base_mod, true);
+        state.was_hovered = false;
+        state.last_mouse = None;
     }
 
     let is_focused = *focused_tab == Some(tab_id);
     for ev in &ev_list {
         match ev {
+            egui::Event::MouseWheel {
+                unit,
+                delta,
+                modifiers,
+            } if hovered => {
+                let (dx_in, dy_in) = if modifiers.shift && delta.x.abs() < 0.01 {
+                    (delta.y, 0.0)
+                } else {
+                    (delta.x, delta.y)
+                };
+                match unit {
+                    egui::MouseWheelUnit::Line => {
+                        // Smooth kinetic velocity for discrete wheel ticks
+                        state.scroll_vel_x += dx_in * 115.0;
+                        state.scroll_vel_y += dy_in * 115.0;
+                    }
+                    egui::MouseWheelUnit::Page => {
+                        state.scroll_vel_x += dx_in * rect.width() * 0.85;
+                        state.scroll_vel_y += dy_in * rect.height() * 0.85;
+                    }
+                    egui::MouseWheelUnit::Point => {
+                        // Crisp 1:1 precision trackpad glide with sub-pixel accumulator
+                        state.scroll_rem_x += dx_in * 1.35;
+                        state.scroll_rem_y += dy_in * 1.35;
+                    }
+                }
+                state.scroll_mods = cef_modifiers_from_egui(*modifiers);
+            }
             egui::Event::PointerButton {
                 pos,
                 button,
@@ -243,20 +296,56 @@ pub fn forward_egui_input_to_cef(
                 }
                 cef.send_mouse_click(tab_id, x, y, btn, !*pressed, click_count, m);
             }
+            egui::Event::Copy if allow_keyboard && is_focused => {
+                cef.copy(tab_id);
+            }
+            egui::Event::Cut if allow_keyboard && is_focused => {
+                cef.cut(tab_id);
+            }
+            egui::Event::Paste(_) if allow_keyboard && is_focused => {
+                cef.paste(tab_id);
+            }
             egui::Event::Key {
                 key,
                 pressed,
                 modifiers,
                 ..
             } if allow_keyboard && is_focused => {
-                // Skip browser shell global shortcuts so Ctrl+L / Ctrl+T / Ctrl+Space still work in Vane.
-                let shell_shortcut = (modifiers.ctrl || modifiers.command)
+                let ctrl = modifiers.ctrl || modifiers.command;
+                // Skip browser shell global shortcuts so Ctrl+L / Ctrl+T / Ctrl+W / Ctrl+Space still work.
+                let shell_shortcut = ctrl
                     && matches!(
                         key,
-                        egui::Key::L | egui::Key::T | egui::Key::W | egui::Key::Space | egui::Key::Num1 | egui::Key::Num2
+                        egui::Key::L
+                            | egui::Key::T
+                            | egui::Key::W
+                            | egui::Key::Space
+                            | egui::Key::Num1
+                            | egui::Key::Num2
                     );
                 if shell_shortcut {
                     continue;
+                }
+                if *pressed && ctrl {
+                    match key {
+                        egui::Key::A => {
+                            cef.select_all(tab_id);
+                            continue;
+                        }
+                        egui::Key::Z if modifiers.shift => {
+                            cef.redo(tab_id);
+                            continue;
+                        }
+                        egui::Key::Z => {
+                            cef.undo(tab_id);
+                            continue;
+                        }
+                        egui::Key::Y => {
+                            cef.redo(tab_id);
+                            continue;
+                        }
+                        _ => {}
+                    }
                 }
                 if let Some(vk) = egui_key_to_vk(*key) {
                     cef.send_key_event(tab_id, vk, *pressed, cef_modifiers_from_egui(*modifiers));
@@ -270,12 +359,38 @@ pub fn forward_egui_input_to_cef(
                     cef.send_char_event(tab_id, ch, base_mod);
                 }
             }
-            egui::Event::Paste(text) if allow_keyboard && is_focused => {
-                for ch in text.chars() {
-                    cef.send_char_event(tab_id, ch, base_mod);
-                }
-            }
             _ => {}
         }
+    }
+
+    // Integrate exponential smooth-scroll velocity into sub-pixel wheel accumulator
+    let frac = 1.0 - (-dt * 18.0).exp();
+    if state.scroll_vel_x.abs() > 0.05 || state.scroll_vel_y.abs() > 0.05 {
+        let step_x = state.scroll_vel_x * frac;
+        let step_y = state.scroll_vel_y * frac;
+        state.scroll_vel_x -= step_x;
+        state.scroll_vel_y -= step_y;
+        state.scroll_rem_x += step_x;
+        state.scroll_rem_y += step_y;
+        if state.scroll_vel_x.hypot(state.scroll_vel_y) > 0.6 {
+            ctx.request_repaint();
+        } else {
+            state.scroll_vel_x = 0.0;
+            state.scroll_vel_y = 0.0;
+        }
+    }
+    let dx = state.scroll_rem_x.trunc() as i32;
+    let dy = state.scroll_rem_y.trunc() as i32;
+    if dx != 0 || dy != 0 {
+        state.scroll_rem_x -= dx as f32;
+        state.scroll_rem_y -= dy as f32;
+        cef.send_mouse_wheel(
+            tab_id,
+            state.scroll_anchor.0,
+            state.scroll_anchor.1,
+            dx,
+            dy,
+            state.scroll_mods,
+        );
     }
 }

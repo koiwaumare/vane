@@ -45,8 +45,8 @@ pub use backend::{
     VRenderPipeline, VANE_SDK_VERSION,
 };
 pub use cef_osr::{
-    find_cef_runtime_dir, prepare_cef_dll_directory, CefCursorKind, CefEvent, CefOsrManager,
-    MouseButtonType,
+    detect_monitor_refresh_hz, find_cef_runtime_dir, prepare_cef_dll_directory, CefCursorKind,
+    CefEvent, CefFrameUpdate, CefOsrManager, MouseButtonType,
 };
 pub use capture::{
     capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,

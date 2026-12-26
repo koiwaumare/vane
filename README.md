@@ -2,6 +2,13 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.13)
+
+- **D3D11 GPU-Accelerated `vEngine` OSR (`VaneSDK v0.4.1`):** Enables `--use-angle=d3d11`, `--enable-zero-copy`, `--enable-accelerated-video-decode`, `--enable-accelerated-mjpeg-decode`, `--disable-gpu-vsync`, and `CanvasOopRasterization` / `PlatformHEVCDecoderSupport` / `DirectCompositionVideoOverlays` with automatic primary-monitor refresh-rate matching (`60–144 Hz`).
+- **Dirty-Rect Partial Texture Upload & Word-Aligned Swizzle:** `copy_bgra_subrect_to_rgba` + `u32` BGRA→RGBA swizzle + caller-reused scratch buffer + `egui::TextureHandle::set_partial` eliminate per-frame 8 MB allocations during video playback and animations.
+- **Silky Smooth Scroll Physics & Native Clipboard:** Per-tab `CefInputState` deduplicates redundant mouse moves, drives exponential kinetic scrolling (`MouseWheelUnit::Line` / `Page`) and sub-pixel 1:1 trackpad glides (`Point`), wires native CEF `copy`/`cut`/`paste`/`select_all`/`undo`/`redo`, and supports edge-to-edge HTML5 fullscreen (`on_fullscreen_mode_change`).
+- **Vane AI Disabled by Default:** `enable_vane_ai` defaults to `false`, and all AI hover zones, shortcuts (`Ctrl+Shift+A`), side panels, floating Dynamic Island, and context menu entries stay completely hidden when disabled.
+
 ## Highlights (v1.6.12)
 
 - **Real `vEngine` CEF 158 Windowless OSR Core (`VaneSDK v0.4.0`):** Embeds open-source **Chromium 158 (`cef` 158.0.7)** directly inside Vane's `egui` canvas (`vElements`) — full Blink + V8 + Skia + WebGL/WebGPU + VP9/AV1/Opus HTML5 video + native Chrome DevTools on every site (YouTube, Gmail, Figma, Discord, etc.) with **zero synthetic UI forms**, zero black resize glitches, and zero `msedgewebview2.exe` processes.
