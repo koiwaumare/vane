@@ -335,6 +335,8 @@ struct VaneApp {
     cef_input_states: HashMap<u64, cef_bridge::CefInputState>,
     cef_upload_scratch: Vec<u8>,
     visible_cef_tabs: Vec<u64>,
+    pip_tab_id: Option<u64>,
+    pip_size: egui::Vec2,
     settings_feedback: Option<(String, Instant)>,
     last_ai_panel_url: String,
     ai_island_hover_at: Option<Instant>,
@@ -847,6 +849,8 @@ impl VaneApp {
             cef_input_states: HashMap::new(),
             cef_upload_scratch: Vec::with_capacity(1920 * 1080 * 4),
             visible_cef_tabs: Vec::new(),
+            pip_tab_id: None,
+            pip_size: egui::vec2(416.0, 234.0),
             settings_feedback: None,
             last_ai_panel_url: GEMINI_URL.to_string(),
             ai_island_hover_at: None,
@@ -1270,8 +1274,42 @@ impl VaneApp {
                     entry.playing = playing;
                     entry.active = playing;
                     if let Some((title, artist)) = meta {
+                        if entry.title.is_empty() {
+                            entry.title = title;
+                        }
+                        if entry.artist.is_empty() {
+                            entry.artist = artist;
+                        }
+                        self.last_media_tab = Some(tab_id);
+                    }
+                    ctx.request_repaint();
+                }
+                CefEvent::MediaMeta {
+                    tab_id,
+                    playing,
+                    has_video,
+                    muted,
+                    current_time,
+                    duration,
+                    title,
+                    artist,
+                } => {
+                    let in_pip = self.pip_tab_id == Some(tab_id);
+                    let entry = self.tab_media.entry(tab_id).or_default();
+                    entry.playing = playing;
+                    entry.active = playing || has_video || duration > 0.0 || in_pip;
+                    entry.has_video = has_video;
+                    entry.muted = muted;
+                    entry.current_time = current_time;
+                    entry.duration = duration;
+                    entry.in_pip = in_pip;
+                    if !title.is_empty() {
                         entry.title = title;
+                    }
+                    if !artist.is_empty() {
                         entry.artist = artist;
+                    }
+                    if playing {
                         self.last_media_tab = Some(tab_id);
                     }
                     ctx.request_repaint();
@@ -2078,7 +2116,119 @@ impl VaneApp {
         self.quick_search_was_focused = false;
     }
 
-    fn toggle_pip_active(&self) {
+    fn media_toggle_play(&mut self, tab_id: u64) {
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.media_toggle_play(tab_id);
+                if let Some(m) = self.tab_media.get_mut(&tab_id) {
+                    m.playing = !m.playing;
+                }
+                return;
+            }
+        }
+        self.engine.media_toggle_play(tab_id);
+    }
+
+    fn media_toggle_mute(&mut self, tab_id: u64) {
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.media_toggle_mute(tab_id);
+                if let Some(m) = self.tab_media.get_mut(&tab_id) {
+                    m.muted = !m.muted;
+                }
+                return;
+            }
+        }
+        self.engine.media_toggle_mute(tab_id);
+    }
+
+    fn media_next(&self, tab_id: u64) {
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.media_next(tab_id);
+                return;
+            }
+        }
+        self.engine.media_next(tab_id);
+    }
+
+    fn media_prev(&self, tab_id: u64) {
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.media_prev(tab_id);
+                return;
+            }
+        }
+        self.engine.media_prev(tab_id);
+    }
+
+    fn media_seek(&mut self, tab_id: u64, ratio: f64) {
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.media_seek(tab_id, ratio);
+                if let Some(m) = self.tab_media.get_mut(&tab_id) {
+                    if m.duration > 0.0 {
+                        m.current_time = m.duration * ratio.clamp(0.0, 1.0);
+                    }
+                }
+                return;
+            }
+        }
+        self.engine.media_seek(tab_id, ratio);
+    }
+
+    fn media_enter_pip(&mut self, tab_id: u64) {
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                if let Some(old_id) = self.pip_tab_id.replace(tab_id) {
+                    if old_id != tab_id {
+                        cef.media_set_pip_layout(old_id, false);
+                        if let Some(m) = self.tab_media.get_mut(&old_id) {
+                            m.in_pip = false;
+                        }
+                    }
+                }
+                cef.media_set_pip_layout(tab_id, true);
+                let entry = self.tab_media.entry(tab_id).or_default();
+                entry.in_pip = true;
+                entry.active = true;
+                self.last_media_tab = Some(tab_id);
+                return;
+            }
+        }
+        self.engine.media_enter_pip(tab_id);
+    }
+
+    fn media_exit_pip(&mut self, tab_id: u64) {
+        if let Some(ref cef) = self.cef_osr {
+            if cef.has_tab(tab_id) {
+                cef.media_set_pip_layout(tab_id, false);
+                if self.pip_tab_id == Some(tab_id) {
+                    self.pip_tab_id = None;
+                }
+                if let Some(m) = self.tab_media.get_mut(&tab_id) {
+                    m.in_pip = false;
+                }
+                return;
+            }
+        }
+        if self.pip_tab_id == Some(tab_id) {
+            self.pip_tab_id = None;
+        }
+        self.engine.media_exit_pip(tab_id);
+    }
+
+    fn media_toggle_pip(&mut self, tab_id: u64) {
+        if self.pip_tab_id == Some(tab_id) {
+            self.media_exit_pip(tab_id);
+        } else if self.cef_osr.as_ref().is_some_and(|c| c.has_tab(tab_id)) {
+            self.media_enter_pip(tab_id);
+        } else {
+            self.engine.media_toggle_pip(tab_id);
+        }
+    }
+
+    fn toggle_pip_active(&mut self) {
         let focused = self.focused_tab_id();
         let target = if self.tab_media.get(&focused).is_some_and(|m| m.has_video) {
             Some(focused)
@@ -2089,7 +2239,7 @@ impl VaneApp {
                 .or(Some(focused))
         };
         if let Some(tid) = target {
-            self.engine.media_toggle_pip(tid);
+            self.media_toggle_pip(tid);
         }
     }
 
@@ -2733,17 +2883,19 @@ impl VaneApp {
     fn switch_to_tab(&mut self, id: u64) {
         let prev_id = self.focused_tab_id();
         if prev_id != id && self.state.auto_pip_on_switch {
-            if let Some(m) = self.tab_media.get(&prev_id) {
-                if m.playing && m.has_video && !m.in_pip {
-                    self.engine.media_enter_pip(prev_id);
-                }
+            let enter = self
+                .tab_media
+                .get(&prev_id)
+                .is_some_and(|m| m.playing && m.has_video && !m.in_pip);
+            if enter {
+                self.media_enter_pip(prev_id);
             }
         }
         if prev_id != id {
-            if let Some(m) = self.tab_media.get(&id) {
-                if m.in_pip {
-                    self.engine.media_exit_pip(id);
-                }
+            let exit = self.tab_media.get(&id).is_some_and(|m| m.in_pip)
+                || self.pip_tab_id == Some(id);
+            if exit {
+                self.media_exit_pip(id);
             }
         }
         let partner = self
@@ -2801,6 +2953,10 @@ impl VaneApp {
     }
 
     fn close_tab(&mut self, tab_id: u64) {
+        if self.pip_tab_id == Some(tab_id) {
+            self.media_exit_pip(tab_id);
+            self.pip_tab_id = None;
+        }
         self.engine.close_tab(tab_id);
         if let Some(ref mut cef) = self.cef_osr {
             cef.close_tab(tab_id);
@@ -5642,6 +5798,24 @@ impl eframe::App for VaneApp {
                     .show(ctx, |ui| {
                         self.paint_cef_osr_canvas(ui, fs_palette, ppp, fs_id, &fs_url, screen, true);
                     });
+                if let Some(pid) = self.pip_tab_id {
+                    if !self.visible_cef_tabs.contains(&pid) {
+                        let meta = self
+                            .tab_index(pid)
+                            .map(|i| (self.state.tabs[i].url.clone(), self.state.tabs[i].is_private));
+                        if let (Some((pu, pp)), Some(ref mut cef)) = (meta, self.cef_osr.as_mut()) {
+                            cef.ensure_tab(
+                        pid,
+                        &pu,
+                        pp,
+                        self.pip_size.x,
+                        self.pip_size.y,
+                        ctx.pixels_per_point().max(1.0),
+                    );
+                            self.visible_cef_tabs.push(pid);
+                        }
+                    }
+                }
                 if let Some(ref mut cef) = self.cef_osr {
                     cef.sync_visible_tabs(&self.visible_cef_tabs);
                 }
@@ -6269,9 +6443,9 @@ impl eframe::App for VaneApp {
                                         });
                                     }
                                     if mresp.secondary_clicked() {
-                                        self.engine.media_toggle_pip(mtab_id);
+                                        self.media_toggle_pip(mtab_id);
                                     } else if mresp.clicked() {
-                                        self.engine.media_toggle_play(mtab_id);
+                                        self.media_toggle_play(mtab_id);
                                     }
                                     // Vane Acoustics quick button in collapsed hover rail
                                     if self.state.enable_vane_acoustics {
@@ -7003,6 +7177,11 @@ impl eframe::App for VaneApp {
             self.render_ai_island_viewport(ctx, p, frame, focused_id);
         }
 
+        // Floating Vane Picture-in-Picture (PiP) viewport for CEF OSR video tabs
+        if self.pip_tab_id.is_some() {
+            self.render_pip_viewport(ctx, p, frame);
+        }
+
         // True Android-style Circle to Search lasso overlay
         self.render_circle_to_search_viewport(ctx, p, frame);
 
@@ -7119,6 +7298,24 @@ impl eframe::App for VaneApp {
         for (tid, last) in &self.tab_last_used {
             if last.elapsed() < Duration::from_secs(600) {
                 warm_tabs.insert(*tid);
+            }
+        }
+        if let Some(pid) = self.pip_tab_id {
+            if !self.visible_cef_tabs.contains(&pid) {
+                let meta = self
+                    .tab_index(pid)
+                    .map(|i| (self.state.tabs[i].url.clone(), self.state.tabs[i].is_private));
+                if let (Some((pu, pp)), Some(ref mut cef)) = (meta, self.cef_osr.as_mut()) {
+                    cef.ensure_tab(
+                        pid,
+                        &pu,
+                        pp,
+                        self.pip_size.x,
+                        self.pip_size.y,
+                        ctx.pixels_per_point().max(1.0),
+                    );
+                    self.visible_cef_tabs.push(pid);
+                }
             }
         }
         if let Some(ref mut cef) = self.cef_osr {
@@ -9072,7 +9269,7 @@ impl VaneApp {
             if bar_resp.clicked() && minfo.duration > 0.5 {
                 if let Some(pos) = bar_resp.interact_pointer_pos() {
                     let r = ((pos.x - bar_rect.min.x) / bar_rect.width().max(1.0)).clamp(0.0, 1.0);
-                    self.engine.media_seek(mtab_id, r as f64);
+                    self.media_seek(mtab_id, r as f64);
                 }
             }
 
@@ -9111,7 +9308,7 @@ impl VaneApp {
                 if minfo.in_pip || pip_resp.hovered() { p.accent } else { p.ink_muted },
             );
             if pip_resp.clicked() {
-                self.engine.media_toggle_pip(mtab_id);
+                self.media_toggle_pip(mtab_id);
             }
 
             let center_x = card_rect.center().x;
@@ -9122,7 +9319,7 @@ impl VaneApp {
                 if prev_resp.hovered() { p.ink } else { p.ink_muted },
             );
             if prev_resp.clicked() {
-                self.engine.media_prev(mtab_id);
+                self.media_prev(mtab_id);
             }
 
             let pp_r = egui::Rect::from_center_size(
@@ -9148,7 +9345,7 @@ impl VaneApp {
                 draw_play_icon(ui.painter(), pp_r.center(), p.accent_on);
             }
             if pp_resp.clicked() {
-                self.engine.media_toggle_play(mtab_id);
+                self.media_toggle_play(mtab_id);
             }
 
             let (next_r, next_resp) = mk_btn(center_x + 30.0, "m_next", "Next");
@@ -9158,7 +9355,7 @@ impl VaneApp {
                 if next_resp.hovered() { p.ink } else { p.ink_muted },
             );
             if next_resp.clicked() {
-                self.engine.media_next(mtab_id);
+                self.media_next(mtab_id);
             }
 
             let (vol_r, vol_resp) = mk_btn(
@@ -9179,7 +9376,7 @@ impl VaneApp {
                 },
             );
             if vol_resp.clicked() {
-                self.engine.media_toggle_mute(mtab_id);
+                self.media_toggle_mute(mtab_id);
             }
         }
 
@@ -13802,7 +13999,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.15 · VaneSDK v0.5.0 + CEF 158 OSR ({})", self.state.vengine_render_mode.short_label())),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.16 · VaneSDK v0.5.0 + CEF 158 OSR ({})", self.state.vengine_render_mode.short_label())),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -14277,6 +14474,8 @@ impl VaneApp {
             );
         }
         self.visible_cef_tabs.push(tab_id);
+        let target_px_w = (snapped_rect.width() * ppp).round().max(1.0) as usize;
+        let target_px_h = (snapped_rect.height() * ppp).round().max(1.0) as usize;
         let last_gen = self.cef_textures.get(&tab_id).map(|(_, g)| *g).unwrap_or(0);
         let update = self.cef_osr.as_ref().and_then(|c| {
             c.take_frame_update_into(tab_id, last_gen, &mut self.cef_upload_scratch)
@@ -14302,16 +14501,19 @@ impl VaneApp {
                                 && (y as usize) + (height as usize) <= th
                         });
                     if can_patch {
+                        let [tw, th] = self.cef_textures.get(&tab_id).map(|(t, _)| t.size()).unwrap_or([0, 0]);
+                        let exact_1to1 = tw.abs_diff(target_px_w) <= 2 && th.abs_diff(target_px_h) <= 2;
+                        let opts = if exact_1to1 {
+                            egui::TextureOptions::NEAREST
+                        } else {
+                            egui::TextureOptions::LINEAR
+                        };
                         let sub_img = egui::ColorImage::from_rgba_unmultiplied(
                             [width as usize, height as usize],
                             &self.cef_upload_scratch,
                         );
                         if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
-                            tex.set_partial(
-                                [x as usize, y as usize],
-                                sub_img,
-                                egui::TextureOptions::NEAREST,
-                            );
+                            tex.set_partial([x as usize, y as usize], sub_img, opts);
                             *g = generation;
                         }
                     } else if let Some((fw, fh, full_rgba, fgen)) = self
@@ -14321,12 +14523,19 @@ impl VaneApp {
                     {
                         let fexp = (fw as usize).saturating_mul(fh as usize).saturating_mul(4);
                         if fw > 0 && fh > 0 && full_rgba.len() == fexp {
+                            let exact_1to1 = (fw as usize).abs_diff(target_px_w) <= 2
+                                && (fh as usize).abs_diff(target_px_h) <= 2;
+                            let opts = if exact_1to1 {
+                                egui::TextureOptions::NEAREST
+                            } else {
+                                egui::TextureOptions::LINEAR
+                            };
                             let img = egui::ColorImage::from_rgba_unmultiplied(
                                 [fw as usize, fh as usize],
                                 &full_rgba,
                             );
                             if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
-                                tex.set(img, egui::TextureOptions::NEAREST);
+                                tex.set(img, opts);
                                 *g = fgen;
                             }
                         }
@@ -14341,18 +14550,25 @@ impl VaneApp {
                         .saturating_mul(height as usize)
                         .saturating_mul(4);
                     if width > 0 && height > 0 && self.cef_upload_scratch.len() == expected_len {
+                        let exact_1to1 = (width as usize).abs_diff(target_px_w) <= 2
+                            && (height as usize).abs_diff(target_px_h) <= 2;
+                        let opts = if exact_1to1 {
+                            egui::TextureOptions::NEAREST
+                        } else {
+                            egui::TextureOptions::LINEAR
+                        };
                         let color_img = egui::ColorImage::from_rgba_unmultiplied(
                             [width as usize, height as usize],
                             &self.cef_upload_scratch,
                         );
                         if let Some((tex, g)) = self.cef_textures.get_mut(&tab_id) {
-                            tex.set(color_img, egui::TextureOptions::NEAREST);
+                            tex.set(color_img, opts);
                             *g = generation;
                         } else {
                             let tex = ui.ctx().load_texture(
                                 format!("cef_osr_tab_{tab_id}"),
                                 color_img,
-                                egui::TextureOptions::NEAREST,
+                                opts,
                             );
                             self.cef_textures.insert(tab_id, (tex, generation));
                         }
@@ -14361,17 +14577,9 @@ impl VaneApp {
             }
         }
         if let Some((tex, _)) = self.cef_textures.get(&tab_id) {
-            let [tw, th] = tex.size();
-            let native_size = egui::vec2(tw as f32 / ppp, th as f32 / ppp);
-            if native_size.x < snapped_rect.width() - 0.5
-                || native_size.y < snapped_rect.height() - 0.5
-            {
-                ui.painter().rect_filled(snapped_rect, 0.0, p.canvas);
-            }
-            let paint_rect = egui::Rect::from_min_size(snapped_rect.min, native_size);
             ui.painter().with_clip_rect(snapped_rect).image(
                 tex.id(),
-                paint_rect,
+                snapped_rect,
                 egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
                 egui::Color32::WHITE,
             );
@@ -16200,9 +16408,9 @@ impl VaneApp {
                         self.persist();
                     }
                 }
-                "media_play" => self.engine.media_toggle_play(tab_id),
-                "media_pip" => self.engine.media_toggle_pip(tab_id),
-                "media_mute" => self.engine.media_toggle_mute(tab_id),
+                "media_play" => self.media_toggle_play(tab_id),
+                "media_pip" => self.media_toggle_pip(tab_id),
+                "media_mute" => self.media_toggle_mute(tab_id),
                 "split_unlink" => self.unlink_split_pair(tab_id),
                 "split_with" => self.activate_split_with(self.focused_tab_id(), tab_id),
                 "split_toggle" => self.toggle_split_view(),
@@ -18814,6 +19022,326 @@ impl VaneApp {
         } else if close_pop {
             self.shield_popover_open = false;
             self.shield_was_focused = false;
+        }
+    }
+
+    /// Floating AlwaysOnTop **Vane Picture-in-Picture (PiP)** window for CEF OSR video tabs.
+    fn render_pip_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+    ) {
+        let Some(pip_id) = self.pip_tab_id else {
+            return;
+        };
+        if self.tab_index(pip_id).is_none() || self.cef_osr.as_ref().is_none_or(|c| !c.has_tab(pip_id)) {
+            self.pip_tab_id = None;
+            return;
+        }
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let root_rect = ctx
+            .input(|i| i.viewport().inner_rect)
+            .unwrap_or(egui::Rect::from_min_size(egui::pos2(120.0, 80.0), egui::vec2(1200.0, 760.0)));
+        let init_w = self.pip_size.x.clamp(240.0, 960.0);
+        let init_h = self.pip_size.y.clamp(135.0, 540.0);
+        let init_pos = egui::pos2(
+            (root_rect.max.x - init_w - 24.0).max(40.0).round(),
+            (root_rect.max.y - init_h - 32.0).max(40.0).round(),
+        );
+        let minfo = self.tab_media.get(&pip_id).cloned().unwrap_or_default();
+        let tab_title = if !minfo.title.trim().is_empty() {
+            minfo.title.clone()
+        } else {
+            self.tab_index(pip_id)
+                .map(|i| self.state.tabs[i].title.clone())
+                .unwrap_or_else(|| "Vane PiP".to_string())
+        };
+        let dark = self.dark_mode();
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
+
+        // Refresh texture frame for PiP tab (even when main tab is hidden)
+        let last_gen = self.cef_textures.get(&pip_id).map(|(_, g)| *g).unwrap_or(0);
+        if let Some(upd) = self.cef_osr.as_ref().and_then(|c| {
+            c.take_frame_update_into(pip_id, last_gen, &mut self.cef_upload_scratch)
+        }) {
+            match upd {
+                CefFrameUpdate::Partial {
+                    x,
+                    y,
+                    width,
+                    height,
+                    generation,
+                } => {
+                    let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+                    let can_patch = width > 0
+                        && height > 0
+                        && self.cef_upload_scratch.len() == expected
+                        && self.cef_textures.get(&pip_id).is_some_and(|(tex, _)| {
+                            let [tw, th] = tex.size();
+                            (x as usize) + (width as usize) <= tw && (y as usize) + (height as usize) <= th
+                        });
+                    if can_patch {
+                        let sub = egui::ColorImage::from_rgba_unmultiplied(
+                            [width as usize, height as usize],
+                            &self.cef_upload_scratch,
+                        );
+                        if let Some((tex, g)) = self.cef_textures.get_mut(&pip_id) {
+                            tex.set_partial([x as usize, y as usize], sub, egui::TextureOptions::LINEAR);
+                            *g = generation;
+                        }
+                    } else if let Some((fw, fh, full_rgba, fgen)) = self
+                        .cef_osr
+                        .as_ref()
+                        .and_then(|c| c.take_frame_if_updated(pip_id, 0))
+                    {
+                        let fexp = (fw as usize).saturating_mul(fh as usize).saturating_mul(4);
+                        if fw > 0 && fh > 0 && full_rgba.len() == fexp {
+                            let img = egui::ColorImage::from_rgba_unmultiplied(
+                                [fw as usize, fh as usize],
+                                &full_rgba,
+                            );
+                            if let Some((tex, g)) = self.cef_textures.get_mut(&pip_id) {
+                                tex.set(img, egui::TextureOptions::LINEAR);
+                                *g = fgen;
+                            }
+                        }
+                    }
+                }
+                CefFrameUpdate::Full {
+                    width,
+                    height,
+                    generation,
+                } => {
+                    let expected = (width as usize).saturating_mul(height as usize).saturating_mul(4);
+                    if width > 0 && height > 0 && self.cef_upload_scratch.len() == expected {
+                        let img = egui::ColorImage::from_rgba_unmultiplied(
+                            [width as usize, height as usize],
+                            &self.cef_upload_scratch,
+                        );
+                        if let Some((tex, g)) = self.cef_textures.get_mut(&pip_id) {
+                            tex.set(img, egui::TextureOptions::LINEAR);
+                            *g = generation;
+                        } else {
+                            let tex = ctx.load_texture(
+                                format!("cef_osr_tab_{pip_id}"),
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            );
+                            self.cef_textures.insert(pip_id, (tex, generation));
+                        }
+                    }
+                }
+            }
+        }
+        let tex_id_opt = self.cef_textures.get(&pip_id).map(|(t, _)| t.id());
+
+        let mut close_pip = false;
+        let mut back_to_tab = false;
+        let mut do_play = false;
+        let mut do_prev = false;
+        let mut do_next = false;
+        let mut do_mute = false;
+        let mut seek_ratio: Option<f64> = None;
+        let mut new_size: Option<egui::Vec2> = None;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_pip_window");
+        let builder = egui::ViewportBuilder::default()
+            .with_title("Vane Picture-in-Picture")
+            .with_decorations(false)
+            .with_transparent(false)
+            .with_resizable(true)
+            .with_taskbar(false)
+            .with_window_level(egui::WindowLevel::AlwaysOnTop)
+            .with_position(init_pos)
+            .with_inner_size(egui::vec2(init_w, init_h))
+            .with_min_inner_size(egui::vec2(240.0, 135.0));
+
+        ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Picture-in-Picture", dark, border_rgb);
+            if vp_ctx.input(|i| i.key_pressed(egui::Key::Escape) || i.viewport().close_requested()) {
+                close_pip = true;
+            }
+            if let Some(ir) = vp_ctx.input(|i| i.viewport().inner_rect) {
+                if ir.width() >= 180.0 && ir.height() >= 100.0 {
+                    new_size = Some(ir.size());
+                }
+            }
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(egui::Color32::BLACK).inner_margin(0))
+                .show(vp_ctx, |ui| {
+                    let rect = ui.max_rect();
+                    if let Some(tid) = tex_id_opt {
+                        ui.painter().image(
+                            tid,
+                            rect,
+                            egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                            egui::Color32::WHITE,
+                        );
+                    }
+                    let bg_resp = ui.interact(
+                        rect,
+                        ui.id().with("pip_video_surface"),
+                        egui::Sense::click_and_drag(),
+                    );
+                    let pointer_in = vp_ctx.input(|i| i.pointer.hover_pos().is_some_and(|pos| rect.contains(pos)));
+                    if bg_resp.drag_started() {
+                        vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                    } else if bg_resp.clicked() {
+                        do_play = true;
+                    }
+                    if pointer_in {
+                        let glass = egui::Color32::from_black_alpha(168);
+                        let top_r = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), 34.0));
+                        ui.painter().rect_filled(top_r, 0.0, glass);
+                        let drag_r = egui::Rect::from_min_max(
+                            top_r.min,
+                            egui::pos2((top_r.max.x - 108.0).max(top_r.min.x), top_r.max.y),
+                        );
+                        let drag_resp = ui.interact(
+                            drag_r,
+                            ui.id().with("pip_top_drag"),
+                            egui::Sense::click_and_drag(),
+                        );
+                        if drag_resp.drag_started() {
+                            vp_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
+                        }
+                        ui.painter().text(
+                            egui::pos2(top_r.min.x + 10.0, top_r.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(&tab_title, 34),
+                            egui::FontId::proportional(11.4),
+                            egui::Color32::WHITE,
+                        );
+                        let back_r = egui::Rect::from_center_size(
+                            egui::pos2(top_r.max.x - 66.0, top_r.center().y),
+                            egui::vec2(72.0, 22.0),
+                        );
+                        let back_resp = ui
+                            .interact(back_r, ui.id().with("pip_back"), egui::Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().rect_filled(
+                            back_r,
+                            11.0,
+                            if back_resp.hovered() {
+                                p.accent
+                            } else {
+                                egui::Color32::from_white_alpha(38)
+                            },
+                        );
+                        ui.painter().text(
+                            back_r.center(),
+                            egui::Align2::CENTER_CENTER,
+                            "Back to Tab",
+                            egui::FontId::proportional(10.0),
+                            egui::Color32::WHITE,
+                        );
+                        if back_resp.clicked() {
+                            back_to_tab = true;
+                        }
+                        let close_r = egui::Rect::from_center_size(
+                            egui::pos2(top_r.max.x - 16.0, top_r.center().y),
+                            egui::vec2(22.0, 22.0),
+                        );
+                        let close_resp = ui
+                            .interact(close_r, ui.id().with("pip_close"), egui::Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        if close_resp.hovered() {
+                            ui.painter().circle_filled(close_r.center(), 10.5, egui::Color32::from_rgb(220, 38, 38));
+                        }
+                        draw_close_x(ui.painter(), close_r.center(), 4.0, egui::Color32::WHITE);
+                        if close_resp.clicked() {
+                            close_pip = true;
+                        }
+
+                        // Bottom controls bar
+                        let bot_r = egui::Rect::from_min_max(
+                            egui::pos2(rect.min.x, rect.max.y - 44.0),
+                            rect.max,
+                        );
+                        ui.painter().rect_filled(bot_r, 0.0, glass);
+                        let seek_r = egui::Rect::from_min_max(
+                            egui::pos2(bot_r.min.x + 12.0, bot_r.min.y + 6.0),
+                            egui::pos2(bot_r.max.x - 12.0, bot_r.min.y + 10.0),
+                        );
+                        let seek_resp = ui
+                            .interact(seek_r.expand2(egui::vec2(0.0, 5.0)), ui.id().with("pip_seek"), egui::Sense::click())
+                            .on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().rect_filled(seek_r, 2.0, egui::Color32::from_white_alpha(64));
+                        let ratio = if minfo.duration > 0.5 {
+                            (minfo.current_time / minfo.duration).clamp(0.0, 1.0) as f32
+                        } else {
+                            0.0
+                        };
+                        if ratio > 0.002 {
+                            let fill = egui::Rect::from_min_max(
+                                seek_r.min,
+                                egui::pos2(seek_r.min.x + seek_r.width() * ratio, seek_r.max.y),
+                            );
+                            ui.painter().rect_filled(fill, 2.0, p.accent);
+                        }
+                        if seek_resp.clicked() && minfo.duration > 0.5 {
+                            if let Some(pos) = seek_resp.interact_pointer_pos() {
+                                seek_ratio = Some(
+                                    ((pos.x - seek_r.min.x) / seek_r.width().max(1.0)).clamp(0.0, 1.0) as f64,
+                                );
+                            }
+                        }
+
+                        let cy = bot_r.max.y - 16.0;
+                        let cx = bot_r.center().x;
+                        let prev_r = egui::Rect::from_center_size(egui::pos2(cx - 38.0, cy), egui::vec2(26.0, 24.0));
+                        let prev_resp = ui.interact(prev_r, ui.id().with("pip_prev"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        draw_prev_track_icon(ui.painter(), prev_r.center(), egui::Color32::WHITE);
+                        if prev_resp.clicked() { do_prev = true; }
+
+                        let pp_r = egui::Rect::from_center_size(egui::pos2(cx, cy), egui::vec2(28.0, 28.0));
+                        let pp_resp = ui.interact(pp_r, ui.id().with("pip_pp"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        ui.painter().circle_filled(pp_r.center(), 13.5, if pp_resp.hovered() { lerp_color(p.accent, egui::Color32::WHITE, 0.16) } else { p.accent });
+                        if minfo.playing {
+                            draw_pause_icon(ui.painter(), pp_r.center(), p.accent_on);
+                        } else {
+                            draw_play_icon(ui.painter(), pp_r.center(), p.accent_on);
+                        }
+                        if pp_resp.clicked() { do_play = true; }
+
+                        let next_r = egui::Rect::from_center_size(egui::pos2(cx + 38.0, cy), egui::vec2(26.0, 24.0));
+                        let next_resp = ui.interact(next_r, ui.id().with("pip_next"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        draw_next_track_icon(ui.painter(), next_r.center(), egui::Color32::WHITE);
+                        if next_resp.clicked() { do_next = true; }
+
+                        let mute_r = egui::Rect::from_center_size(egui::pos2(bot_r.max.x - 22.0, cy), egui::vec2(26.0, 24.0));
+                        let mute_resp = ui.interact(mute_r, ui.id().with("pip_mute"), egui::Sense::click()).on_hover_cursor(egui::CursorIcon::PointingHand);
+                        draw_volume_icon(ui.painter(), mute_r.center(), minfo.muted, if minfo.muted { egui::Color32::from_rgb(248, 113, 113) } else { egui::Color32::WHITE });
+                        if mute_resp.clicked() { do_mute = true; }
+                    }
+                    let _ = ppp;
+                });
+        });
+
+        if let Some(sz) = new_size {
+            self.pip_size = sz;
+        }
+        if let Some(r) = seek_ratio {
+            self.media_seek(pip_id, r);
+        }
+        if do_play {
+            self.media_toggle_play(pip_id);
+        }
+        if do_prev {
+            self.media_prev(pip_id);
+        }
+        if do_next {
+            self.media_next(pip_id);
+        }
+        if do_mute {
+            self.media_toggle_mute(pip_id);
+        }
+        if back_to_tab {
+            self.media_exit_pip(pip_id);
+            self.switch_to_tab(pip_id);
+        } else if close_pip {
+            self.media_exit_pip(pip_id);
         }
     }
 }

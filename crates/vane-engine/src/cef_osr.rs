@@ -148,6 +148,75 @@ fn build_cosmetic_inject_js(css: &str) -> String {
     )
 }
 
+const VANE_MEDIA_OBSERVER_JS: &str = r#"(function(){
+  if (window.__vaneMediaObsV1) return;
+  window.__vaneMediaObsV1 = true;
+  function pickEl() {
+    var vids = Array.prototype.slice.call(document.querySelectorAll("video"));
+    for (var i = 0; i < vids.length; i++) {
+      if (!vids[i].paused && !vids[i].ended && vids[i].readyState > 0) return { el: vids[i], isVideo: true };
+    }
+    var best = null, bestArea = 0;
+    for (var j = 0; j < vids.length; j++) {
+      var r = vids[j].getBoundingClientRect();
+      var area = r.width * r.height;
+      if (area > bestArea) { bestArea = area; best = vids[j]; }
+    }
+    if (best) return { el: best, isVideo: true };
+    var auds = Array.prototype.slice.call(document.querySelectorAll("audio"));
+    for (var k = 0; k < auds.length; k++) {
+      if (!auds[k].paused && !auds[k].ended) return { el: auds[k], isVideo: false };
+    }
+    if (auds.length > 0) return { el: auds[0], isVideo: false };
+    return null;
+  }
+  function report() {
+    try {
+      var p = pickEl();
+      if (!p) return;
+      var el = p.el;
+      var title = document.title || "";
+      var artist = location.hostname.replace(/^www\./, "");
+      if (navigator.mediaSession && navigator.mediaSession.metadata) {
+        if (navigator.mediaSession.metadata.title) title = navigator.mediaSession.metadata.title;
+        if (navigator.mediaSession.metadata.artist) artist = navigator.mediaSession.metadata.artist;
+      }
+      var dur = (isFinite(el.duration) && el.duration > 0) ? el.duration : 0;
+      var cur = (isFinite(el.currentTime) && el.currentTime >= 0) ? el.currentTime : 0;
+      console.log("__VANE_MEDIA__:" + JSON.stringify({
+        playing: !el.paused && !el.ended,
+        has_video: p.isVideo && el.readyState >= 0,
+        muted: !!el.muted || el.volume === 0,
+        current_time: cur,
+        duration: dur,
+        title: title,
+        artist: artist
+      }));
+    } catch (_) {}
+  }
+  var bound = new WeakSet();
+  function attach() {
+    try {
+      var els = document.querySelectorAll("video, audio");
+      for (var i = 0; i < els.length; i++) {
+        var el = els[i];
+        if (bound.has(el)) continue;
+        bound.add(el);
+        ["play", "pause", "ended", "volumechange", "loadedmetadata", "durationchange"].forEach(function(ev) {
+          el.addEventListener(ev, report, { passive: true });
+        });
+      }
+    } catch (_) {}
+  }
+  attach();
+  report();
+  setInterval(function() {
+    attach();
+    var p = pickEl();
+    if (p && !p.el.paused && !p.el.ended) report();
+  }, 1000);
+})();"#;
+
 /// Validates and filters unpacked Chrome extension folders containing valid `manifest.json`.
 pub fn collect_valid_extension_dirs(dirs: &[PathBuf]) -> Vec<PathBuf> {
     let mut out = Vec::new();
@@ -322,6 +391,16 @@ pub enum CefEvent {
     },
     OpenNewTab { url: String },
     MediaState { tab_id: u64, playing: bool },
+    MediaMeta {
+        tab_id: u64,
+        playing: bool,
+        has_video: bool,
+        muted: bool,
+        current_time: f64,
+        duration: f64,
+        title: String,
+        artist: String,
+    },
     FullscreenChanged { tab_id: u64, fullscreen: bool },
     ContextMenu {
         tab_id: u64,
@@ -730,47 +809,52 @@ wrap_render_handler! {
             width: ::std::os::raw::c_int,
             height: ::std::os::raw::c_int,
         ) {
-            if buffer.is_null() || width <= 0 || height <= 0 {
+            if self.state.closed.load(Ordering::Acquire) {
                 return;
             }
-            let w = width as u32;
-            let h = height as u32;
-            let len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
-            let src = unsafe { std::slice::from_raw_parts(buffer, len) };
-            if let Ok(mut fb) = self.state.frame.lock() {
-                if type_ == PaintElementType::VIEW {
-                    let same_size = fb.width == w && fb.height == h && fb.rgba.len() == len;
-                    let partial_box = if same_size && !fb.popup_shown && !fb.full_dirty {
-                        dirty_rects
-                            .and_then(|rs| union_dirty_rects(rs, w, h))
-                            .filter(|&(_, _, dw, dh)| {
-                                (dw as u64) * (dh as u64) * 100 <= (w as u64) * (h as u64) * 55
-                            })
-                    } else {
-                        None
-                    };
-                    if let Some((rx, ry, rw, rh)) = partial_box {
-                        copy_bgra_subrect_to_rgba(src, w, rx, ry, rw, rh, &mut fb.rgba);
-                        fb.mark_dirty(rx, ry, rw, rh);
-                    } else {
-                        fb.width = w;
-                        fb.height = h;
-                        copy_bgra_to_rgba(src, &mut fb.rgba);
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if buffer.is_null() || width <= 0 || height <= 0 {
+                    return;
+                }
+                let w = width as u32;
+                let h = height as u32;
+                let len = (w as usize).saturating_mul(h as usize).saturating_mul(4);
+                let src = unsafe { std::slice::from_raw_parts(buffer, len) };
+                if let Ok(mut fb) = self.state.frame.lock() {
+                    if type_ == PaintElementType::VIEW {
+                        let same_size = fb.width == w && fb.height == h && fb.rgba.len() == len;
+                        let partial_box = if same_size && !fb.popup_shown && !fb.full_dirty {
+                            dirty_rects
+                                .and_then(|rs| union_dirty_rects(rs, w, h))
+                                .filter(|&(_, _, dw, dh)| {
+                                    (dw as u64) * (dh as u64) * 100 <= (w as u64) * (h as u64) * 55
+                                })
+                        } else {
+                            None
+                        };
+                        if let Some((rx, ry, rw, rh)) = partial_box {
+                            copy_bgra_subrect_to_rgba(src, w, rx, ry, rw, rh, &mut fb.rgba);
+                            fb.mark_dirty(rx, ry, rw, rh);
+                        } else {
+                            fb.width = w;
+                            fb.height = h;
+                            copy_bgra_to_rgba(src, &mut fb.rgba);
+                            fb.composite_popup();
+                            fb.full_dirty = true;
+                            fb.dirty_box = None;
+                        }
+                    } else if type_ == PaintElementType::POPUP {
+                        fb.popup_width = w;
+                        fb.popup_height = h;
+                        copy_bgra_to_rgba(src, &mut fb.popup_rgba);
                         fb.composite_popup();
                         fb.full_dirty = true;
                         fb.dirty_box = None;
                     }
-                } else if type_ == PaintElementType::POPUP {
-                    fb.popup_width = w;
-                    fb.popup_height = h;
-                    copy_bgra_to_rgba(src, &mut fb.popup_rgba);
-                    fb.composite_popup();
-                    fb.full_dirty = true;
-                    fb.dirty_box = None;
+                    fb.generation = fb.generation.wrapping_add(1);
                 }
-                fb.generation = fb.generation.wrapping_add(1);
-            }
-            (self.state.repaint_cb)();
+                (self.state.repaint_cb)();
+            }));
         }
     }
 }
@@ -788,6 +872,9 @@ wrap_resource_request_handler! {
             request: Option<&mut Request>,
             _callback: Option<&mut Callback>,
         ) -> ReturnValue {
+            if self.state.closed.load(Ordering::Acquire) {
+                return ReturnValue::CANCEL;
+            }
             let is_main = frame.is_some_and(|f| f.is_main() != 0);
             catch_unwind(AssertUnwindSafe(|| {
                 let Some(req) = request else {
@@ -963,6 +1050,9 @@ wrap_audio_handler! {
             frames: ::std::os::raw::c_int,
             _pts: i64,
         ) {
+            if self.state.closed.load(Ordering::Acquire) {
+                return;
+            }
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 if data.is_null() || frames <= 0 || frames > 65_536 {
                     return;
@@ -1078,31 +1168,33 @@ wrap_display_handler! {
             _browser: Option<&mut Browser>,
             icon_urls: Option<&mut CefStringList>,
         ) {
-            let mut urls = Vec::new();
-            if let Some(list) = icon_urls {
-                let raw: *mut cef::sys::_cef_string_list_t = list.into();
-                if !raw.is_null() {
-                    let count = unsafe { cef::sys::cef_string_list_size(raw) };
-                    for i in 0..count {
-                        let mut item = unsafe { std::mem::zeroed() };
-                        if unsafe { cef::sys::cef_string_list_value(raw, i, &mut item) } != 0 {
-                            let s = CefString::from(&item as *const _).to_string();
-                            unsafe {
-                                cef::sys::cef_string_utf16_clear(&mut item);
-                            }
-                            if !s.is_empty() {
-                                urls.push(s);
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                let mut urls = Vec::new();
+                if let Some(list) = icon_urls {
+                    let raw: *mut cef::sys::_cef_string_list_t = list.into();
+                    if !raw.is_null() {
+                        let count = unsafe { cef::sys::cef_string_list_size(raw) };
+                        for i in 0..count {
+                            let mut item = unsafe { std::mem::zeroed() };
+                            if unsafe { cef::sys::cef_string_list_value(raw, i, &mut item) } != 0 {
+                                let s = CefString::from(&item as *const _).to_string();
+                                unsafe {
+                                    cef::sys::cef_string_utf16_clear(&mut item);
+                                }
+                                if !s.is_empty() {
+                                    urls.push(s);
+                                }
                             }
                         }
                     }
                 }
-            }
-            if !urls.is_empty() {
-                let _ = self.state.events_tx.send(CefEvent::FaviconChanged {
-                    tab_id: self.state.tab_id,
-                    urls,
-                });
-            }
+                if !urls.is_empty() {
+                    let _ = self.state.events_tx.send(CefEvent::FaviconChanged {
+                        tab_id: self.state.tab_id,
+                        urls,
+                    });
+                }
+            }));
         }
 
         fn on_cursor_change(
@@ -1135,54 +1227,84 @@ wrap_display_handler! {
             source: Option<&CefString>,
             line: ::std::os::raw::c_int,
         ) -> ::std::os::raw::c_int {
-            let msg = message.map(|m| m.to_string()).unwrap_or_default();
-            if let Some(sel) = msg.strip_prefix("__VANE_PICK__:") {
-                let cleaned = sel.trim().to_string();
-                if !cleaned.is_empty() {
-                    let _ = self.state.events_tx.send(CefEvent::ElementPicked {
-                        tab_id: self.state.tab_id,
-                        selector: cleaned,
-                    });
-                    (self.state.repaint_cb)();
+            catch_unwind(AssertUnwindSafe(|| {
+                let msg = message.map(|m| m.to_string()).unwrap_or_default();
+                if let Some(sel) = msg.strip_prefix("__VANE_PICK__:") {
+                    let cleaned = sel.trim().to_string();
+                    if !cleaned.is_empty() {
+                        let _ = self.state.events_tx.send(CefEvent::ElementPicked {
+                            tab_id: self.state.tab_id,
+                            selector: cleaned,
+                        });
+                        (self.state.repaint_cb)();
+                    }
+                    return 1;
                 }
-                return 1;
-            }
-            if let Some(rule) = msg.strip_prefix("__VANE_SHIELD_YT__:") {
-                let cleaned = rule.trim().to_string();
-                if !cleaned.is_empty() {
-                    let page_url = self
-                        .state
-                        .page_url
-                        .lock()
-                        .map(|g| g.clone())
-                        .unwrap_or_default();
-                    let _ = self.state.events_tx.send(CefEvent::Blocked {
-                        tab_id: self.state.tab_id,
-                        site_host: "youtube.com".to_string(),
-                        url: page_url,
-                        host: "youtube.com".to_string(),
-                        rule: cleaned,
-                        category: ShieldCategory::Ads,
-                    });
-                    (self.state.repaint_cb)();
+                if let Some(rule) = msg.strip_prefix("__VANE_SHIELD_YT__:") {
+                    let cleaned = rule.trim().to_string();
+                    if !cleaned.is_empty() {
+                        let page_url = self
+                            .state
+                            .page_url
+                            .lock()
+                            .map(|g| g.clone())
+                            .unwrap_or_default();
+                        let _ = self.state.events_tx.send(CefEvent::Blocked {
+                            tab_id: self.state.tab_id,
+                            site_host: "youtube.com".to_string(),
+                            url: page_url,
+                            host: "youtube.com".to_string(),
+                            rule: cleaned,
+                            category: ShieldCategory::Ads,
+                        });
+                        (self.state.repaint_cb)();
+                    }
+                    return 1;
                 }
-                return 1;
-            }
-            let lvl = if level == LogSeverity::WARNING {
-                "warn"
-            } else if level == LogSeverity::ERROR {
-                "error"
-            } else {
-                "log"
-            };
-            let _ = self.state.events_tx.send(CefEvent::ConsoleMessage {
-                tab_id: self.state.tab_id,
-                level: lvl.to_string(),
-                message: msg,
-                source: source.map(|s| s.to_string()).unwrap_or_default(),
-                line,
-            });
-            0
+                if let Some(json_str) = msg.strip_prefix("__VANE_MEDIA__:") {
+                    if let Ok(v) = serde_json::from_str::<serde_json::Value>(json_str.trim()) {
+                        let _ = self.state.events_tx.send(CefEvent::MediaMeta {
+                            tab_id: self.state.tab_id,
+                            playing: v.get("playing").and_then(|x| x.as_bool()).unwrap_or(false),
+                            has_video: v.get("has_video").and_then(|x| x.as_bool()).unwrap_or(false),
+                            muted: v.get("muted").and_then(|x| x.as_bool()).unwrap_or(false),
+                            current_time: v
+                                .get("current_time")
+                                .and_then(|x| x.as_f64())
+                                .unwrap_or(0.0),
+                            duration: v.get("duration").and_then(|x| x.as_f64()).unwrap_or(0.0),
+                            title: v
+                                .get("title")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            artist: v
+                                .get("artist")
+                                .and_then(|x| x.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                        });
+                        (self.state.repaint_cb)();
+                    }
+                    return 1;
+                }
+                let lvl = if level == LogSeverity::WARNING {
+                    "warn"
+                } else if level == LogSeverity::ERROR {
+                    "error"
+                } else {
+                    "log"
+                };
+                let _ = self.state.events_tx.send(CefEvent::ConsoleMessage {
+                    tab_id: self.state.tab_id,
+                    level: lvl.to_string(),
+                    message: msg,
+                    source: source.map(|s| s.to_string()).unwrap_or_default(),
+                    line,
+                });
+                0
+            }))
+            .unwrap_or(0)
         }
     }
 }
@@ -1215,6 +1337,9 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _http_status_code: ::std::os::raw::c_int,
         ) {
+            if self.state.closed.load(Ordering::Acquire) {
+                return;
+            }
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 let Some(f) = frame else {
                     return;
@@ -1239,6 +1364,7 @@ wrap_load_handler! {
                         f.execute_java_script(Some(&CefString::from(yt_js.as_str())), Some(&empty), 0);
                     }
                 }
+                f.execute_java_script(Some(&CefString::from(VANE_MEDIA_OBSERVER_JS)), Some(&empty), 0);
                 if self.state.is_private {
                     let region = self
                         .state
@@ -1259,6 +1385,9 @@ wrap_load_handler! {
             frame: Option<&mut Frame>,
             _transition_type: TransitionType,
         ) {
+            if self.state.closed.load(Ordering::Acquire) {
+                return;
+            }
             let _ = catch_unwind(AssertUnwindSafe(|| {
                 let Some(f) = frame else {
                     return;
@@ -1325,59 +1454,71 @@ wrap_life_span_handler! {
             _extra_info: Option<&mut Option<DictionaryValue>>,
             _no_javascript_access: Option<&mut ::std::os::raw::c_int>,
         ) -> ::std::os::raw::c_int {
-            let url = target_url.map(|u| u.to_string()).unwrap_or_default();
-            let page_url = self
-                .state
-                .page_url
-                .lock()
-                .map(|g| g.clone())
-                .unwrap_or_default();
-            let site_host = extract_host(&page_url).unwrap_or_default();
-            let block_popups = self.state.block_popups.load(Ordering::Relaxed);
-            if block_popups {
-                if let Ok(shield) = self.state.shield.read() {
-                    if let Some(decision) = shield.evaluate_popup(&url, &page_url) {
-                        let _ = self.state.events_tx.send(CefEvent::Blocked {
-                            tab_id: self.state.tab_id,
-                            site_host,
-                            url,
-                            host: decision.matched_host,
-                            rule: decision.rule,
-                            category: decision.category,
-                        });
-                        return 1;
+            catch_unwind(AssertUnwindSafe(|| {
+                let url = target_url.map(|u| u.to_string()).unwrap_or_default();
+                let page_url = self
+                    .state
+                    .page_url
+                    .lock()
+                    .map(|g| g.clone())
+                    .unwrap_or_default();
+                let site_host = extract_host(&page_url).unwrap_or_default();
+                let block_popups = self.state.block_popups.load(Ordering::Relaxed);
+                if block_popups {
+                    if let Ok(shield) = self.state.shield.read() {
+                        if let Some(decision) = shield.evaluate_popup(&url, &page_url) {
+                            let _ = self.state.events_tx.send(CefEvent::Blocked {
+                                tab_id: self.state.tab_id,
+                                site_host,
+                                url,
+                                host: decision.matched_host,
+                                rule: decision.rule,
+                                category: decision.category,
+                            });
+                            return 1;
+                        }
                     }
                 }
-            }
-            if user_gesture == 0 && block_popups {
-                let _ = self.state.events_tx.send(CefEvent::Blocked {
-                    tab_id: self.state.tab_id,
-                    site_host,
-                    url,
-                    host: "popup".to_string(),
-                    rule: "ad-popup-blocked".to_string(),
-                    category: ShieldCategory::Popups,
-                });
-                return 1;
-            }
-            if !url.is_empty() && !url.starts_with("about:blank") {
-                let _ = self.state.events_tx.send(CefEvent::OpenNewTab { url });
-                (self.state.repaint_cb)();
-            }
-            1 // Always route popups into Vane tabs instead of spawning orphan OS windows.
+                if user_gesture == 0 && block_popups {
+                    let _ = self.state.events_tx.send(CefEvent::Blocked {
+                        tab_id: self.state.tab_id,
+                        site_host,
+                        url,
+                        host: "popup".to_string(),
+                        rule: "ad-popup-blocked".to_string(),
+                        category: ShieldCategory::Popups,
+                    });
+                    return 1;
+                }
+                if !url.is_empty() && !url.starts_with("about:blank") {
+                    let _ = self.state.events_tx.send(CefEvent::OpenNewTab { url });
+                    (self.state.repaint_cb)();
+                }
+                1 // Always route popups into Vane tabs instead of spawning orphan OS windows.
+            }))
+            .unwrap_or(1)
         }
 
         fn on_after_created(&self, browser: Option<&mut Browser>) {
-            if let Some(b) = browser {
-                if let Ok(mut slot) = self.state.browser.lock() {
-                    *slot = Some(SendBrowser(b.clone()));
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if let Some(b) = browser {
+                    if let Ok(mut slot) = self.state.browser.lock() {
+                        *slot = Some(SendBrowser(b.clone()));
+                    }
+                    let b_arc = Arc::clone(&self.state.browser);
+                    run_on_cef_ui(move || {
+                        if let Ok(g) = b_arc.lock() {
+                            if let Some(ref sb) = *g {
+                                if let Some(h) = sb.0.host() {
+                                    h.notify_screen_info_changed();
+                                    h.was_resized();
+                                    h.invalidate(PaintElementType::VIEW);
+                                }
+                            }
+                        }
+                    });
                 }
-                if let Some(h) = b.host() {
-                    h.notify_screen_info_changed();
-                    h.was_resized();
-                    h.invalidate(PaintElementType::VIEW);
-                }
-            }
+            }));
         }
 
         fn on_before_close(&self, _browser: Option<&mut Browser>) {
@@ -1405,22 +1546,24 @@ wrap_context_menu_handler! {
             params: Option<&mut ContextMenuParams>,
             model: Option<&mut MenuModel>,
         ) {
-            if let Some(m) = model {
-                m.clear();
-            }
-            if let Some(p) = params {
-                let _ = self.state.events_tx.send(CefEvent::ContextMenu {
-                    tab_id: self.state.tab_id,
-                    x: p.xcoord(),
-                    y: p.ycoord(),
-                    link_url: CefString::from(&p.link_url()).to_string(),
-                    src_url: CefString::from(&p.source_url()).to_string(),
-                    selection_text: CefString::from(&p.selection_text()).to_string(),
-                    is_editable: p.is_editable() != 0,
-                    page_url: CefString::from(&p.page_url()).to_string(),
-                });
-                (self.state.repaint_cb)();
-            }
+            let _ = catch_unwind(AssertUnwindSafe(|| {
+                if let Some(m) = model {
+                    m.clear();
+                }
+                if let Some(p) = params {
+                    let _ = self.state.events_tx.send(CefEvent::ContextMenu {
+                        tab_id: self.state.tab_id,
+                        x: p.xcoord(),
+                        y: p.ycoord(),
+                        link_url: CefString::from(&p.link_url()).to_string(),
+                        src_url: CefString::from(&p.source_url()).to_string(),
+                        selection_text: CefString::from(&p.selection_text()).to_string(),
+                        is_editable: p.is_editable() != 0,
+                        page_url: CefString::from(&p.page_url()).to_string(),
+                    });
+                    (self.state.repaint_cb)();
+                }
+            }));
         }
     }
 }
@@ -1614,25 +1757,31 @@ fn init_cef_once(
 }
 
 fn apply_proxy_to_context(ctx: &RequestContext, proxy_url: &str) {
-    let trimmed = proxy_url.trim();
-    let Some(dict) = dictionary_value_create() else {
-        return;
-    };
-    if trimmed.is_empty() {
-        let _ = dict.set_string(Some(&CefString::from("mode")), Some(&CefString::from("direct")));
-    } else {
-        let _ = dict.set_string(
-            Some(&CefString::from("mode")),
-            Some(&CefString::from("fixed_servers")),
-        );
-        let _ = dict.set_string(Some(&CefString::from("server")), Some(&CefString::from(trimmed)));
-    }
-    if let Some(mut val) = value_create() {
-        let mut d = dict;
-        let _ = val.set_dictionary(Some(&mut d));
-        let mut err = CefString::default();
-        let _ = ctx.set_preference(Some(&CefString::from("proxy")), Some(&mut val), Some(&mut err));
-    }
+    let _ = catch_unwind(AssertUnwindSafe(|| {
+        let proxy_key = CefString::from("proxy");
+        if ctx.can_set_preference(Some(&proxy_key)) == 0 {
+            return;
+        }
+        let trimmed = proxy_url.trim();
+        let Some(dict) = dictionary_value_create() else {
+            return;
+        };
+        if trimmed.is_empty() {
+            let _ = dict.set_string(Some(&CefString::from("mode")), Some(&CefString::from("direct")));
+        } else {
+            let _ = dict.set_string(
+                Some(&CefString::from("mode")),
+                Some(&CefString::from("fixed_servers")),
+            );
+            let _ = dict.set_string(Some(&CefString::from("server")), Some(&CefString::from(trimmed)));
+        }
+        if let Some(mut val) = value_create() {
+            let mut d = dict;
+            let _ = val.set_dictionary(Some(&mut d));
+            let mut err = CefString::default();
+            let _ = ctx.set_preference(Some(&proxy_key), Some(&mut val), Some(&mut err));
+        }
+    }));
 }
 
 // ---------- Public Manager API ----------
@@ -1772,7 +1921,12 @@ impl CefOsrManager {
                     changed = true;
                 }
             }
+            let was_hidden = entry.hidden;
+            if entry.hidden {
+                entry.hidden = false;
+            }
             let size_mismatch = !changed
+                && !was_hidden
                 && entry.last_resync.elapsed() >= Duration::from_millis(350)
                 && entry.state.frame.lock().is_ok_and(|fb| {
                     fb.width > 0
@@ -1780,31 +1934,21 @@ impl CefOsrManager {
                         && ((fb.width as f32 - (lw as f32 * dpr)).abs() > 2.5
                             || (fb.height as f32 - (lh as f32 * dpr)).abs() > 2.5)
                 });
-            if changed || size_mismatch {
+            if was_hidden || changed || size_mismatch {
                 entry.last_resync = Instant::now();
                 let b_arc = Arc::clone(&entry.state.browser);
                 run_on_cef_ui(move || {
                     if let Ok(g) = b_arc.lock() {
                         if let Some(ref sb) = *g {
                             if let Some(h) = sb.0.host() {
+                                if was_hidden {
+                                    h.was_hidden(0);
+                                }
                                 h.notify_screen_info_changed();
                                 h.was_resized();
-                                if size_mismatch {
+                                if was_hidden || size_mismatch {
                                     h.invalidate(PaintElementType::VIEW);
                                 }
-                            }
-                        }
-                    }
-                });
-            }
-            if entry.hidden {
-                entry.hidden = false;
-                let b_arc = Arc::clone(&entry.state.browser);
-                run_on_cef_ui(move || {
-                    if let Ok(g) = b_arc.lock() {
-                        if let Some(ref sb) = *g {
-                            if let Some(h) = sb.0.host() {
-                                h.was_hidden(0);
                             }
                         }
                     }
@@ -1864,6 +2008,7 @@ impl CefOsrManager {
                 Arc::new(Mutex::new(2)),
                 Arc::new(Mutex::new(Vec::with_capacity(2048))),
             );
+            let mut deferred_proxy: Option<(SendRequestContext, String)> = None;
             let mut req_ctx = if priv_flag {
                 let mut slot = priv_slot.lock().ok();
                 let existing = slot
@@ -1880,7 +2025,9 @@ impl CefOsrManager {
                     };
                     let created = request_context_create_context(Some(&rcs), None);
                     if let Some(ref c) = created {
-                        apply_proxy_to_context(c, &veil_proxy);
+                        if !veil_proxy.trim().is_empty() {
+                            deferred_proxy = Some((SendRequestContext(c.clone()), veil_proxy.clone()));
+                        }
                         if let Some(ref mut g) = slot {
                             **g = Some(SendRequestContext(c.clone()));
                         }
@@ -1899,6 +2046,11 @@ impl CefOsrManager {
                 None,
                 req_ctx.as_mut(),
             );
+            if let Some((ctx_wrap, proxy_val)) = deferred_proxy {
+                run_on_cef_ui(move || {
+                    apply_proxy_to_context(&ctx_wrap.0, &proxy_val);
+                });
+            }
         });
 
         self.tabs.insert(
@@ -2104,6 +2256,7 @@ impl CefOsrManager {
 
     pub fn close_tab(&mut self, tab_id: u64) {
         if let Some(entry) = self.tabs.remove(&tab_id) {
+            entry.state.closed.store(true, Ordering::Release);
             let b_arc = Arc::clone(&entry.state.browser);
             run_on_cef_ui(move || {
                 if let Ok(g) = b_arc.lock() {
@@ -2114,6 +2267,58 @@ impl CefOsrManager {
                     }
                 }
             });
+        }
+    }
+
+    pub fn media_toggle_play(&self, tab_id: u64) {
+        self.exec_js(
+            tab_id,
+            "(function(){var v=document.querySelector('video.html5-main-video')||document.querySelector('video')||document.querySelector('audio');if(v){if(v.paused){v.play().catch(function(){});}else{v.pause();}}})();",
+        );
+    }
+
+    pub fn media_toggle_mute(&self, tab_id: u64) {
+        self.exec_js(
+            tab_id,
+            "(function(){var v=document.querySelector('video.html5-main-video')||document.querySelector('video')||document.querySelector('audio');if(v){v.muted=!v.muted;}})();",
+        );
+    }
+
+    pub fn media_next(&self, tab_id: u64) {
+        self.exec_js(
+            tab_id,
+            "(function(){var b=document.querySelector('.ytp-next-button, [aria-label*=\"Next\" i], [data-testid=\"control-button-skip-forward\"]');if(b){b.click();return;}var v=document.querySelector('video');if(v&&isFinite(v.duration)){v.currentTime=Math.min(v.duration,v.currentTime+10);}})();",
+        );
+    }
+
+    pub fn media_prev(&self, tab_id: u64) {
+        self.exec_js(
+            tab_id,
+            "(function(){var b=document.querySelector('.ytp-prev-button, [aria-label*=\"Previous\" i], [data-testid=\"control-button-skip-back\"]');if(b){b.click();return;}var v=document.querySelector('video');if(v){v.currentTime=Math.max(0,v.currentTime-10);}})();",
+        );
+    }
+
+    pub fn media_seek(&self, tab_id: u64, ratio: f64) {
+        let r = ratio.clamp(0.0, 1.0);
+        self.exec_js(
+            tab_id,
+            &format!(
+                "(function(){{var v=document.querySelector('video.html5-main-video')||document.querySelector('video')||document.querySelector('audio');if(v&&isFinite(v.duration)&&v.duration>0){{v.currentTime=v.duration*{r:.6};}}}})();"
+            ),
+        );
+    }
+
+    pub fn media_set_pip_layout(&self, tab_id: u64, active: bool) {
+        if active {
+            self.exec_js(
+                tab_id,
+                "(function(){var id='__vane_pip_style__';var s=document.getElementById(id);if(!s){s=document.createElement('style');s.id=id;s.textContent='html,body{overflow:hidden!important;background:#000!important;}video.html5-main-video,video:not([hidden]){position:fixed!important;inset:0!important;width:100vw!important;height:100vh!important;max-width:none!important;max-height:none!important;object-fit:contain!important;background:#000!important;z-index:2147483647!important;}.ytp-chrome-top,.ytp-chrome-bottom,.ytp-gradient-top,.ytp-gradient-bottom{display:none!important;}';(document.head||document.documentElement).appendChild(s);}})();",
+            );
+        } else {
+            self.exec_js(
+                tab_id,
+                "(function(){var s=document.getElementById('__vane_pip_style__');if(s)s.remove();if(document.documentElement)document.documentElement.style.overflow='';if(document.body)document.body.style.overflow='';})();",
+            );
         }
     }
 
@@ -2278,7 +2483,7 @@ impl CefOsrManager {
         for tid in tab_ids {
             self.close_tab(tid);
         }
-        let deadline = Instant::now() + Duration::from_millis(800);
+        let deadline = Instant::now() + Duration::from_millis(1500);
         while Instant::now() < deadline {
             if closed_flags.iter().all(|f| f.load(Ordering::Acquire)) {
                 break;
@@ -2290,6 +2495,12 @@ impl CefOsrManager {
         if let Ok(mut g) = self.private_ctx.lock() {
             *g = None;
         }
+        // Flush any queued UI-thread tasks with a barrier before tearing down CEF.
+        let (tx, rx) = mpsc::sync_channel::<()>(1);
+        run_on_cef_ui(move || {
+            let _ = tx.send(());
+        });
+        let _ = rx.recv_timeout(Duration::from_millis(500));
         let _ = self.next_shutdown_guard.fetch_add(1, Ordering::Relaxed);
         shutdown();
     }

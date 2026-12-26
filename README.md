@@ -2,6 +2,12 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.16)
+
+- **`libcef.dll` Crash Fix & Clean Shutdown:** Fixes `0xc0000005` access violations by guarding `apply_proxy_to_context` with `can_set_preference("proxy")` + deferred execution, making `on_after_created` resize async, guarding callbacks against `closed` tabs, wrapping remaining CEF handlers in `catch_unwind`, and running a UI-thread barrier flush before `cef::shutdown()`.
+- **Full-Bleed Crisp OSR Canvas:** Fixes the right/bottom white strip when unhiding tabs (`was_hidden(0)` before `notify_screen_info_changed()`/`was_resized()`/`invalidate()`), always renders full-bleed across `snapped_rect`, and switches dynamically between `NEAREST` (1:1 crisp) and `LINEAR` (smooth during resize).
+- **Working Media Controls & Floating Vane PiP:** Adds `VANE_MEDIA_OBSERVER_JS` live telemetry, native CEF play/pause/mute/prev/next/seek transport controls across the sidebar card, collapsed rail, and tab menu, plus a floating AlwaysOnTop **Vane Picture-in-Picture** viewport supporting `auto_pip_on_switch`.
+
 ## Highlights (v1.6.15)
 
 - **Crisp 1:1 DPI-Native `vEngine` OSR:** Embedded Windows `PerMonitorV2` DPI manifests in both `Vane.exe` and `vEngineWorker.exe`, immediate DPR/resize resync on tab creation and mismatch, physical-pixel rect snapping, `TextureOptions::NEAREST`, and clipped native-size blitting eliminate bilinear softening and stretch blur.

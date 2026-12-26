@@ -2,6 +2,11 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.16` (`VaneSDK v0.5.0`)** fixes:
+- **`libcef.dll` `0xc0000005` Crash Protection:** Guards `apply_proxy_to_context` with `can_set_preference("proxy")` + deferred UI-thread execution, posts `on_after_created` resize asynchronously, checks `closed` flags across CEF callbacks, wraps remaining callbacks in `catch_unwind`, and flushes queued UI tasks with a sync barrier before `cef::shutdown()`.
+- **Full-Bleed Sharp OSR Canvas:** Orders `was_hidden(0)` **before** `notify_screen_info_changed()` / `was_resized()` / `invalidate()` when unhiding tabs, always fills `snapped_rect` with zero white strips, and uses `NEAREST` when 1:1 pixel-matched and `LINEAR` during resize.
+- **Native CEF Media Controls & Floating Vane PiP:** Injects `VANE_MEDIA_OBSERVER_JS` (`__VANE_MEDIA__:` live metadata/time/mute sync), adds `media_toggle_play` / `media_toggle_mute` / `media_next` / `media_prev` / `media_seek` / `media_set_pip_layout` on `CefOsrManager`, and renders a floating AlwaysOnTop draggable/resizable **Vane Picture-in-Picture** viewport (with `auto_pip_on_switch`).
+
 **`v1.6.15` (`VaneSDK v0.5.0`)** delivers:
 - **Crisp 1:1 DPI-Native OSR Rendering:** Embeds `PerMonitorV2` DPI manifests into `Vane.exe` & `vEngineWorker.exe`, clamps DPR up to `4.0`, triggers immediate `notify_screen_info_changed()` / `was_resized()` / `invalidate()` on tab creation and frame-size mismatch, snaps OSR rects to exact physical pixels, switches textures to `TextureOptions::NEAREST`, and eliminates stretched frames via clipped native-size blitting.
 - **3-Layer YouTube Ad Blocker (`VaneShieldEngine`):** Socket-level YouTube ad/beacon filtering (`doubleclick`, `2mdn`, `imasdk`, `/get_midroll_info`, `/api/stats/atr`, `/youtubei/v1/log_event`), cosmetic hiding of ad slots & anti-adblock modals, and document-start `youtube_adblock_js` (`ytInitialPlayerResponse` / `ytInitialData` traps, `JSON.parse` / `Response` / `XHR` pruning, automatic skip/mute/16x fast-forward & modal dismissal) with live `__VANE_SHIELD_YT__:` counters.
