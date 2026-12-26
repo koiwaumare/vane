@@ -10,8 +10,8 @@ pub mod vault;
 
 pub use command::{evaluate_command, CommandAnswer, CommandKind, FALLBACK_FX_RATES_USD};
 pub use extensions::{
-    match_chrome_pattern, scan_extensions_dir, ExtensionError, ExtensionManifest,
-    LoadedExtension,
+    match_chrome_pattern, scan_extensions_dir, ExtensionAudit, ExtensionError, ExtensionManifest,
+    ExtensionRiskLevel, LoadedExtension,
 };
 pub use model::{
     AccentTheme, AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark, BookmarkFolder,

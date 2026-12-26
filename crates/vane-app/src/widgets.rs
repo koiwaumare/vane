@@ -7,32 +7,18 @@ use crate::theme::{self, lerp_color};
 use eframe::egui::{self, Color32, Response, Sense, Stroke, Ui, Vec2};
 
 pub fn apple_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Palette) -> Response {
-    let dark = ui.visuals().dark_mode;
     let font = egui::FontId::proportional(12.2);
     let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
-    let size = Vec2::new((text_w + 22.0).max(58.0), 28.0);
+    let size = Vec2::new((text_w + 26.0).max(64.0), 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("ab_h"), resp.hovered());
-    let base_fill = if dark {
-        Color32::from_rgb(0x36, 0x36, 0x3A)
-    } else {
-        Color32::WHITE
-    };
-    let hov_fill = if dark {
-        Color32::from_rgb(0x42, 0x42, 0x47)
-    } else {
-        Color32::from_rgb(0xF3, 0xF4, 0xF7)
-    };
-    let border = if dark {
-        Color32::from_rgb(0x4E, 0x4E, 0x54)
-    } else {
-        Color32::from_rgb(0xD2, 0xD4, 0xDA)
-    };
-    ui.painter().rect_filled(rect, 7.5, lerp_color(base_fill, hov_fill, ht));
-    ui.painter().rect_stroke(rect, 7.5, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    let fill = lerp_color(p.surface_elevated, p.surface_hover, ht);
+    let border = lerp_color(p.border, p.accent.gamma_multiply(0.55), ht);
+    ui.painter().rect_filled(rect, 8.0, fill);
+    ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -50,29 +36,21 @@ pub fn apple_primary_button(
     p: theme::Palette,
 ) -> Response {
     let font = egui::FontId::proportional(12.2);
-    let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), Color32::WHITE).size().x;
-    let size = Vec2::new((text_w + 24.0).max(66.0), 28.0);
+    let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.accent_on).size().x;
+    let size = Vec2::new((text_w + 26.0).max(68.0), 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("apb_h"), resp.hovered());
-    let lum = 0.2126 * (p.accent.r() as f32 / 255.0)
-        + 0.7152 * (p.accent.g() as f32 / 255.0)
-        + 0.0722 * (p.accent.b() as f32 / 255.0);
-    let fill_base = if lum > 0.72 {
-        Color32::from_rgb(0x00, 0x7A, 0xFF)
-    } else {
-        p.accent
-    };
-    let fill = lerp_color(fill_base, Color32::WHITE, ht * 0.14);
-    ui.painter().rect_filled(rect, 7.5, fill);
+    let fill = lerp_color(p.accent, Color32::WHITE, ht * 0.14);
+    ui.painter().rect_filled(rect, 8.0, fill);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
         label,
         font,
-        Color32::WHITE,
+        p.accent_on,
     );
     resp
 }
@@ -180,12 +158,6 @@ pub fn apple_sidebar_row(
     let ht = motion::snappy_hover_t(ctx, resp.id.with("asr_h"), resp.hovered());
     if active {
         ui.painter().rect_filled(r, 8.5, p.accent);
-        ui.painter().rect_stroke(
-            r.shrink(0.5),
-            8.5,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 58)),
-            egui::StrokeKind::Inside,
-        );
     } else if ht > 0.01 {
         ui.painter().rect_filled(
             r,
@@ -279,12 +251,6 @@ pub fn vane_accent_pill_button(
     if primary {
         let base = lerp_color(p.accent, Color32::WHITE, ht * 0.12);
         ui.painter().rect_filled(rect, 999.0, base);
-        ui.painter().rect_stroke(
-            rect.shrink(0.5),
-            999.0,
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 62)),
-            egui::StrokeKind::Inside,
-        );
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, p.accent_on);
     } else {
         let fill = lerp_color(p.accent_soft, p.accent.gamma_multiply(0.24), ht);
@@ -310,9 +276,9 @@ pub fn vane_chip_button(
     selected: bool,
     p: theme::Palette,
 ) -> Response {
-    let font = egui::FontId::proportional(11.0);
+    let font = egui::FontId::proportional(11.2);
     let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
-    let size = Vec2::new((tw + 16.0).max(26.0), 23.0);
+    let size = Vec2::new((tw + 20.0).max(28.0), 26.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -372,4 +338,94 @@ pub fn vane_rail_pill_button(
         lerp_color(p.ink_muted, p.accent, ht)
     };
     (rect, resp, icon_col)
+}
+
+/// Calibrated rounded pill text input with centered vertical alignment & accent focus ring.
+#[allow(clippy::too_many_arguments)]
+pub fn apple_text_input(
+    ui: &mut Ui,
+    _ctx: &egui::Context,
+    id: egui::Id,
+    text: &mut String,
+    hint: &str,
+    width: f32,
+    height: f32,
+    p: theme::Palette,
+) -> Response {
+    let w = width.max(80.0);
+    let h = height.max(28.0);
+    let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
+    let has_focus = ui.memory(|m| m.has_focus(id));
+    ui.painter().rect_filled(rect, h * 0.5, p.surface_elevated);
+    ui.painter().rect_stroke(
+        rect,
+        h * 0.5,
+        Stroke::new(
+            if has_focus { 1.4_f32 } else { 1.0_f32 },
+            if has_focus { p.accent } else { p.border },
+        ),
+        egui::StrokeKind::Inside,
+    );
+    let inner = egui::Rect::from_min_max(
+        egui::pos2(rect.min.x + 12.0, rect.min.y + 4.0),
+        egui::pos2(rect.max.x - 12.0, rect.max.y - 4.0),
+    );
+    ui.put(
+        inner,
+        egui::TextEdit::singleline(text)
+            .id(id)
+            .frame(false)
+            .vertical_align(egui::Align::Center)
+            .hint_text(hint)
+            .text_color(p.ink),
+    )
+}
+
+/// Compact pill button paired with a vector acoustic mode icon for Vane Acoustics.
+pub fn audio_mode_chip(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    mode: vane_core::AudioSpatialMode,
+    selected: bool,
+    compact: bool,
+    p: theme::Palette,
+) -> Response {
+    let label = if compact { mode.short_label() } else { mode.label() };
+    let font = egui::FontId::proportional(if compact { 10.8 } else { 11.6 });
+    let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
+    let h = if compact { 26.0 } else { 28.0 };
+    let size = Vec2::new((tw + 38.0).max(58.0), h);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ht = motion::snappy_hover_t(ctx, resp.id.with("amc_h"), resp.hovered());
+    let fill = if selected {
+        lerp_color(p.accent, Color32::WHITE, ht * 0.12)
+    } else {
+        lerp_color(p.surface, p.accent_soft, ht)
+    };
+    let border = if selected {
+        p.accent
+    } else {
+        lerp_color(p.border, p.accent.gamma_multiply(0.65), ht)
+    };
+    let fg = if selected { p.accent_on } else { p.ink };
+    let ic = if selected { p.accent_on } else { lerp_color(p.ink_muted, p.accent, ht) };
+    ui.painter().rect_filled(rect, 999.0, fill);
+    ui.painter().rect_stroke(rect, 999.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    crate::icons::draw_audio_mode_icon(
+        ui.painter(),
+        egui::pos2(rect.min.x + 15.0, rect.center().y),
+        mode,
+        ic,
+    );
+    ui.painter().text(
+        egui::pos2(rect.min.x + 27.0, rect.center().y),
+        egui::Align2::LEFT_CENTER,
+        label,
+        font,
+        fg,
+    );
+    resp
 }

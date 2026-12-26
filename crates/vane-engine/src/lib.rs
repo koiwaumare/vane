@@ -42,6 +42,7 @@ pub use cws::{
 pub use favicon::{FaviconImage, FaviconLoader};
 pub use fx::FxRatesFetcher;
 pub use internal_pages::{build_internal_page_html, ExtensionCardData, InternalPageData};
+pub use vengine::{build_vengine_report, VEngineArchitectureReport, VEngineSubsystem};
 
 /// Decodes a PNG extension icon (up to 2 MB) and resizes it down to at most 64x64 RGBA.
 pub fn decode_icon_png_rgba(path: &Path) -> Option<(u32, u32, Vec<u8>)> {
@@ -900,10 +901,10 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     } catch(_){}
   };
 
-  // vEngine Acoustics: 10-band EQ + 400% Preamp + High-Passed Mid-Side 3D Matrix + Mode-Specific Stereo IR Convolver + Mastering Limiter
+  // vEngine Acoustics: 10-band EQ + 400% Preamp + 3-Way Active Speaker Crossover (Subwoofer / HRTF Binaural Vocal Stage / Tweeter Air) + Natural Damped Early-Reflection Convolver + Mastering Limiter
   const SONIC_FREQS = [32, 64, 125, 250, 500, 1000, 2000, 4000, 8000, 16000];
   let vaneAudioCtx = null;
-  let vaneAudioCfg = { boost: 100, mode: 'off', eq: [0,0,0,0,0,0,0,0,0,0], width: 100, ambience: 0 };
+  let vaneAudioCfg = { boost: 100, mode: 'off', eq: [0,0,0,0,0,0,0,0,0,0], width: 100, ambience: 0, stageDepth: 55, tweeterAir: 0, subBass: 0, lrBalance: 0 };
   let vaneSonicAnalyser = null;
   const vaneImpulseCache = {};
   const vaneNodeMap = new WeakMap();
@@ -920,21 +921,69 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   function buildImpulse(ctx, mode){
     const key = mode === 'concert_hall' ? 'hall' : mode === 'live_stage' ? 'stage' : mode === 'acoustic_lounge' ? 'lounge' : 'cinema';
     if(vaneImpulseCache[key]) return vaneImpulseCache[key];
-    const dur = key === 'hall' ? 1.45 : key === 'stage' ? 0.95 : key === 'lounge' ? 0.58 : 0.72;
-    const decay = key === 'hall' ? 1.9 : key === 'stage' ? 2.4 : key === 'lounge' ? 3.1 : 2.3;
-    const len = Math.floor(ctx.sampleRate * dur);
-    const buf = ctx.createBuffer(2, len, ctx.sampleRate);
+    const sr = ctx.sampleRate;
+    const dur = key === 'hall' ? 1.55 : key === 'stage' ? 1.05 : key === 'lounge' ? 0.62 : 0.78;
+    const decay = key === 'hall' ? 2.1 : key === 'stage' ? 2.6 : key === 'lounge' ? 3.3 : 2.5;
+    const damp = key === 'hall' ? 0.68 : key === 'stage' ? 0.56 : key === 'lounge' ? 0.72 : 0.62;
+    const len = Math.floor(sr * dur);
+    const buf = ctx.createBuffer(2, len, sr);
+    const taps = key === 'stage'
+      ? [[0.008, 0.55, 0.52], [0.015, 0.42, 0.22], [0.019, 0.20, 0.44], [0.028, 0.30, 0.26], [0.036, 0.24, 0.32], [0.051, 0.16, 0.18]]
+      : key === 'hall'
+      ? [[0.012, 0.48, 0.42], [0.021, 0.42, 0.24], [0.027, 0.24, 0.44], [0.041, 0.34, 0.30], [0.058, 0.24, 0.28], [0.082, 0.18, 0.20]]
+      : key === 'lounge'
+      ? [[0.007, 0.40, 0.36], [0.014, 0.28, 0.24], [0.023, 0.18, 0.22]]
+      : [[0.009, 0.46, 0.42], [0.017, 0.36, 0.26], [0.026, 0.24, 0.34], [0.039, 0.20, 0.22]];
     for(let ch = 0; ch < 2; ch++){
       const d = buf.getChannelData(ch);
+      let lp = 0;
       for(let i = 0; i < len; i++){
         const t = i / len;
-        // Early discrete reflections + smooth diffused stereo tail
-        const early = (i === Math.floor(ctx.sampleRate * (ch === 0 ? 0.014 : 0.019)) || i === Math.floor(ctx.sampleRate * (ch === 0 ? 0.029 : 0.036))) ? 0.85 : 0.0;
-        d[i] = early + (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * 0.55;
+        // One-pole low-pass damped stereo tail for warm natural air (no harsh metallic hiss)
+        const white = (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * 0.42;
+        lp = lp * damp + white * (1 - damp);
+        d[i] = lp;
       }
+      taps.forEach(function(tap){
+        const idx = Math.floor(sr * (tap[0] + (ch === 1 ? 0.0014 : 0)));
+        const g = ch === 0 ? tap[1] : tap[2];
+        if(idx >= 0 && idx < len){
+          d[idx] += g;
+          if(idx + 1 < len) d[idx + 1] += g * 0.45;
+          if(idx + 2 < len) d[idx + 2] += g * 0.2;
+        }
+      });
     }
     vaneImpulseCache[key] = buf;
     return buf;
+  }
+  function makePanner(ctx, x, y, z){
+    const pn = ctx.createPanner();
+    try {
+      pn.panningModel = 'HRTF';
+      pn.distanceModel = 'inverse';
+      pn.refDistance = 1.0;
+      pn.maxDistance = 10.0;
+      pn.rolloffFactor = 0.65;
+      pn.coneInnerAngle = 360;
+      pn.positionX.value = x;
+      pn.positionY.value = y;
+      pn.positionZ.value = z;
+    } catch(_){
+      try { pn.setPosition(x, y, z); } catch(__){}
+    }
+    return pn;
+  }
+  function setPannerPos(pn, x, y, z, now){
+    try {
+      if(pn.positionX){
+        pn.positionX.setTargetAtTime(x, now, 0.04);
+        pn.positionY.setTargetAtTime(y, now, 0.04);
+        pn.positionZ.setTargetAtTime(z, now, 0.04);
+      } else {
+        pn.setPosition(x, y, z);
+      }
+    } catch(_){}
   }
   function ensureAudioChain(el){
     if(vaneNodeMap.has(el)) return vaneNodeMap.get(el);
@@ -943,6 +992,15 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       if(!AC) return null;
       if(!vaneAudioCtx) vaneAudioCtx = new AC();
       resumeAudioCtx();
+      try {
+        const lis = vaneAudioCtx.listener;
+        if(lis.positionX){
+          lis.positionX.value = 0; lis.positionY.value = 0; lis.positionZ.value = 0;
+          lis.forwardX.value = 0; lis.forwardY.value = 0; lis.forwardZ.value = -1;
+          lis.upX.value = 0; lis.upY.value = 1; lis.upZ.value = 0;
+        }
+      } catch(_){}
+
       const src = vaneAudioCtx.createMediaElementSource(el);
       const gain = vaneAudioCtx.createGain();
       const bands = SONIC_FREQS.map(function(freq, idx){
@@ -953,35 +1011,57 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
         f.gain.value = 0;
         return f;
       });
-      const makeup = vaneAudioCtx.createGain(); makeup.gain.value = 1.0;
-      const limiter = vaneAudioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -3.0;
-      limiter.knee.value = 12;
-      limiter.ratio.value = 10;
-      limiter.attack.value = 0.002;
-      limiter.release.value = 0.10;
 
-      // High-passed Mid-Side spatial matrix: tight sub-bass center, dramatically wide 3D highs/mids
+      // 3-Way Active Speaker Crossover: Subwoofer (<140Hz), HRTF Mid/Vocal Stage (140Hz-3.8kHz), Tweeter (>3.8kHz)
       const split = vaneAudioCtx.createChannelSplitter(2);
-      const merge = vaneAudioCtx.createChannelMerger(2);
+      const dryGain = vaneAudioCtx.createGain(); dryGain.gain.value = 1.0;
+      const stageGain = vaneAudioCtx.createGain(); stageGain.gain.value = 0.0;
+
+      // Subwoofer / Bass Driver (mono-tight lowpass at 140 Hz)
+      const subLp = vaneAudioCtx.createBiquadFilter(); subLp.type = 'lowpass'; subLp.frequency.value = 140; subLp.Q.value = 0.72;
+      const subGain = vaneAudioCtx.createGain(); subGain.gain.value = 1.0;
+      const subMix = vaneAudioCtx.createGain(); subMix.gain.value = 0.5;
+
+      // Tweeter / Air Shelf (>3.8 kHz stereo air)
+      const tweeterShelf = vaneAudioCtx.createBiquadFilter(); tweeterShelf.type = 'highshelf'; tweeterShelf.frequency.value = 3800; tweeterShelf.gain.value = 0;
+
+      // Vocal / Center Stage Extractor (Mid = (L+R)/2) through dedicated front HRTF binaural panner
       const midL = vaneAudioCtx.createGain(); midL.gain.value = 0.5;
       const midR = vaneAudioCtx.createGain(); midR.gain.value = 0.5;
-      const sideL = vaneAudioCtx.createGain(); sideL.gain.value = 0.5;
-      const sideR = vaneAudioCtx.createGain(); sideR.gain.value = -0.5;
-      const midBus = vaneAudioCtx.createGain(); midBus.gain.value = 1.0;
-      const sideHp = vaneAudioCtx.createBiquadFilter(); sideHp.type = 'highpass'; sideHp.frequency.value = 155; sideHp.Q.value = 0.7;
-      const sideBus = vaneAudioCtx.createGain(); sideBus.gain.value = 1.0;
-      const invSide = vaneAudioCtx.createGain(); invSide.gain.value = -1.0;
+      const midHp = vaneAudioCtx.createBiquadFilter(); midHp.type = 'highpass'; midHp.frequency.value = 150; midHp.Q.value = 0.7;
+      const midPresence = vaneAudioCtx.createBiquadFilter(); midPresence.type = 'peaking'; midPresence.frequency.value = 2200; midPresence.Q.value = 1.05; midPresence.gain.value = 2.0;
+      const vocalPanner = makePanner(vaneAudioCtx, 0, 0.16, -1.25);
+      const vocalGain = vaneAudioCtx.createGain(); vocalGain.gain.value = 0.85;
 
-      // Haas psychoacoustic cross-feed wideners
+      // Dedicated Left & Right HRTF Speaker Panners for realistic stereo instrument spread
+      const sideL = vaneAudioCtx.createGain(); sideL.gain.value = 0.65;
+      const sideR = vaneAudioCtx.createGain(); sideR.gain.value = -0.65;
+      const sideHp = vaneAudioCtx.createBiquadFilter(); sideHp.type = 'highpass'; sideHp.frequency.value = 180; sideHp.Q.value = 0.7;
+      const sideLp = vaneAudioCtx.createBiquadFilter(); sideLp.type = 'highshelf'; sideLp.frequency.value = 4200; sideLp.gain.value = 1.5;
+      const spkL = makePanner(vaneAudioCtx, -1.65, 0.05, -0.95);
+      const spkR = makePanner(vaneAudioCtx, 1.65, 0.05, -0.95);
+      const spkGain = vaneAudioCtx.createGain(); spkGain.gain.value = 0.92;
+
+      // Subtle Haas cross-feed early reflection wideners
       const delayL = vaneAudioCtx.createDelay(0.05); delayL.delayTime.value = 0.011;
-      const delayR = vaneAudioCtx.createDelay(0.05); delayR.delayTime.value = 0.017;
+      const delayR = vaneAudioCtx.createDelay(0.05); delayR.delayTime.value = 0.016;
+      const haasMerge = vaneAudioCtx.createChannelMerger(2);
       const haasWet = vaneAudioCtx.createGain(); haasWet.gain.value = 0.0;
 
       // Stereo IR Soundstage Convolver
       const conv = vaneAudioCtx.createConvolver();
-      conv.buffer = buildImpulse(vaneAudioCtx, 'dolby_cinema');
+      conv.buffer = buildImpulse(vaneAudioCtx, 'live_stage');
       const ambWet = vaneAudioCtx.createGain(); ambWet.gain.value = 0.0;
+
+      // Master L/R Balance + Makeup + Brickwall Limiter
+      const balance = vaneAudioCtx.createStereoPanner ? vaneAudioCtx.createStereoPanner() : vaneAudioCtx.createGain();
+      const makeup = vaneAudioCtx.createGain(); makeup.gain.value = 1.0;
+      const limiter = vaneAudioCtx.createDynamicsCompressor();
+      limiter.threshold.value = -3.0;
+      limiter.knee.value = 10;
+      limiter.ratio.value = 12;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.095;
 
       const analyser = vaneAudioCtx.createAnalyser();
       analyser.fftSize = 512;
@@ -991,30 +1071,47 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       src.connect(gain);
       let head = gain;
       bands.forEach(function(b){ head.connect(b); head = b; });
-      head.connect(split);
+      head.connect(tweeterShelf);
 
-      split.connect(midL, 0); split.connect(midR, 1); midL.connect(midBus); midR.connect(midBus);
-      split.connect(sideL, 0); split.connect(sideR, 1); sideL.connect(sideHp); sideR.connect(sideHp);
-      sideHp.connect(sideBus); sideBus.connect(invSide);
-      midBus.connect(merge, 0, 0); midBus.connect(merge, 0, 1);
-      sideBus.connect(merge, 0, 0); invSide.connect(merge, 0, 1);
+      // Dry path (always phase-pure when Flat)
+      tweeterShelf.connect(dryGain);
+      dryGain.connect(balance);
 
-      merge.connect(makeup);
-      makeup.connect(limiter);
+      // 3-Way Stage Bus
+      tweeterShelf.connect(split);
+      split.connect(subMix, 0); split.connect(subMix, 1);
+      subMix.connect(subLp); subLp.connect(subGain); subGain.connect(balance);
 
+      split.connect(midL, 0); split.connect(midR, 1);
+      midL.connect(midHp); midR.connect(midHp);
+      midHp.connect(midPresence); midPresence.connect(vocalPanner); vocalPanner.connect(vocalGain); vocalGain.connect(stageGain);
+
+      split.connect(sideL, 0); split.connect(sideR, 1);
+      sideL.connect(sideHp); sideR.connect(sideHp); sideHp.connect(sideLp);
+      sideLp.connect(spkL); sideLp.connect(spkR);
+      spkL.connect(spkGain); spkR.connect(spkGain); spkGain.connect(stageGain);
+
+      // Subtle Haas cross-feed on stage mode
       split.connect(delayL, 0); split.connect(delayR, 1);
-      const haasMerge = vaneAudioCtx.createChannelMerger(2);
       delayL.connect(haasMerge, 0, 1); delayR.connect(haasMerge, 0, 0);
-      haasMerge.connect(haasWet); haasWet.connect(limiter);
+      haasMerge.connect(haasWet); haasWet.connect(stageGain);
 
-      head.connect(conv);
+      stageGain.connect(balance);
+
+      tweeterShelf.connect(conv);
       conv.connect(ambWet);
-      ambWet.connect(limiter);
+      ambWet.connect(balance);
 
+      balance.connect(makeup);
+      makeup.connect(limiter);
       limiter.connect(analyser);
       analyser.connect(vaneAudioCtx.destination);
 
-      const chain = { gain, bands, sideBus, haasWet, conv, ambWet, makeup, limiter, lastMode: '' };
+      const chain = {
+        gain, bands, tweeterShelf, subGain, dryGain, stageGain,
+        midPresence, vocalPanner, vocalGain, spkL, spkR, spkGain,
+        haasWet, conv, ambWet, balance, makeup, limiter, lastMode: ''
+      };
       vaneNodeMap.set(el, chain);
       return chain;
     } catch(_){
@@ -1025,7 +1122,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     if(mode === 'dolby_cinema') return [6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5, 6, 6.5];
     if(mode === 'concert_hall') return [4.5, 3.5, 2, 0.5, 0, 1.5, 3, 4.5, 5.5, 5];
     if(mode === 'studio_clarity') return [-2.5, -1.5, -1, 0, 2, 4.5, 6, 5.5, 4.5, 3.5];
-    if(mode === 'live_stage') return [5.5, 4, 1.5, -1, 1, 3, 4.5, 5.5, 6, 5];
+    if(mode === 'live_stage') return [5.5, 4, 1.5, -0.5, 1.5, 3.5, 5.0, 5.5, 6, 5];
     if(mode === 'bass_boost') return [10.5, 9.5, 6.5, 3, 0, -1, 0.5, 1.5, 2.5, 2];
     if(mode === 'acoustic_lounge') return [3, 2.5, 1.5, 2, 1.5, 2.5, 3.5, 2.5, 2, 1.5];
     if(mode === 'night_mode') return [-2, 0, 1.5, 2.5, 3.5, 3.5, 2, 0, -1.5, -2.5];
@@ -1037,7 +1134,12 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     const customEq = Array.isArray(vaneAudioCfg.eq) && vaneAudioCfg.eq.length === 10 ? vaneAudioCfg.eq : null;
     const widthPct = Math.max(0, Math.min(200, Number(vaneAudioCfg.width ?? 100)));
     const ambPct = Math.max(0, Math.min(100, Number(vaneAudioCfg.ambience ?? 0)));
-    if(boost === 100 && mode === 'off' && widthPct === 100 && ambPct === 0 && !vaneNodeMap.has(el)) return;
+    const stageDepth = Math.max(0, Math.min(100, Number(vaneAudioCfg.stageDepth ?? 55)));
+    const tweeterAir = Math.max(-12, Math.min(12, Number(vaneAudioCfg.tweeterAir ?? 0)));
+    const subBass = Math.max(-12, Math.min(12, Number(vaneAudioCfg.subBass ?? 0)));
+    const lrBal = Math.max(-100, Math.min(100, Number(vaneAudioCfg.lrBalance ?? 0)));
+    const isFlat = boost === 100 && mode === 'off' && widthPct === 100 && ambPct === 0 && tweeterAir === 0 && subBass === 0 && lrBal === 0;
+    if(isFlat && !vaneNodeMap.has(el)) return;
     const chain = ensureAudioChain(el);
     if(!chain || !vaneAudioCtx) return;
     resumeAudioCtx();
@@ -1048,23 +1150,40 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       const g = Math.max(-12, Math.min(12, Number(eqVals[i]) || 0));
       b.gain.setTargetAtTime(g, now, 0.035);
     });
+    chain.tweeterShelf.gain.setTargetAtTime(tweeterAir, now, 0.035);
+    if(chain.balance && chain.balance.pan){
+      chain.balance.pan.setTargetAtTime(lrBal / 100.0, now, 0.03);
+    }
     if(chain.lastMode !== mode){
       chain.conv.buffer = buildImpulse(vaneAudioCtx, mode);
       chain.lastMode = mode;
     }
-    let sideW = widthPct / 100.0;
-    let wet = 0.0;
-    let amb = ambPct / 100.0 * 0.55;
-    let mk = 1.05;
+
+    const wScale = Math.max(0.4, widthPct / 100.0);
+    const zDepth = -0.65 - (stageDepth / 100.0) * 2.15;
+    setPannerPos(chain.vocalPanner, 0, 0.16, zDepth, now);
+    setPannerPos(chain.spkL, -1.35 * wScale, 0.06, -0.75 - (stageDepth / 100.0) * 0.85, now);
+    setPannerPos(chain.spkR, 1.35 * wScale, 0.06, -0.75 - (stageDepth / 100.0) * 0.85, now);
+
+    // Sub driver gain (linear dB + mode contour)
+    const subExtra = mode === 'bass_boost' ? 4.5 : mode === 'dolby_cinema' ? 2.5 : mode === 'live_stage' ? 1.5 : 0.0;
+    const subLin = (subBass === 0 && subExtra === 0 && mode === 'off') ? 0.0 : Math.pow(10, (subBass + subExtra) / 20.0) * 0.42;
+    chain.subGain.gain.setTargetAtTime(subLin, now, 0.04);
+
+    let dryW = 1.0, stgW = 0.0, wet = 0.0, amb = ambPct / 100.0 * 0.48, mk = 1.04, vocPres = 0.0;
     chain.limiter.threshold.setTargetAtTime(-3.0, now, 0.05);
-    if(mode === 'dolby_cinema'){ sideW = Math.max(sideW, 2.55); wet = 0.42; amb = Math.max(amb, 0.28); mk = 1.38; }
-    else if(mode === 'concert_hall'){ sideW = Math.max(sideW, 2.85); wet = 0.48; amb = Math.max(amb, 0.46); mk = 1.42; }
-    else if(mode === 'live_stage'){ sideW = Math.max(sideW, 3.15); wet = 0.52; amb = Math.max(amb, 0.34); mk = 1.45; }
-    else if(mode === 'acoustic_lounge'){ sideW = Math.max(sideW, 1.95); wet = 0.22; amb = Math.max(amb, 0.24); mk = 1.24; }
-    else if(mode === 'studio_clarity'){ sideW = Math.max(sideW, 1.35); wet = 0.08; mk = 1.22; }
-    else if(mode === 'bass_boost'){ sideW = Math.max(sideW, 1.15); mk = 1.24; }
-    else if(mode === 'night_mode'){ chain.limiter.threshold.setTargetAtTime(-16, now, 0.05); mk = 1.48; }
-    chain.sideBus.gain.setTargetAtTime(sideW, now, 0.04);
+    if(mode === 'dolby_cinema'){ dryW = 0.45; stgW = 0.95; wet = 0.34; amb = Math.max(amb, 0.24); mk = 1.34; vocPres = 2.0; }
+    else if(mode === 'concert_hall'){ dryW = 0.38; stgW = 1.05; wet = 0.42; amb = Math.max(amb, 0.44); mk = 1.40; vocPres = 2.2; }
+    else if(mode === 'live_stage'){ dryW = 0.30; stgW = 1.18; wet = 0.48; amb = Math.max(amb, 0.36); mk = 1.44; vocPres = 3.6; }
+    else if(mode === 'acoustic_lounge'){ dryW = 0.58; stgW = 0.72; wet = 0.20; amb = Math.max(amb, 0.22); mk = 1.22; vocPres = 2.4; }
+    else if(mode === 'studio_clarity'){ dryW = 0.75; stgW = 0.55; wet = 0.08; mk = 1.20; vocPres = 3.2; }
+    else if(mode === 'bass_boost'){ dryW = 0.92; stgW = 0.32; mk = 1.20; }
+    else if(mode === 'night_mode'){ dryW = 0.85; stgW = 0.42; chain.limiter.threshold.setTargetAtTime(-16, now, 0.05); mk = 1.46; vocPres = 2.5; }
+    else if(mode === 'custom'){ dryW = 0.72; stgW = widthPct > 110 ? 0.65 : 0.25; mk = 1.18; vocPres = 1.5; }
+
+    chain.dryGain.gain.setTargetAtTime(dryW, now, 0.04);
+    chain.stageGain.gain.setTargetAtTime(stgW, now, 0.04);
+    chain.midPresence.gain.setTargetAtTime(vocPres, now, 0.04);
     chain.haasWet.gain.setTargetAtTime(wet, now, 0.04);
     chain.ambWet.gain.setTargetAtTime(amb, now, 0.05);
     chain.makeup.gain.setTargetAtTime(mk, now, 0.04);
@@ -1083,7 +1202,11 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
         mode: String(obj.mode || 'off'),
         eq: Array.isArray(obj.eq) ? obj.eq : [0,0,0,0,0,0,0,0,0,0],
         width: Number(obj.width ?? 100),
-        ambience: Number(obj.ambience ?? 0)
+        ambience: Number(obj.ambience ?? 0),
+        stageDepth: Number(obj.stageDepth ?? 55),
+        tweeterAir: Number(obj.tweeterAir ?? 0),
+        subBass: Number(obj.subBass ?? 0),
+        lrBalance: Number(obj.lrBalance ?? 0)
       };
       resumeAudioCtx();
       document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
@@ -1780,6 +1903,7 @@ pub struct VaneEngine {
     active_staging_dir: PathBuf,
     cdp_port: u16,
     devtools_hwnd: Option<isize>,
+    devtools_clipper_hwnd: Option<isize>,
     devtools_tab_id: Option<u64>,
     devtools_open_requested_at: Option<std::time::Instant>,
     devtools_known_hwnds: HashSet<isize>,
@@ -1988,6 +2112,7 @@ impl VaneEngine {
             staging_dir,
             cdp_port,
             devtools_hwnd: None,
+            devtools_clipper_hwnd: None,
             devtools_tab_id: None,
             devtools_open_requested_at: None,
             devtools_known_hwnds: HashSet::new(),
@@ -2689,12 +2814,32 @@ impl VaneEngine {
     }
 
     pub fn set_sonic_all(&self, boost_pct: u16, mode_id: &str, eq: &[f32; 10], width: u16, ambience: u16) {
+        self.set_sonic_stage(boost_pct, mode_id, eq, width, ambience, 55, 0, 0, 0);
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn set_sonic_stage(
+        &self,
+        boost_pct: u16,
+        mode_id: &str,
+        eq: &[f32; 10],
+        width: u16,
+        ambience: u16,
+        stage_depth: u16,
+        tweeter_air: i8,
+        sub_bass: i8,
+        lr_balance: i8,
+    ) {
         let payload = serde_json::json!({
             "boost": boost_pct.clamp(100, 400),
             "mode": mode_id,
             "eq": eq,
             "width": width.clamp(0, 200),
             "ambience": ambience.clamp(0, 100),
+            "stageDepth": stage_depth.clamp(0, 100),
+            "tweeterAir": tweeter_air.clamp(-12, 12),
+            "subBass": sub_bass.clamp(-12, 12),
+            "lrBalance": lr_balance.clamp(-100, 100),
         });
         let script = format!("if(window.__vaneSetSonic)window.__vaneSetSonic({payload});");
         for view in self.views.values() {
@@ -2797,13 +2942,25 @@ impl VaneEngine {
 
     pub fn hide_docked_devtools(&mut self) {
         #[cfg(target_os = "windows")]
-        if let Some(raw) = self.devtools_hwnd.take() {
+        {
             use windows_sys::Win32::Foundation::HWND;
-            use windows_sys::Win32::UI::WindowsAndMessaging::{IsWindow, PostMessageW, WM_CLOSE};
-            unsafe {
-                let h = raw as HWND;
-                if IsWindow(h) != 0 {
-                    let _ = PostMessageW(h, WM_CLOSE, 0, 0);
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                DestroyWindow, IsWindow, PostMessageW, WM_CLOSE,
+            };
+            if let Some(raw) = self.devtools_hwnd.take() {
+                unsafe {
+                    let h = raw as HWND;
+                    if IsWindow(h) != 0 {
+                        let _ = PostMessageW(h, WM_CLOSE, 0, 0);
+                    }
+                }
+            }
+            if let Some(clip_raw) = self.devtools_clipper_hwnd.take() {
+                unsafe {
+                    let ch = clip_raw as HWND;
+                    if IsWindow(ch) != 0 {
+                        let _ = DestroyWindow(ch);
+                    }
                 }
             }
         }
@@ -2816,31 +2973,50 @@ impl VaneEngine {
     /// Undocks the real native Chromium DevTools window back into a standalone floating window.
     pub fn pop_out_devtools(&mut self) {
         #[cfg(target_os = "windows")]
-        if let Some(raw) = self.devtools_hwnd.take() {
+        {
+            use core::ffi::c_void;
             use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GetWindowLongPtrW, IsWindow, SetParent, SetWindowLongPtrW, SetWindowPos,
-                GWL_STYLE, SWP_FRAMECHANGED, SWP_NOZORDER, WS_CHILD, WS_OVERLAPPEDWINDOW,
-                WS_VISIBLE,
+                DestroyWindow, GetWindowLongPtrW, IsWindow, SetParent, SetWindowLongPtrW,
+                SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOZORDER, WS_CHILD,
+                WS_OVERLAPPEDWINDOW, WS_VISIBLE,
             };
-            unsafe {
-                let h = raw as HWND;
-                if IsWindow(h) != 0 {
-                    let style = GetWindowLongPtrW(h, GWL_STYLE);
-                    let new_style = (style & !(WS_CHILD as isize))
-                        | (WS_OVERLAPPEDWINDOW as isize)
-                        | (WS_VISIBLE as isize);
-                    let _ = SetParent(h, core::ptr::null_mut());
-                    SetWindowLongPtrW(h, GWL_STYLE, new_style);
-                    let _ = SetWindowPos(
-                        h,
-                        core::ptr::null_mut(),
-                        120,
-                        90,
-                        1040,
-                        680,
-                        SWP_NOZORDER | SWP_FRAMECHANGED,
-                    );
+            if let Some(raw) = self.devtools_hwnd.take() {
+                unsafe {
+                    let h = raw as HWND;
+                    if IsWindow(h) != 0 {
+                        let ncrp_enabled: i32 = 2; // DWMNCRP_ENABLED
+                        let _ = DwmSetWindowAttribute(
+                            h,
+                            2, // DWMWA_NCRENDERING_POLICY
+                            &ncrp_enabled as *const i32 as *const c_void,
+                            4,
+                        );
+                        let style = GetWindowLongPtrW(h, GWL_STYLE);
+                        let new_style = (style & !(WS_CHILD as isize))
+                            | (WS_OVERLAPPEDWINDOW as isize)
+                            | (WS_VISIBLE as isize);
+                        let _ = SetParent(h, core::ptr::null_mut());
+                        SetWindowLongPtrW(h, GWL_STYLE, new_style);
+                        let _ = SetWindowPos(
+                            h,
+                            core::ptr::null_mut(),
+                            120,
+                            90,
+                            1040,
+                            680,
+                            SWP_NOZORDER | SWP_FRAMECHANGED,
+                        );
+                    }
+                }
+            }
+            if let Some(clip_raw) = self.devtools_clipper_hwnd.take() {
+                unsafe {
+                    let ch = clip_raw as HWND;
+                    if IsWindow(ch) != 0 {
+                        let _ = DestroyWindow(ch);
+                    }
                 }
             }
         }
@@ -2856,7 +3032,8 @@ impl VaneEngine {
     }
 
     /// Docks the 100% REAL native Chromium DevTools (`ICoreWebView2::OpenDevToolsWindow`)
-    /// inside Vane's right/bottom DevTools pane via Win32 `SetParent` + style reparenting.
+    /// inside a borderless Win32 clipper child HWND so the redundant Chrome DevTools
+    /// titlebar and thick outer frame are cleanly cropped away.
     pub fn sync_docked_devtools<W: HasWindowHandle>(
         &mut self,
         parent: &W,
@@ -2877,12 +3054,39 @@ impl VaneEngine {
 
         #[cfg(target_os = "windows")]
         {
+            use core::ffi::c_void;
             use raw_window_handle::RawWindowHandle;
             use windows_sys::Win32::Foundation::HWND;
+            use windows_sys::Win32::Graphics::Dwm::DwmSetWindowAttribute;
             use windows_sys::Win32::UI::WindowsAndMessaging::{
-                GetWindowLongPtrW, IsWindow, SetParent, SetWindowLongPtrW, SetWindowPos,
-                ShowWindow, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE, SWP_NOZORDER, SW_SHOW,
-                WS_BORDER, WS_CAPTION, WS_CHILD, WS_DLGFRAME, WS_POPUP, WS_THICKFRAME, WS_VISIBLE,
+                CreateWindowExW, GetWindowLongPtrW, IsWindow, SetParent, SetWindowLongPtrW,
+                SetWindowPos, ShowWindow, GWL_STYLE, SWP_FRAMECHANGED, SWP_NOACTIVATE,
+                SWP_NOZORDER, SW_SHOW, WS_BORDER, WS_CAPTION, WS_CHILD, WS_CLIPCHILDREN,
+                WS_CLIPSIBLINGS, WS_DLGFRAME, WS_MAXIMIZEBOX, WS_MINIMIZEBOX, WS_POPUP,
+                WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
+            };
+
+            let devtools_crops = |dt_hwnd: HWND| -> (i32, i32) {
+                let mut dpi = 96u32;
+                let dpi_fn: Option<unsafe extern "system" fn(HWND) -> u32> = unsafe {
+                    use windows_sys::Win32::System::LibraryLoader::{GetModuleHandleW, GetProcAddress};
+                    let u32_mod: Vec<u16> = "user32.dll\0".encode_utf16().collect();
+                    let hmod = GetModuleHandleW(u32_mod.as_ptr());
+                    if !hmod.is_null() {
+                        GetProcAddress(hmod, b"GetDpiForWindow\0".as_ptr())
+                            .map(|f| core::mem::transmute(f))
+                    } else {
+                        None
+                    }
+                };
+                if let Some(f) = dpi_fn {
+                    let d = unsafe { f(dt_hwnd) };
+                    if d >= 72 {
+                        dpi = d;
+                    }
+                }
+                let scale = dpi as f32 / 96.0;
+                ((33.0 * scale).round() as i32, (2.0 * scale).round() as i32)
             };
 
             // Already docked for a different tab -> close old so new tab gets its own real DevTools
@@ -2894,25 +3098,49 @@ impl VaneEngine {
                 let h = raw as HWND;
                 let alive = unsafe { IsWindow(h) != 0 };
                 if !alive {
-                    self.devtools_hwnd = None;
-                    self.devtools_tab_id = None;
-                    self.devtools_visible = false;
+                    self.hide_docked_devtools();
                 } else {
                     unsafe {
+                        let clip_h = self.devtools_clipper_hwnd.map(|c| c as HWND).unwrap_or(h);
                         if !self.devtools_visible {
+                            ShowWindow(clip_h, SW_SHOW);
                             ShowWindow(h, SW_SHOW);
                             self.devtools_visible = true;
                         }
                         if self.devtools_last_rect != Some(rect) {
-                            let _ = SetWindowPos(
-                                h,
-                                core::ptr::null_mut(),
-                                rect.x,
-                                rect.y,
-                                rect.width.max(120),
-                                rect.height.max(120),
-                                SWP_NOZORDER | SWP_NOACTIVATE,
-                            );
+                            let w = rect.width.max(120);
+                            let hh = rect.height.max(120);
+                            if self.devtools_clipper_hwnd.is_some() {
+                                let (cap_crop, edge_crop) = devtools_crops(h);
+                                let _ = SetWindowPos(
+                                    clip_h,
+                                    core::ptr::null_mut(),
+                                    rect.x,
+                                    rect.y,
+                                    w,
+                                    hh,
+                                    SWP_NOZORDER | SWP_NOACTIVATE,
+                                );
+                                let _ = SetWindowPos(
+                                    h,
+                                    core::ptr::null_mut(),
+                                    -edge_crop,
+                                    -cap_crop,
+                                    w + edge_crop * 2,
+                                    hh + cap_crop + edge_crop,
+                                    SWP_NOZORDER | SWP_NOACTIVATE,
+                                );
+                            } else {
+                                let _ = SetWindowPos(
+                                    h,
+                                    core::ptr::null_mut(),
+                                    rect.x,
+                                    rect.y,
+                                    w,
+                                    hh,
+                                    SWP_NOZORDER | SWP_NOACTIVATE,
+                                );
+                            }
                             self.devtools_last_rect = Some(rect);
                         }
                     }
@@ -2931,7 +3159,7 @@ impl VaneEngine {
                 return true;
             }
 
-            // Poll briefly for the newly opened DevTools HWND and dock it inside our window
+            // Poll briefly for the newly opened DevTools HWND and dock it inside our clipper window
             let elapsed = self
                 .devtools_open_requested_at
                 .map(|t| t.elapsed())
@@ -2951,27 +3179,86 @@ impl VaneEngine {
             let now_hwnds = find_all_devtools_hwnds();
             if let Some(&new_raw) = now_hwnds.difference(&self.devtools_known_hwnds).next() {
                 let dt_hwnd = new_raw as HWND;
+                let w = rect.width.max(120);
+                let hh = rect.height.max(120);
+                let class_w: Vec<u16> = "STATIC\0".encode_utf16().collect();
+                let empty_w: Vec<u16> = "\0".encode_utf16().collect();
+                let clip_hwnd = unsafe {
+                    CreateWindowExW(
+                        0,
+                        class_w.as_ptr(),
+                        empty_w.as_ptr(),
+                        WS_CHILD | WS_VISIBLE | WS_CLIPCHILDREN | WS_CLIPSIBLINGS,
+                        rect.x,
+                        rect.y,
+                        w,
+                        hh,
+                        parent_hwnd,
+                        core::ptr::null_mut(),
+                        core::ptr::null_mut(),
+                        core::ptr::null(),
+                    )
+                };
+                let host = if !clip_hwnd.is_null() {
+                    self.devtools_clipper_hwnd = Some(clip_hwnd as isize);
+                    clip_hwnd
+                } else {
+                    parent_hwnd
+                };
                 unsafe {
+                    let ncrp_disabled: i32 = 1; // DWMNCRP_DISABLED
+                    let _ = DwmSetWindowAttribute(
+                        dt_hwnd,
+                        2, // DWMWA_NCRENDERING_POLICY
+                        &ncrp_disabled as *const i32 as *const c_void,
+                        4,
+                    );
                     let style = GetWindowLongPtrW(dt_hwnd, GWL_STYLE);
                     let child_style = (style
                         & !((WS_CAPTION
                             | WS_THICKFRAME
                             | WS_POPUP
                             | WS_BORDER
-                            | WS_DLGFRAME) as isize))
+                            | WS_DLGFRAME
+                            | WS_SYSMENU
+                            | WS_MINIMIZEBOX
+                            | WS_MAXIMIZEBOX) as isize))
                         | (WS_CHILD as isize)
                         | (WS_VISIBLE as isize);
-                    let _ = SetParent(dt_hwnd, parent_hwnd);
+                    let _ = SetParent(dt_hwnd, host);
                     SetWindowLongPtrW(dt_hwnd, GWL_STYLE, child_style);
-                    let _ = SetWindowPos(
-                        dt_hwnd,
-                        core::ptr::null_mut(),
-                        rect.x,
-                        rect.y,
-                        rect.width.max(120),
-                        rect.height.max(120),
-                        SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
-                    );
+                    if !clip_hwnd.is_null() {
+                        let (cap_crop, edge_crop) = devtools_crops(dt_hwnd);
+                        let _ = SetWindowPos(
+                            clip_hwnd,
+                            core::ptr::null_mut(),
+                            rect.x,
+                            rect.y,
+                            w,
+                            hh,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                        let _ = SetWindowPos(
+                            dt_hwnd,
+                            core::ptr::null_mut(),
+                            -edge_crop,
+                            -cap_crop,
+                            w + edge_crop * 2,
+                            hh + cap_crop + edge_crop,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                        ShowWindow(clip_hwnd, SW_SHOW);
+                    } else {
+                        let _ = SetWindowPos(
+                            dt_hwnd,
+                            core::ptr::null_mut(),
+                            rect.x,
+                            rect.y,
+                            w,
+                            hh,
+                            SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                        );
+                    }
                     ShowWindow(dt_hwnd, SW_SHOW);
                 }
                 self.devtools_hwnd = Some(new_raw);

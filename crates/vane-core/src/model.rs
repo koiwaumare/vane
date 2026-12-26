@@ -53,6 +53,10 @@ fn default_spatial_width() -> u16 {
     100
 }
 
+fn default_stage_depth() -> u16 {
+    55
+}
+
 fn default_perm_ask() -> String {
     "ask".to_string()
 }
@@ -489,6 +493,10 @@ pub struct DownloadEntry {
     pub status: DownloadStatus,
     #[serde(default)]
     pub size_bytes: u64,
+    #[serde(default)]
+    pub received_bytes: u64,
+    #[serde(default)]
+    pub total_bytes: u64,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
@@ -833,6 +841,14 @@ pub struct AppStateSnapshot {
     pub audio_spatial_width: u16,
     #[serde(default)]
     pub audio_ambience: u16,
+    #[serde(default = "default_stage_depth")]
+    pub audio_stage_depth: u16,
+    #[serde(default)]
+    pub audio_tweeter_air: i8,
+    #[serde(default)]
+    pub audio_sub_bass: i8,
+    #[serde(default)]
+    pub audio_lr_balance: i8,
     #[serde(default)]
     pub auto_refresh_secs: u64,
     #[serde(default)]
@@ -959,6 +975,10 @@ impl Default for AppStateSnapshot {
             audio_eq_bands: [0.0; 10],
             audio_spatial_width: 100,
             audio_ambience: 0,
+            audio_stage_depth: 55,
+            audio_tweeter_air: 0,
+            audio_sub_bass: 0,
+            audio_lr_balance: 0,
             auto_refresh_secs: 0,
             wallpaper_last_date: String::new(),
             devtools_dock_bottom: false,
@@ -1127,6 +1147,8 @@ mod tests {
             timestamp_secs: 100,
             status: DownloadStatus::Completed,
             size_bytes: 2048,
+            received_bytes: 2048,
+            total_bytes: 2048,
         };
         let encoded = serde_json::to_string(&entry).unwrap();
         let decoded: DownloadEntry = serde_json::from_str(&encoded).unwrap();

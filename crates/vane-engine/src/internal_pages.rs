@@ -14,6 +14,8 @@ pub struct ExtensionCardData {
     pub folder_path: String,
     pub has_service_worker: bool,
     pub has_dashboard: bool,
+    pub risk_level: String,
+    pub risk_summary: String,
 }
 
 #[derive(Debug, Clone)]
@@ -59,6 +61,7 @@ pub struct InternalPageData {
     pub history: Vec<(String, String, u64)>,
     /// `(id, filename, url, path, status_label, timestamp_secs, size_bytes)`
     pub downloads: Vec<(u64, String, String, String, String, u64, u64)>,
+    pub download_progress: std::collections::HashMap<u64, (u64, u64)>,
     pub main_pid: u32,
     pub main_ram_mb: f32,
     pub child_process_count: usize,
@@ -1821,10 +1824,34 @@ button.row:hover {{
   margin: 0;
 }}
 .ext-card-ver {{
-  font-size: 11.8px;
+  font-size: 11.2px;
   color: var(--muted);
+  background: var(--canvas);
+  border: 1px solid var(--border);
+  border-radius: 999px;
+  padding: 1px 7px;
   white-space: nowrap;
   flex-shrink: 0;
+}}
+.ext-risk-badge {{
+  font-size: 10.2px;
+  font-weight: 600;
+  padding: 1px 7px;
+  border-radius: 999px;
+  white-space: nowrap;
+  flex-shrink: 0;
+}}
+.ext-risk-low {{
+  color: #15803d;
+  background: rgba(22, 163, 74, 0.13);
+}}
+.ext-risk-moderate {{
+  color: #b45309;
+  background: rgba(217, 119, 6, 0.14);
+}}
+.ext-risk-high {{
+  color: #dc2626;
+  background: rgba(220, 38, 38, 0.13);
 }}
 .ext-card-desc {{
   margin: 4px 0 0;
@@ -2095,16 +2122,51 @@ button.row:hover {{
 .dl-row {{
   display: flex;
   align-items: center;
-  gap: 12px;
-  padding: 12px 14px;
+  gap: 14px;
+  padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 12px;
-  margin-bottom: 8px;
-  transition: border-color 110ms ease;
+  border-radius: 14px;
+  margin-bottom: 10px;
+  transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
 }}
 .dl-row:hover {{
   border-color: var(--accent);
+}}
+.dl-date-head {{
+  font-size: 12.5px;
+  font-weight: 600;
+  color: var(--muted);
+  margin: 18px 2px 8px;
+}}
+.dl-deleted {{
+  text-decoration: line-through;
+  color: var(--muted);
+}}
+.dl-deleted-pill {{
+  font-size: 11px;
+  color: var(--muted);
+  margin-left: 8px;
+}}
+.dl-prog-track {{
+  width: 100%;
+  max-width: 320px;
+  height: 4px;
+  border-radius: 999px;
+  background: var(--border);
+  overflow: hidden;
+  margin-top: 6px;
+}}
+.dl-prog-fill {{
+  height: 100%;
+  border-radius: 999px;
+  background: var(--accent);
+  transition: width 220ms ease;
+}}
+.dl-search-pill {{
+  max-width: 460px;
+  border-radius: 999px !important;
+  padding: 9px 16px !important;
 }}
 .dl-icon {{
   width: 36px;
@@ -2276,19 +2338,41 @@ button.row:hover {{
   function applyDownloadFilter() {{
     const rows = Array.from(document.querySelectorAll("[data-dl-row]"));
     if (rows.length === 0) return;
+    const dlGroups = document.getElementById("dl-groups");
     const q = histFilter ? histFilter.value.trim().toLowerCase() : "";
+    const now = new Date();
+    const todayKey = now.getFullYear() + "-" + (now.getMonth() + 1) + "-" + now.getDate();
+    const yest = new Date(now.getTime() - 86400000);
+    const yestKey = yest.getFullYear() + "-" + (yest.getMonth() + 1) + "-" + yest.getDate();
+    if (dlGroups) {{
+      Array.from(dlGroups.querySelectorAll(".dl-date-head")).forEach(function(h) {{ h.remove(); }});
+    }}
+    let lastGroup = "";
     rows.forEach(function(row) {{
       const hay = row.getAttribute("data-hay") || "";
       const st = (row.getAttribute("data-status") || "").toLowerCase();
       const matchQ = !q || hay.indexOf(q) !== -1;
       const matchS = activeDlStatus === "all" || st === activeDlStatus;
-      row.style.display = (matchQ && matchS) ? "" : "none";
-      const tEl = row.querySelector(".dl-time");
+      const show = matchQ && matchS;
+      row.style.display = show ? "" : "none";
       const ts = Number(row.getAttribute("data-ts") || 0);
+      const tEl = row.querySelector(".dl-time");
       if (tEl && ts > 0 && !tEl.getAttribute("data-fmt")) {{
         const dt = new Date(ts * 1000);
-        tEl.textContent = dt.toLocaleString(undefined, {{ month: "short", day: "numeric", hour: "2-digit", minute: "2-digit" }});
+        tEl.textContent = dt.toLocaleString(undefined, {{ hour: "2-digit", minute: "2-digit" }});
         tEl.setAttribute("data-fmt", "1");
+      }}
+      if (show && dlGroups && ts > 0) {{
+        const dt = new Date(ts * 1000);
+        const key = dt.getFullYear() + "-" + (dt.getMonth() + 1) + "-" + dt.getDate();
+        const label = key === todayKey ? "Today" : key === yestKey ? "Yesterday" : dt.toLocaleDateString(undefined, {{ month: "long", day: "numeric", year: "numeric" }});
+        if (label !== lastGroup) {{
+          const hdr = document.createElement("div");
+          hdr.className = "dl-date-head";
+          hdr.textContent = label;
+          dlGroups.insertBefore(hdr, row);
+          lastGroup = label;
+        }}
       }}
     }});
   }}
@@ -3358,39 +3442,81 @@ fn build_downloads(data: &InternalPageData) -> (String, String) {
     let mut rows_html = String::new();
     if data.downloads.is_empty() {
         rows_html.push_str(
-            r#"<div class="empty">No downloads yet. Files you save in Vane appear here with size, path, and quick open actions.</div>"#,
+            r#"<div class="empty">No downloads yet. Files you save in Vane appear here grouped by date with live progress, copy-link, and quick open actions.</div>"#,
         );
     } else {
         for (id, filename, url, path, status, ts, size_bytes) in &data.downloads {
-            let badge_cls = match status.as_str() {
-                "Completed" => "badge on",
-                "Failed" => "badge err",
-                _ => "badge off",
-            };
             let st_key = match status.as_str() {
                 "Completed" => "completed",
                 "Failed" => "failed",
                 _ => "inprogress",
             };
+            let is_done = st_key == "completed";
+            let is_prog = st_key == "inprogress";
+            let exists = !is_done || path.is_empty() || std::path::Path::new(path).exists();
             let hay = html_escape(&format!(
                 "{} {} {}",
                 filename.to_lowercase(),
                 url.to_lowercase(),
                 path.to_lowercase()
             ));
-            let size_str = format_size_label(*size_bytes);
-            let mut meta_parts = vec![html_escape(&host_label(url))];
-            if !size_str.is_empty() {
-                meta_parts.push(html_escape(&size_str));
+            let (recv_b, tot_b) = data
+                .download_progress
+                .get(id)
+                .copied()
+                .unwrap_or((0, *size_bytes));
+            let display_size = if is_prog && recv_b > 0 {
+                if tot_b > 0 {
+                    format!("{} / {}", format_size_label(recv_b), format_size_label(tot_b))
+                } else {
+                    format!("{} downloaded", format_size_label(recv_b))
+                }
+            } else {
+                format_size_label(*size_bytes)
+            };
+            let src_host = html_escape(url.split('/').take(3).collect::<Vec<_>>().join("/").trim_end_matches('/'));
+            let title_html = if is_done && !exists {
+                format!(
+                    r#"<p class="h-title"><span class="dl-deleted">{}</span><span class="dl-deleted-pill">Deleted</span></p>"#,
+                    html_escape(filename)
+                )
+            } else if is_done && !path.is_empty() {
+                format!(
+                    r#"<p class="h-title"><button type="button" class="ext-link-btn" style="font-size:13.6px;font-weight:600;padding:0;" data-cmd="dl_open:{id}">{}</button></p>"#,
+                    html_escape(filename)
+                )
+            } else {
+                format!(r#"<p class="h-title">{}</p>"#, html_escape(filename))
+            };
+            let mut sub_parts = vec![format!("From {src_host}")];
+            if !display_size.is_empty() {
+                sub_parts.push(html_escape(&display_size));
             }
-            let sub_meta = meta_parts.join(" &middot; ");
-            let open_btn = if status == "Completed" && !path.is_empty() {
-                format!(r#"<button type="button" class="btn-ghost" data-cmd="dl_open:{id}">Open</button>"#)
+            if st_key == "failed" {
+                sub_parts.push("<span style=\"color:#dc2626;\">Failed</span>".to_string());
+            }
+            let prog_bar = if is_prog {
+                let pct = if tot_b > 0 {
+                    ((recv_b as f32 / tot_b as f32) * 100.0).clamp(6.0, 99.0)
+                } else {
+                    38.0
+                };
+                format!(r#"<div class="dl-prog-track"><div class="dl-prog-fill" style="width:{pct:.1}%;"></div></div>"#)
             } else {
                 String::new()
             };
-            let reveal_btn = if !path.is_empty() {
-                format!(r#"<button type="button" class="btn-ghost" data-cmd="dl_reveal:{id}">Show in Folder</button>"#)
+            let reveal_btn = if !path.is_empty() && exists {
+                format!(
+                    r#"<button type="button" class="icon-act" data-cmd="dl_reveal:{id}" title="Show in folder" aria-label="Show in folder"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M3 7a2 2 0 0 1 2-2h4l2 2h8a2 2 0 0 1 2 2v8a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2V7z" stroke="currentColor" stroke-width="1.8"/></svg></button>"#
+                )
+            } else {
+                String::new()
+            };
+            let copy_btn = if !url.is_empty() {
+                format!(
+                    r#"<button type="button" class="icon-act" data-cmd="copy_text:{}" title="Copy download link" aria-label="Copy download link"><svg width="15" height="15" viewBox="0 0 24 24" fill="none"><path d="M10 13a5 5 0 0 0 7.07 0l2.83-2.83a5 5 0 0 0-7.07-7.07L11 4.93M14 11a5 5 0 0 0-7.07 0L4.1 13.83a5 5 0 0 0 7.07 7.07L13 19.07" stroke="currentColor" stroke-width="1.8" stroke-linecap="round"/></svg></button>"#,
+                    html_escape(url)
+                )
             } else {
                 String::new()
             };
@@ -3398,12 +3524,12 @@ fn build_downloads(data: &InternalPageData) -> (String, String) {
                 r##"<div class="dl-row" data-dl-row="1" data-status="{st_key}" data-ts="{ts}" data-hay="{hay}">
   <span class="dl-icon">{}</span>
   <div class="dl-meta">
-    <p class="h-title">{}</p>
-    <p class="h-sub">{sub_meta} &middot; <span class="dl-time"></span></p>
+    {title_html}
+    <p class="h-sub">{} &middot; <span class="dl-time"></span></p>
+    {prog_bar}
   </div>
-  <span class="{badge_cls}">{}</span>
   <div class="dl-actions">
-    {open_btn}
+    {copy_btn}
     {reveal_btn}
     <button type="button" class="icon-act danger" data-cmd="dl_remove:{id}" title="Remove from list" aria-label="Remove download">
       <svg width="14" height="14" viewBox="0 0 24 24" fill="none"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
@@ -3411,8 +3537,7 @@ fn build_downloads(data: &InternalPageData) -> (String, String) {
   </div>
 </div>"##,
                 file_type_svg(filename),
-                html_escape(filename),
-                html_escape(status)
+                sub_parts.join(" &middot; ")
             ));
         }
     }
@@ -3420,7 +3545,7 @@ fn build_downloads(data: &InternalPageData) -> (String, String) {
     let clear_btn = if data.downloads.is_empty() {
         String::new()
     } else {
-        r#"<button type="button" class="btn-ghost" data-cmd="clear_downloads">Clear List</button>"#
+        r#"<button type="button" class="btn-ghost" data-cmd="clear_downloads">Clear all</button>"#
             .to_string()
     };
     let folder_note = if data.download_dir.is_empty() {
@@ -3430,9 +3555,9 @@ fn build_downloads(data: &InternalPageData) -> (String, String) {
     };
 
     let ask_btn = if data.ask_download_location {
-        r#"<button type="button" class="btn-ghost active" data-cmd="ask_dl_toggle">Ask Where to Save: On</button>"#
+        r#"<button type="button" class="btn-ghost active" data-cmd="ask_dl_toggle">Ask: On</button>"#
     } else {
-        r#"<button type="button" class="btn-ghost" data-cmd="ask_dl_toggle">Ask Where to Save: Off</button>"#
+        r#"<button type="button" class="btn-ghost" data-cmd="ask_dl_toggle">Ask: Off</button>"#
     };
 
     let body = format!(
@@ -3441,27 +3566,27 @@ fn build_downloads(data: &InternalPageData) -> (String, String) {
     <div class="page-brand">
       {}
       <div>
-        <h1 class="page-title">Downloads</h1>
+        <h1 class="page-title">Download history</h1>
         <p class="page-sub">{} item(s) &middot; Saving to {}</p>
       </div>
     </div>
+    <div style="flex:1;display:flex;justify-content:center;padding:0 12px;">
+      <input id="history-filter" class="text-input dl-search-pill" type="search" placeholder="Search download history" aria-label="Search download history">
+    </div>
     <div class="controls-row">
       {ask_btn}
-      <button type="button" class="btn-ghost" data-cmd="dl_open_folder">Open in Explorer</button>
+      <button type="button" class="btn-ghost" data-cmd="dl_open_folder">Open Folder</button>
       {clear_btn}
     </div>
   </div>
   {}
-  <div class="inline-form" style="margin-bottom:12px;">
-    <input id="history-filter" class="text-input" type="search" placeholder="Search downloads by filename or site..." aria-label="Search downloads">
-  </div>
   <div class="seg-row" role="tablist" aria-label="Filter by status">
     <button type="button" class="seg-btn active" data-dl-filter="all">All</button>
     <button type="button" class="seg-btn" data-dl-filter="completed">Completed</button>
     <button type="button" class="seg-btn" data-dl-filter="inprogress">Downloading</button>
     <button type="button" class="seg-btn" data-dl-filter="failed">Failed</button>
   </div>
-  {rows_html}
+  <div id="dl-groups">{rows_html}</div>
 </main>"#,
         vane_logo_svg(34),
         data.downloads.len(),
@@ -3539,6 +3664,7 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
       <div class="ext-card-head">
         <h3 class="ext-card-name">{}</h3>
         <span class="ext-card-ver">{}</span>
+        <span class="ext-risk-badge ext-risk-{}" title="{}">{}</span>
       </div>
       <p class="ext-card-desc">{}</p>
       {dev_meta}
@@ -3559,6 +3685,13 @@ fn build_extensions(data: &InternalPageData) -> (String, String) {
 </article>"#,
                 html_escape(&ext.name),
                 html_escape(&ext.version),
+                html_escape(&ext.risk_level),
+                html_escape(&ext.risk_summary),
+                html_escape(match ext.risk_level.as_str() {
+                    "high" => "High Access",
+                    "moderate" => "Moderate",
+                    _ => "Low Access",
+                }),
                 html_escape(desc),
                 html_escape(&ext.id),
                 html_escape(display_id),
@@ -3979,7 +4112,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane 1.6.2 · Made by koiwaumare · Chromium {}</p>
+        <p class="page-sub">Vane 1.6.3 · Made by koiwaumare · Chromium {}</p>
       </div>
     </div>
   </div>
@@ -4223,17 +4356,43 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         }
     }
 
+    let ext_low = data.extensions.iter().filter(|e| e.risk_level == "low").count();
+    let ext_mod = data.extensions.iter().filter(|e| e.risk_level == "moderate").count();
+    let ext_high = data.extensions.iter().filter(|e| e.risk_level == "high").count();
+    let report = crate::build_vengine_report(
+        &data.webview2_version,
+        1 + data.child_process_count,
+        data.tab_count.saturating_sub(data.suspended_count),
+        data.suspended_count,
+        data.enable_drm,
+        data.enable_vane_acoustics,
+        ext_low,
+        ext_mod,
+        ext_high,
+    );
+    let mut sub_rows = String::new();
+    for s in &report.subsystems {
+        let b_cls = if s.status == "Audit Notice" { "badge err" } else { "badge on" };
+        sub_rows.push_str(&format!(
+            r#"<div class="row"><div><p class="row-title">{}</p><p class="row-sub">{} · {}</p></div><span class="{b_cls}">{}</span></div>"#,
+            html_escape(s.name),
+            html_escape(&s.stack),
+            html_escape(&s.detail),
+            html_escape(s.status),
+        ));
+    }
+
     let libs = [
-        ("vane-app", "1.2.0", "Desktop shell, windowing, UI chrome, shortcuts, state orchestration"),
-        ("vane-engine", "1.2.0", "Dual-backend vEngine, CWS CRX3 installer, screen capture, audio DSP, news & FX workers"),
-        ("vane-core", "1.2.0", "Vane Command evaluator, tab groups, atomic state store, URL normalization, MV3 manifest parser"),
+        ("vane-app", "1.6.3", "Desktop shell, windowing, UI chrome, shortcuts, state orchestration"),
+        ("vane-engine", "1.6.3", "vEngine subsystems, pure-Rust CRX3 zip installer, WASAPI/rustfft, HRTF 3D DSP, DevTools clipper"),
+        ("vane-core", "1.6.3", "Vane Command evaluator, extension permission auditor, notes, vault, atomic state store"),
         ("wry", "0.58.2", "Cross-platform Chromium embedding layer"),
+        ("cpal / rustfft", "0.15.3 / 6.4.1", "Live WASAPI loopback audio capture and 2048-pt Hann FFT spectrum analyzer"),
+        ("window-vibrancy / material-colors", "0.6.0 / 0.4.2", "Native Mica/Acrylic/Tabbed glass and Google Material You HCT color roles"),
+        ("zip", "2.6.1", "Pure-Rust streaming CRX3/ZIP extension unpacker with zip-slip protection"),
         ("eframe / egui / egui_glow", "0.31.1", "Immediate-mode GPU UI renderer (OpenGL)"),
-        ("winit / glutin", "0.30.13 / 0.32.3", "Native OS event loop and WGL context management"),
-        ("windows-sys", "0.59.0", "Direct Win32 DWM, Shell AppUserModelID, Save-As dialogs, ToolHelp, WinHTTP"),
-        ("serde / serde_json", "1.0.230 / 1.0.157", "Atomic JSON session and config persistence"),
-        ("url", "2.5.9", "WHATWG URL parsing and normalization"),
-        ("image", "0.25.10", "PNG decoding/encoding for favicons and embedded Windows .ico assets"),
+        ("windows-sys", "0.59.0", "Direct Win32 DWM, clipper docking, AppUserModelID, WinHTTP streaming"),
+        ("serde / serde_json / url / image", "1.x / 2.5 / 0.25", "Atomic JSON persistence, WHATWG URL normalization, PNG/ICO codecs"),
     ];
     let mut lib_rows = String::new();
     for (name, ver, role) in libs {
@@ -4291,6 +4450,10 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
     <div class="row"><div><p class="row-title">Contextual Universal Launcher (Ctrl+Space)</p><p class="row-sub">Automatically scopes search to active site (YouTube, GitHub, Reddit) or universal Google</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Tab-Bound Split View &amp; Tab Groups</p><p class="row-sub">Split pairs stay attached to their tabs while new tabs open full-width cleanly</p></div><span class="badge on">Active</span></div>
     <div class="row"><div><p class="row-title">Media Pipe &amp; Force-Enabled PiP (Alt+P)</p><p class="row-sub">Sidebar seekable media control and Picture-in-Picture even when pages suppress it</p></div><span class="badge on">Active</span></div>
+  </section>
+  <section class="group">
+    <h2 class="group-title">vEngine Core Subsystems</h2>
+    {sub_rows}
   </section>
   <section class="group">
     <h2 class="group-title">Running Libraries and Crates</h2>
@@ -5643,6 +5806,8 @@ mod tests {
                 folder_path: "C:\\extensions\\vane-badge".to_string(),
                 has_service_worker: false,
                 has_dashboard: false,
+                risk_level: "low".to_string(),
+                risk_summary: "Low Access: minimal permissions".to_string(),
             }],
             ext_developer_mode: true,
             ext_pin_new_to_toolbar: true,
@@ -5660,6 +5825,7 @@ mod tests {
                 1700000000,
                 2_457_600,
             )],
+            download_progress: std::collections::HashMap::new(),
             main_pid: 1234,
             main_ram_mb: 42.5,
             child_process_count: 4,
@@ -5755,9 +5921,17 @@ mod tests {
         assert_eq!(t_dl, "Downloads");
         assert!(html_dl.contains("vane-setup.zip"));
         assert!(html_dl.contains("clear_downloads"));
-        assert!(html_dl.contains("dl_open:1"));
-        assert!(html_dl.contains("dl_reveal:1"));
+        assert!(html_dl.contains("dl-deleted"));
         assert!(html_dl.contains("dl_open_folder"));
+
+        let tmp_file = std::env::temp_dir().join(format!("vane_dl_test_{}.txt", std::process::id()));
+        std::fs::write(&tmp_file, b"ok").unwrap();
+        let mut live_data = data.clone();
+        live_data.downloads[0].3 = tmp_file.to_string_lossy().to_string();
+        let (_, html_dl_live) = build_internal_page_html("vane://downloads", &live_data);
+        assert!(html_dl_live.contains("dl_open:1"));
+        assert!(html_dl_live.contains("dl_reveal:1"));
+        let _ = std::fs::remove_file(&tmp_file);
 
         let (t_set, html_set) = build_internal_page_html("vane://settings", &data);
         assert_eq!(t_set, "Settings");

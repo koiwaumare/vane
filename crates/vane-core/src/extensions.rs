@@ -148,6 +148,110 @@ impl LoadedExtension {
             .as_deref()
             .or_else(|| self.manifest.options_ui.as_ref().and_then(|o| o.page.as_deref()))
     }
+
+    pub fn audit_permissions(&self) -> ExtensionAudit {
+        let mut flags: Vec<String> = Vec::new();
+        let mut high = false;
+        let mut moderate = false;
+
+        let high_perms = [
+            "debugger",
+            "cookies",
+            "webRequestBlocking",
+            "proxy",
+            "nativeMessaging",
+            "clipboardRead",
+        ];
+        let mod_perms = [
+            "tabs",
+            "history",
+            "bookmarks",
+            "downloads",
+            "webNavigation",
+            "scripting",
+            "storage",
+        ];
+
+        for perm in &self.manifest.permissions {
+            if high_perms.iter().any(|p| p.eq_ignore_ascii_case(perm)) {
+                high = true;
+                let tag = perm.clone();
+                if !flags.contains(&tag) {
+                    flags.push(tag);
+                }
+            } else if mod_perms.iter().any(|p| p.eq_ignore_ascii_case(perm)) {
+                moderate = true;
+                let tag = perm.clone();
+                if !flags.contains(&tag) {
+                    flags.push(tag);
+                }
+            }
+        }
+
+        let patterns = self.manifest.all_url_patterns();
+        let mut broad_hosts = false;
+        for pat in &patterns {
+            let p = pat.trim();
+            if p == "<all_urls>" || p == "*://*/*" || p == "http://*/*" || p == "https://*/*" {
+                high = true;
+                broad_hosts = true;
+                let tag = p.to_string();
+                if !flags.contains(&tag) {
+                    flags.push(tag);
+                }
+            }
+        }
+        if !broad_hosts && patterns.len() > 1 {
+            moderate = true;
+            flags.push(format!("{} host patterns", patterns.len()));
+        }
+
+        let risk = if high {
+            ExtensionRiskLevel::High
+        } else if moderate {
+            ExtensionRiskLevel::Moderate
+        } else {
+            ExtensionRiskLevel::Low
+        };
+        let summary = if flags.is_empty() {
+            "Scoped declarative or minimal permissions.".to_string()
+        } else {
+            format!("{}: {}", risk.label(), flags.join(", "))
+        };
+        ExtensionAudit { risk, summary, flags }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+pub enum ExtensionRiskLevel {
+    Low,
+    Moderate,
+    High,
+}
+
+impl ExtensionRiskLevel {
+    pub fn label(self) -> &'static str {
+        match self {
+            ExtensionRiskLevel::Low => "Low Access",
+            ExtensionRiskLevel::Moderate => "Moderate Access",
+            ExtensionRiskLevel::High => "High Access",
+        }
+    }
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ExtensionRiskLevel::Low => "low",
+            ExtensionRiskLevel::Moderate => "moderate",
+            ExtensionRiskLevel::High => "high",
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct ExtensionAudit {
+    pub risk: ExtensionRiskLevel,
+    pub summary: String,
+    pub flags: Vec<String>,
 }
 
 #[derive(Debug, Clone)]
@@ -190,6 +294,9 @@ pub fn scan_extensions_dir(
             .file_name()
             .map(|s| s.to_string_lossy().to_string())
             .unwrap_or_else(|| "unknown".to_string());
+        if folder_name.starts_with('.') {
+            continue;
+        }
         let manifest_path = dir.join("manifest.json");
         if !manifest_path.exists() {
             continue;
@@ -468,5 +575,41 @@ mod tests {
         assert_eq!(exts[0].manifest.name, "uBlock Origin Lite");
         assert_eq!(exts[0].manifest.description, "An efficient content blocker.");
         let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn audits_extension_permission_risk_levels() {
+        let mk = |perms: Vec<&str>, hosts: Vec<&str>| LoadedExtension {
+            id: "demo".to_string(),
+            path: PathBuf::from("demo"),
+            enabled: true,
+            manifest: ExtensionManifest {
+                manifest_version: 3,
+                name: "Demo".to_string(),
+                version: "1.0.0".to_string(),
+                description: String::new(),
+                default_locale: None,
+                icons: std::collections::BTreeMap::new(),
+                options_page: None,
+                options_ui: None,
+                permissions: perms.into_iter().map(str::to_string).collect(),
+                host_permissions: hosts.into_iter().map(str::to_string).collect(),
+                content_scripts: Vec::new(),
+                background: None,
+                action: None,
+            },
+        };
+        assert_eq!(
+            mk(vec!["declarativeNetRequest"], vec!["https://example.com/*"]).audit_permissions().risk,
+            ExtensionRiskLevel::Low
+        );
+        assert_eq!(
+            mk(vec!["tabs", "storage"], vec!["https://a.com/*", "https://b.com/*"]).audit_permissions().risk,
+            ExtensionRiskLevel::Moderate
+        );
+        let high = mk(vec!["cookies"], vec!["<all_urls>"]).audit_permissions();
+        assert_eq!(high.risk, ExtensionRiskLevel::High);
+        assert!(high.flags.iter().any(|f| f == "cookies"));
+        assert!(high.flags.iter().any(|f| f == "<all_urls>"));
     }
 }

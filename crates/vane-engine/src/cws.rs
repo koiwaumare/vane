@@ -230,22 +230,60 @@ fn install_cws_package(
         message: msg,
     };
 
-    emit(15, format!("Connecting to Chrome Web Store for {}...", req.display_name));
+    emit(10, format!("Connecting to Chrome Web Store for {}...", req.display_name));
+
+    let raw_wv = crate::webview2_runtime_version().unwrap_or_default();
+    let prod_ver = if raw_wv
+        .split('.')
+        .filter(|s| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit()))
+        .count()
+        >= 3
+    {
+        raw_wv.split_whitespace().next().unwrap_or("136.0.7103.93").to_string()
+    } else {
+        "136.0.7103.93".to_string()
+    };
 
     let crx_urls = [
         format!(
-            "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromecrx&prodchannel=stable&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion=134.0.6998.89&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
+            "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromecrx&prodchannel=stable&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion={prod_ver}&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
             req.extension_id
         ),
         format!(
-            "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromiumcrx&prodchannel=unknown&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion=134.0.6998.89&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
+            "https://clients2.google.com/service/update2/crx?response=redirect&prod=chrome&prodchannel=unknown&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion={prod_ver}&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
+            req.extension_id
+        ),
+        format!(
+            "https://clients2.google.com/service/update2/crx?response=redirect&prod=chromiumcrx&prodchannel=unknown&os=win&arch=x64&os_arch=x64&nacl_arch=x86-64&prodversion={prod_ver}&acceptformat=crx2,crx3&x=id%3D{}%26installsource%3Dondemand%26uc",
             req.extension_id
         ),
     ];
     let mut last_err = String::from("Unknown download error");
     let mut downloaded = None;
-    for url in &crx_urls {
-        match download_https_with_redirects(url, 6, 48 * 1024 * 1024) {
+    for (attempt, url) in crx_urls.iter().enumerate() {
+        let mut last_pct: u8 = 0;
+        let res = download_https_with_redirects(url, 8, 64 * 1024 * 1024, |recv, total| {
+            let pct = if total > 0 {
+                (12 + ((recv.saturating_mul(60)) / total).min(60)) as u8
+            } else {
+                (14 + (recv / (64 * 1024)).min(52)) as u8
+            };
+            if pct >= last_pct.saturating_add(4) || recv == total && total > 0 {
+                last_pct = pct;
+                let kb = (recv / 1024).max(1);
+                let msg = if total > 0 {
+                    format!(
+                        "Downloading {} ({kb} / {} KB)...",
+                        req.display_name,
+                        (total / 1024).max(kb)
+                    )
+                } else {
+                    format!("Downloading {} ({kb} KB)...", req.display_name)
+                };
+                emit(pct, msg);
+            }
+        });
+        match res {
             Ok(b) if !b.is_empty() => {
                 downloaded = Some(b);
                 break;
@@ -255,6 +293,9 @@ fn install_cws_package(
             }
             Err(e) => {
                 last_err = e;
+                if attempt + 1 < crx_urls.len() {
+                    emit(14, format!("Retrying Chrome Web Store mirror for {}...", req.display_name));
+                }
             }
         }
     }
@@ -263,7 +304,14 @@ fn install_cws_package(
         None => return fail(format!("{} download failed: {last_err}", req.display_name)),
     };
 
-    emit(48, format!("Downloaded {} ({} KB) — unpacking CRX3...", req.display_name, (bytes.len() / 1024).max(1)));
+    emit(
+        74,
+        format!(
+            "Downloaded {} ({} KB) — unpacking CRX3...",
+            req.display_name,
+            (bytes.len() / 1024).max(1)
+        ),
+    );
     let zip_slice = match strip_crx_header_to_zip(&bytes) {
         Ok(z) => z,
         Err(e) => return fail(format!("{} package error: {e}", req.display_name)),
@@ -274,19 +322,26 @@ fn install_cws_package(
         .map(|d| d.as_millis())
         .unwrap_or(0);
     let temp_root = std::env::temp_dir().join(format!("vane_cws_{}_{}", req.extension_id, stamp));
-    let zip_path = temp_root.join("pkg.zip");
     let extract_dir = temp_root.join("extracted");
 
     if let Err(e) = fs::create_dir_all(&extract_dir) {
         return fail(format!("Temp dir failed: {e}"));
     }
-    if let Err(e) = fs::write(&zip_path, zip_slice) {
-        let _ = fs::remove_dir_all(&temp_root);
-        return fail(format!("Could not write archive: {e}"));
-    }
 
-    emit(74, format!("Extracting & sanitizing {} manifest...", req.display_name));
-    if let Err(e) = extract_zip_windows(&zip_path, &extract_dir) {
+    let mut last_ext_pct: u8 = 74;
+    if let Err(e) = extract_zip_archive(zip_slice, &extract_dir, |done, total| {
+        if total == 0 {
+            return;
+        }
+        let pct = (74 + ((done.saturating_mul(20)) / total).min(20)) as u8;
+        if pct >= last_ext_pct.saturating_add(5) || done == total {
+            last_ext_pct = pct;
+            emit(
+                pct,
+                format!("Extracting {} ({done}/{total} files)...", req.display_name),
+            );
+        }
+    }) {
         let _ = fs::remove_dir_all(&temp_root);
         return fail(format!("{} extraction failed: {e}", req.display_name));
     }
@@ -404,7 +459,9 @@ pub fn read_cws_id_marker(ext_dir: &Path) -> Option<String> {
     }
 }
 
-/// Safely removes an installed extension folder inside `extensions_dir`.
+/// Safely and smoothly removes an installed extension folder inside `extensions_dir`.
+/// Uses an instant NTFS rename to a hidden `.vane_trash_*` folder so UI never stalls
+/// or crashes even if Chromium momentarily holds a file handle, then cleans up async.
 pub fn uninstall_extension_folder(extensions_dir: &Path, folder_id: &str) -> Result<(), String> {
     let clean = folder_id.trim();
     if clean.is_empty()
@@ -418,6 +475,31 @@ pub fn uninstall_extension_folder(extensions_dir: &Path, folder_id: &str) -> Res
     let target = extensions_dir.join(clean);
     if !target.exists() {
         return Err("Extension folder not found.".to_string());
+    }
+    let stamp = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| d.as_millis())
+        .unwrap_or(0);
+    let trash = extensions_dir.join(format!(".vane_trash_{stamp}_{clean}"));
+    let ext_root = extensions_dir.to_path_buf();
+    if fs::rename(&target, &trash).is_ok() {
+        thread::spawn(move || {
+            for attempt in 0..8 {
+                if fs::remove_dir_all(&trash).is_ok() || !trash.exists() {
+                    break;
+                }
+                thread::sleep(std::time::Duration::from_millis(200 + attempt * 120));
+            }
+            if let Ok(entries) = fs::read_dir(&ext_root) {
+                for entry in entries.flatten() {
+                    let name = entry.file_name().to_string_lossy().to_string();
+                    if name.starts_with(".vane_trash_") {
+                        let _ = fs::remove_dir_all(entry.path());
+                    }
+                }
+            }
+        });
+        return Ok(());
     }
     fs::remove_dir_all(&target).map_err(|e| format!("Could not remove extension: {e}"))
 }
@@ -464,37 +546,38 @@ fn copy_dir_recursive(src: &Path, dst: &Path) -> std::io::Result<()> {
     Ok(())
 }
 
-#[cfg(windows)]
-fn extract_zip_windows(zip_path: &Path, dest: &Path) -> Result<(), String> {
-    use std::os::windows::process::CommandExt;
-    use std::process::Command;
-    const CREATE_NO_WINDOW: u32 = 0x0800_0000;
-
-    let zip_escaped = zip_path.to_string_lossy().replace('\'', "''");
-    let dst_escaped = dest.to_string_lossy().replace('\'', "''");
-    let script = format!(
-        "Expand-Archive -LiteralPath '{zip_escaped}' -DestinationPath '{dst_escaped}' -Force"
-    );
-    let output = Command::new("powershell")
-        .args(["-NoProfile", "-NonInteractive", "-WindowStyle", "Hidden", "-Command", &script])
-        .creation_flags(CREATE_NO_WINDOW)
-        .output()
-        .map_err(|e| e.to_string())?;
-    if output.status.success() {
-        Ok(())
-    } else {
-        let stderr = String::from_utf8_lossy(&output.stderr).trim().to_string();
-        Err(if stderr.is_empty() {
-            "Expand-Archive returned non-zero status".to_string()
+fn extract_zip_archive<F>(
+    zip_bytes: &[u8],
+    dest: &Path,
+    mut on_progress: F,
+) -> Result<(), String>
+where
+    F: FnMut(usize, usize),
+{
+    let cursor = std::io::Cursor::new(zip_bytes);
+    let mut archive = zip::ZipArchive::new(cursor).map_err(|e| format!("Invalid ZIP archive: {e}"))?;
+    let total = archive.len();
+    for i in 0..total {
+        let mut entry = archive
+            .by_index(i)
+            .map_err(|e| format!("Archive entry error: {e}"))?;
+        let Some(rel_path) = entry.enclosed_name() else {
+            continue;
+        };
+        let out_path = dest.join(rel_path);
+        if entry.is_dir() {
+            fs::create_dir_all(&out_path).map_err(|e| format!("mkdir failed: {e}"))?;
         } else {
-            stderr
-        })
+            if let Some(parent) = out_path.parent() {
+                fs::create_dir_all(parent).map_err(|e| format!("mkdir failed: {e}"))?;
+            }
+            let mut outfile =
+                fs::File::create(&out_path).map_err(|e| format!("create failed: {e}"))?;
+            std::io::copy(&mut entry, &mut outfile).map_err(|e| format!("write failed: {e}"))?;
+        }
+        on_progress(i + 1, total);
     }
-}
-
-#[cfg(not(windows))]
-fn extract_zip_windows(_zip_path: &Path, _dest: &Path) -> Result<(), String> {
-    Err("ZIP extraction is currently Windows-only.".to_string())
+    Ok(())
 }
 
 #[cfg(windows)]
@@ -503,11 +586,15 @@ fn to_wide_null(s: &str) -> Vec<u16> {
 }
 
 #[cfg(windows)]
-fn download_https_with_redirects(
+fn download_https_with_redirects<F>(
     url_str: &str,
     max_hops: usize,
     max_bytes: usize,
-) -> Result<Vec<u8>, String> {
+    mut on_progress: F,
+) -> Result<Vec<u8>, String>
+where
+    F: FnMut(u64, u64),
+{
     use core::ptr;
     use windows_sys::Win32::Networking::WinHttp::{
         WinHttpCloseHandle, WinHttpConnect, WinHttpOpen, WinHttpOpenRequest,
@@ -515,7 +602,8 @@ fn download_https_with_redirects(
         WinHttpSendRequest, WinHttpSetOption, WinHttpSetTimeouts, INTERNET_DEFAULT_HTTPS_PORT,
         WINHTTP_ACCESS_TYPE_AUTOMATIC_PROXY, WINHTTP_FLAG_SECURE,
         WINHTTP_OPTION_REDIRECT_POLICY, WINHTTP_OPTION_REDIRECT_POLICY_NEVER,
-        WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION, WINHTTP_QUERY_STATUS_CODE,
+        WINHTTP_QUERY_CONTENT_LENGTH, WINHTTP_QUERY_FLAG_NUMBER, WINHTTP_QUERY_LOCATION,
+        WINHTTP_QUERY_STATUS_CODE,
     };
 
     let mut current = url_str.to_string();
@@ -530,8 +618,9 @@ fn download_https_with_redirects(
         }
 
         let ua = to_wide_null(
-            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/132.0.0.0 Safari/537.36",
+            "Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/136.0.0.0 Safari/537.36",
         );
+        let headers_w = to_wide_null("Accept: */*\r\n");
         let host_w = to_wide_null(&host);
         let verb_w = to_wide_null("GET");
         let path_w = to_wide_null(&path);
@@ -552,7 +641,7 @@ fn download_https_with_redirects(
             if session.is_null() {
                 return Err("WinHttpOpen failed".to_string());
             }
-            let _ = WinHttpSetTimeouts(session, 5000, 6000, 6000, 20000);
+            let _ = WinHttpSetTimeouts(session, 8000, 10000, 10000, 45000);
 
             let conn = WinHttpConnect(session, host_w.as_ptr(), port, 0);
             if !conn.is_null() {
@@ -573,7 +662,15 @@ fn download_https_with_redirects(
                         &redir_policy as *const u32 as *const core::ffi::c_void,
                         core::mem::size_of::<u32>() as u32,
                     );
-                    if WinHttpSendRequest(req, ptr::null(), 0, ptr::null(), 0, 0, 0) != 0
+                    if WinHttpSendRequest(
+                        req,
+                        headers_w.as_ptr(),
+                        headers_w.len().saturating_sub(1) as u32,
+                        ptr::null(),
+                        0,
+                        0,
+                        0,
+                    ) != 0
                         && WinHttpReceiveResponse(req, ptr::null_mut()) != 0
                     {
                         req_ok = true;
@@ -588,7 +685,7 @@ fn download_https_with_redirects(
                         );
 
                         if matches!(status_code, 301 | 302 | 303 | 307 | 308) {
-                            let mut buf = vec![0u16; 2048];
+                            let mut buf = vec![0u16; 4096];
                             let mut byte_len = (buf.len() * 2) as u32;
                             if WinHttpQueryHeaders(
                                 req,
@@ -603,6 +700,24 @@ fn download_https_with_redirects(
                                 location = Some(String::from_utf16_lossy(&buf[..u16_len]));
                             }
                         } else if status_code == 200 {
+                            let mut content_len: u32 = 0;
+                            let mut cl_sz = core::mem::size_of::<u32>() as u32;
+                            let total_bytes = if WinHttpQueryHeaders(
+                                req,
+                                WINHTTP_QUERY_CONTENT_LENGTH | WINHTTP_QUERY_FLAG_NUMBER,
+                                ptr::null(),
+                                &mut content_len as *mut u32 as *mut core::ffi::c_void,
+                                &mut cl_sz,
+                                ptr::null_mut(),
+                            ) != 0
+                            {
+                                content_len as u64
+                            } else {
+                                0u64
+                            };
+                            if total_bytes > 0 && (total_bytes as usize) <= max_bytes {
+                                body.reserve(total_bytes as usize);
+                            }
                             let mut avail: u32 = 0;
                             loop {
                                 if WinHttpQueryDataAvailable(req, &mut avail) == 0 || avail == 0 {
@@ -627,6 +742,7 @@ fn download_https_with_redirects(
                                     break;
                                 }
                                 body.truncate(start + read as usize);
+                                on_progress(body.len() as u64, total_bytes);
                                 if read == 0 {
                                     break;
                                 }
@@ -669,11 +785,15 @@ fn download_https_with_redirects(
 }
 
 #[cfg(not(windows))]
-fn download_https_with_redirects(
+fn download_https_with_redirects<F>(
     _url_str: &str,
     _max_hops: usize,
     _max_bytes: usize,
-) -> Result<Vec<u8>, String> {
+    _on_progress: F,
+) -> Result<Vec<u8>, String>
+where
+    F: FnMut(u64, u64),
+{
     Err("Chrome Web Store download is currently Windows-only.".to_string())
 }
 

@@ -606,6 +606,95 @@ pub fn apply_with_custom(ctx: &egui::Context, mode: ThemeMode, accent: AccentThe
     });
 }
 
+fn build_visuals_from_palette(mode: ThemeMode, p: Palette) -> Visuals {
+    let mut visuals = match mode {
+        ThemeMode::Ink => Visuals::dark(),
+        ThemeMode::Paper => Visuals::light(),
+    };
+    visuals.dark_mode = matches!(mode, ThemeMode::Ink);
+    visuals.panel_fill = p.frame_bg;
+    visuals.window_fill = p.surface_elevated;
+    visuals.extreme_bg_color = p.surface_active;
+    visuals.faint_bg_color = p.surface;
+    visuals.override_text_color = Some(p.ink);
+    visuals.window_corner_radius = CornerRadius::same(12);
+    visuals.menu_corner_radius = CornerRadius::same(10);
+
+    let radius = CornerRadius::same(9);
+
+    visuals.widgets.noninteractive.bg_fill = p.frame_bg;
+    visuals.widgets.noninteractive.weak_bg_fill = p.frame_bg;
+    visuals.widgets.noninteractive.bg_stroke = Stroke::new(1.0_f32, p.hairline);
+    visuals.widgets.noninteractive.fg_stroke = Stroke::new(1.0_f32, p.ink_muted);
+
+    visuals.widgets.inactive.bg_fill = p.surface;
+    visuals.widgets.inactive.weak_bg_fill = p.surface;
+    visuals.widgets.inactive.bg_stroke = Stroke::new(1.0_f32, p.border);
+    visuals.widgets.inactive.fg_stroke = Stroke::new(1.0_f32, p.ink);
+    visuals.widgets.inactive.corner_radius = radius;
+
+    visuals.widgets.hovered.bg_fill = p.surface_hover;
+    visuals.widgets.hovered.weak_bg_fill = p.surface_hover;
+    visuals.widgets.hovered.bg_stroke = Stroke::new(1.0_f32, p.accent.gamma_multiply(0.55));
+    visuals.widgets.hovered.fg_stroke = Stroke::new(1.0_f32, p.ink);
+    visuals.widgets.hovered.corner_radius = radius;
+
+    visuals.widgets.active.bg_fill = p.surface_active;
+    visuals.widgets.active.weak_bg_fill = p.surface_active;
+    visuals.widgets.active.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.active.fg_stroke = Stroke::new(1.0_f32, p.ink);
+    visuals.widgets.active.corner_radius = radius;
+
+    visuals.widgets.open.bg_fill = p.surface_hover;
+    visuals.widgets.open.weak_bg_fill = p.surface_hover;
+    visuals.widgets.open.bg_stroke = Stroke::new(1.0_f32, p.accent);
+    visuals.widgets.open.fg_stroke = Stroke::new(1.0_f32, p.ink);
+    visuals.widgets.open.corner_radius = radius;
+
+    visuals.selection.bg_fill = p.accent_soft;
+    visuals.selection.stroke = Stroke::new(1.0_f32, p.accent);
+    visuals
+}
+
+/// Applies calibrated `egui::Visuals` matching the active `WindowSurfaceStyle` and custom parts
+/// across the main shell, Settings window, and every floating menu/popover.
+#[allow(clippy::too_many_arguments)]
+pub fn apply_with_style(
+    ctx: &egui::Context,
+    mode: ThemeMode,
+    accent: AccentTheme,
+    accent_hex: &str,
+    sidebar_hex: &str,
+    tab_hex: &str,
+    handle_hex: &str,
+    style: WindowSurfaceStyle,
+) {
+    let dark_p = palette_with_style(
+        ThemeMode::Ink,
+        accent,
+        accent_hex,
+        sidebar_hex,
+        tab_hex,
+        handle_hex,
+        style,
+    );
+    let light_p = palette_with_style(
+        ThemeMode::Paper,
+        accent,
+        accent_hex,
+        sidebar_hex,
+        tab_hex,
+        handle_hex,
+        style,
+    );
+    ctx.set_visuals_of(egui::Theme::Dark, build_visuals_from_palette(ThemeMode::Ink, dark_p));
+    ctx.set_visuals_of(egui::Theme::Light, build_visuals_from_palette(ThemeMode::Paper, light_p));
+    ctx.set_theme(match mode {
+        ThemeMode::Ink => egui::ThemePreference::Dark,
+        ThemeMode::Paper => egui::ThemePreference::Light,
+    });
+}
+
 fn point_in_quad(px: f32, py: f32, q: [(f32, f32); 4]) -> bool {
     let mut pos = false;
     let mut neg = false;

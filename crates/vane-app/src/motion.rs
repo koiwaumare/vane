@@ -73,3 +73,35 @@ pub fn spring_back_t(ctx: &egui::Context, id: egui::Id, active: bool) -> f32 {
         1.0 - ease_in_cubic(1.0 - raw)
     }
 }
+
+/// Mature quintic deceleration curve for crisp macOS/iOS transitions (zero bounce).
+#[allow(dead_code)]
+pub fn ease_out_quint(t: f32) -> f32 {
+    let u = t.clamp(0.0, 1.0);
+    1.0 - (1.0 - u).powi(5)
+}
+
+/// Fast-start exponential settle curve for slide-in panels and toast entrances.
+pub fn ease_out_expo(t: f32) -> f32 {
+    let u = t.clamp(0.0, 1.0);
+    if u >= 1.0 {
+        1.0
+    } else {
+        1.0 - 2.0_f32.powf(-10.0 * u)
+    }
+}
+
+/// Smooth critically-damped boolean transition for settings sections and expandable toasts.
+pub fn spring_t(ctx: &egui::Context, id: egui::Id, target: bool, secs: f32) -> f32 {
+    let raw = ctx.animate_bool_with_time(id, target, secs.max(0.06));
+    if target {
+        ease_out_expo(raw)
+    } else {
+        1.0 - ease_in_cubic(1.0 - raw)
+    }
+}
+
+/// Smooth continuous interpolation for progress rings, bars, and meters.
+pub fn smooth_value(ctx: &egui::Context, id: egui::Id, target: f32, secs: f32) -> f32 {
+    ctx.animate_value_with_time(id, target, secs.max(0.04))
+}
