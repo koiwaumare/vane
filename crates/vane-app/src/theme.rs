@@ -672,26 +672,19 @@ fn build_visuals_from_palette(mode: ThemeMode, p: Palette) -> Visuals {
     visuals
 }
 
-/// Applies calm floating rounded scrollbars matching Vane's `vane://` internal pages.
-pub fn apply_unified_scroll_style(ctx: &egui::Context, p: Palette) {
+/// Applies calm floating rounded scrollbars matching Vane's `vane://` internal pages
+/// without mutating widget fills or borders across Settings and popovers.
+pub fn apply_unified_scroll_style(ctx: &egui::Context, _p: Palette) {
     ctx.style_mut(|st| {
         let mut sc = egui::style::ScrollStyle::floating();
-        sc.bar_width = 6.0;
-        sc.floating_width = 3.5;
+        sc.bar_width = 5.0;
+        sc.floating_width = 3.0;
         sc.handle_min_length = 28.0;
-        sc.bar_outer_margin = 3.0;
-        sc.bar_inner_margin = 3.0;
+        sc.bar_outer_margin = 4.0;
+        sc.bar_inner_margin = 4.0;
         sc.floating_allocated_width = 0.0;
-        sc.foreground_color = false;
+        sc.foreground_color = true;
         st.spacing.scroll = sc;
-
-        // Subtle pill scrollbar thumb colors aligned to active palette (no stark dark solid bars)
-        st.visuals.widgets.inactive.bg_fill = p.border.gamma_multiply(0.75);
-        st.visuals.widgets.inactive.bg_stroke = Stroke::NONE;
-        st.visuals.widgets.hovered.bg_fill = p.ink_muted.gamma_multiply(0.55);
-        st.visuals.widgets.hovered.bg_stroke = Stroke::NONE;
-        st.visuals.widgets.active.bg_fill = p.accent.gamma_multiply(0.80);
-        st.visuals.widgets.active.bg_stroke = Stroke::NONE;
     });
 }
 

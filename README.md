@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.27)
+
+- **Arc-Style New Folder Popup:** Replaces the inline sidebar folder input with a native rounded floating **New Folder** popover featuring live folder color tinting (6 persisted `TabGroupColor` swatches), focus-ready name field, optional quick-add of open web tabs, and `Enter` / `Esc` / click-outside dismissal.
+- **Calculated Settings System Overhaul:** Fixes `apply_unified_scroll_style()` widget border/fill corruption, unifies `apple_segmented` and `apple_field_input` onto Vane's active `Palette`, introduces `SettingsMetrics` (`920×640`, `56px` header, `224px` rail, `24×20` padding, `16px` card padding, `12px` card/body gaps, `32px` controls, `36px` rows), and replaces all remaining raw checkboxes, sliders, `ui.button`, `selectable_label`, and `TextEdit` controls across all 10 Settings sections with calibrated `toggle_row`, `row_divider`, `apple_field_input`, `apple_slider`, and aligned 2-column grids.
+
 ## Highlights (v1.6.26)
 
 - **Vane Veil Fix (`0x8007139F`):** Isolated private Veil tabs from WebView2 extension flags via `should_enable_webview_extensions()` and framed/clipped `render_pane` error cards cleanly.

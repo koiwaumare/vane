@@ -63,17 +63,9 @@ pub fn apple_segmented(
     current: usize,
     p: theme::Palette,
 ) -> Option<usize> {
-    let dark = ui.visuals().dark_mode;
-    let track_bg = if dark {
-        Color32::from_rgb(0x20, 0x20, 0x23)
-    } else {
-        Color32::from_rgb(0xE8, 0xE8, 0xED)
-    };
-    let thumb_bg = if dark {
-        Color32::from_rgb(0x46, 0x46, 0x4B)
-    } else {
-        Color32::WHITE
-    };
+    let track_bg = p.surface;
+    let thumb_bg = p.surface_active;
+    let hover_bg = p.surface_hover;
     let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let mut widths = Vec::with_capacity(options.len());
     let mut total_w = 8.0_f32;
@@ -84,6 +76,7 @@ pub fn apple_segmented(
     }
     let (track_r, _) = ui.allocate_exact_size(Vec2::new(total_w, 32.0), Sense::hover());
     ui.painter().rect_filled(track_r, 8.0, track_bg);
+    ui.painter().rect_stroke(track_r, 8.0, Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
 
     let mut picked = None;
     let mut x = track_r.min.x + 4.0;
@@ -99,15 +92,11 @@ pub fn apple_segmented(
             ui.painter().rect_stroke(
                 sr,
                 6.0,
-                Stroke::new(0.8_f32, Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 70 } else { 22 })),
+                Stroke::new(1.0_f32, p.border),
                 egui::StrokeKind::Inside,
             );
         } else if sresp.hovered() {
-            ui.painter().rect_filled(
-                sr,
-                6.0,
-                Color32::from_rgba_unmultiplied(128, 128, 140, 26),
-            );
+            ui.painter().rect_filled(sr, 6.0, hover_bg);
         }
         ui.painter().text(
             sr.center(),
@@ -136,7 +125,7 @@ pub fn apple_sidebar_row(
     p: theme::Palette,
 ) -> Response {
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 31.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -150,7 +139,7 @@ pub fn apple_sidebar_row(
             lerp_color(Color32::TRANSPARENT, p.surface_hover, ht),
         );
     }
-    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 17.0, r.center().y), Vec2::splat(21.0));
+    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 16.0, r.center().y), Vec2::splat(20.0));
     ui.painter().rect_filled(
         badge_r,
         6.0,
@@ -162,7 +151,7 @@ pub fn apple_sidebar_row(
     );
     crate::icons::draw_settings_icon(ui.painter(), badge_r.center(), icon, Color32::WHITE);
     ui.painter().text(
-        egui::pos2(r.min.x + 35.0, r.center().y),
+        egui::pos2(r.min.x + 36.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(crate::velements::VTypeScale::default().label),
@@ -325,9 +314,9 @@ pub fn vane_rail_pill_button(
     (rect, resp, icon_col)
 }
 
-/// Calibrated rounded pill text input with centered vertical alignment & accent focus ring.
+/// Calibrated 8px rounded field input matching Settings buttons and active Palette.
 #[allow(clippy::too_many_arguments)]
-pub fn apple_text_input(
+pub fn apple_field_input(
     ui: &mut Ui,
     _ctx: &egui::Context,
     id: egui::Id,
@@ -335,18 +324,20 @@ pub fn apple_text_input(
     hint: &str,
     width: f32,
     height: f32,
+    password: bool,
     p: theme::Palette,
 ) -> Response {
-    let w = width.max(80.0);
+    let w = width.max(72.0);
     let h = height.max(28.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let has_focus = ui.memory(|m| m.has_focus(id));
-    ui.painter().rect_filled(rect, h * 0.5, p.surface_elevated);
+    let fill = if ui.visuals().dark_mode { p.surface } else { p.canvas };
+    ui.painter().rect_filled(rect, crate::velements::VRadius::default().md, fill);
     ui.painter().rect_stroke(
         rect,
-        h * 0.5,
+        crate::velements::VRadius::default().md,
         Stroke::new(
-            if has_focus { 1.4_f32 } else { 1.0_f32 },
+            if has_focus { 1.5_f32 } else { 1.0_f32 },
             if has_focus { p.accent } else { p.border },
         ),
         egui::StrokeKind::Inside,
@@ -359,7 +350,9 @@ pub fn apple_text_input(
         inner,
         egui::TextEdit::singleline(text)
             .id(id)
+            .password(password)
             .frame(false)
+            .font(egui::FontId::proportional(crate::velements::VTypeScale::default().label))
             .vertical_align(egui::Align::Center)
             .hint_text(hint)
             .text_color(p.ink),

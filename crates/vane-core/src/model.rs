@@ -1183,6 +1183,8 @@ pub struct BookmarkFolder {
     pub id: u64,
     pub name: String,
     #[serde(default)]
+    pub color: TabGroupColor,
+    #[serde(default)]
     pub collapsed: bool,
     #[serde(default)]
     pub items: Vec<Bookmark>,
@@ -1596,6 +1598,11 @@ mod tests {
         assert_eq!(parsed.startup_mode, StartupMode::RestoreSession);
         assert!(parsed.show_newtab_pins);
         assert!(parsed.show_newtab_recent);
+        let legacy_folder: BookmarkFolder =
+            serde_json::from_str(r#"{"id":1,"name":"Reading"}"#).unwrap();
+        assert_eq!(legacy_folder.color, TabGroupColor::Blue);
+        assert!(!legacy_folder.collapsed);
+        assert!(legacy_folder.items.is_empty());
         assert!(parsed.download_dir.is_empty());
         assert!((parsed.split_ratio - 0.5).abs() < f32::EPSILON);
         assert!(parsed.downloads.is_empty());

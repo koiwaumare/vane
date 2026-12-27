@@ -2,6 +2,10 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.27` (`VaneSDK v0.5.0`)** adds the **Arc-style floating New Folder popover** (persisted folder color + quick-add open tabs) and rebuilds **Settings** on the calculated **`SettingsMetrics`** 4pt/8pt contract:
+- Adds `BookmarkFolder.color: TabGroupColor` (serde-defaulted to `Blue`) and replaces the inline sidebar folder editor with `render_new_folder_popover_viewport()` (`320px` opaque rounded WGL popup, 6 color swatches, live tinted folder badge, open web tab multi-select, `Enter`/`Esc`/click-outside).
+- Stops `apply_unified_scroll_style()` from mutating global `egui` widget fills/strokes, themes `apple_segmented` onto active `Palette`, adds `apple_field_input()` (`32px`, `8px` radius), and introduces `SettingsMetrics` across all 10 Settings sections with `toggle_row`, `row_divider`, calculated 2-column slider grids, and aligned About Suite / Keyboard Shortcut tables.
+
 **`v1.6.26` (`VaneSDK v0.5.0`)** resolves **Vane Veil `0x8007139F` framing crashes**, boosts engine & tab-switch performance, adds the **Homepage Glass, Opacity & Blur Studio**, unifies scrollbars/menus/notifications, adds real **Download Pause / Resume / Cancel**, and adds a release-mode performance benchmark suite:
 - Fixes **Vane Veil `HRESULT 0x8007139F`** via `should_enable_webview_extensions()` (never enabling extensions on private or internal WebViews) and wraps/clips `render_pane` error cards cleanly.
 - Eliminates per-`open_tab` extension filesystem I/O, caches `RuntimeProcessStats` / `VEngineStatus` across `build_internal_data_for()`, switches `sync_panes_smart()` to a two-pass show-first / hide-second transition, and throttles thumbnail captures to `15s`.

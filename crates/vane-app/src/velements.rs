@@ -58,6 +58,48 @@ impl Default for VRadius {
     }
 }
 
+/// Calculated 4pt/8pt layout contract shared across the Settings window and cards.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct SettingsMetrics {
+    pub win_w: f32,
+    pub win_h: f32,
+    pub header_h: f32,
+    pub rail_w: f32,
+    pub content_pad_x: i8,
+    pub content_pad_y: i8,
+    pub card_pad: i8,
+    pub card_gap: f32,
+    pub card_radius: f32,
+    pub section_gap: f32,
+    pub title_sub_gap: f32,
+    pub body_gap: f32,
+    pub control_gap: f32,
+    pub control_h: f32,
+    pub row_h: f32,
+}
+
+impl Default for SettingsMetrics {
+    fn default() -> Self {
+        Self {
+            win_w: 920.0,
+            win_h: 640.0,
+            header_h: 56.0,
+            rail_w: 224.0,
+            content_pad_x: 24,
+            content_pad_y: 20,
+            card_pad: 16,
+            card_gap: 12.0,
+            card_radius: 12.0,
+            section_gap: 16.0,
+            title_sub_gap: 4.0,
+            body_gap: 12.0,
+            control_gap: 8.0,
+            control_h: 32.0,
+            row_h: 36.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VElementsTokens {
     pub resolved_density: VElementsDensity,
@@ -220,6 +262,27 @@ mod tests {
             let r = t.radius;
             assert!(r.sm < r.md && r.md < r.lg && r.lg < r.pill);
         }
+    }
+
+    #[test]
+    fn settings_metrics_align_to_4pt_grid() {
+        let on_grid = |v: f32| (v % GRID_1).abs() < 0.001;
+        let sm = SettingsMetrics::default();
+        assert!(on_grid(sm.win_w));
+        assert!(on_grid(sm.win_h));
+        assert!(on_grid(sm.header_h));
+        assert!(on_grid(sm.rail_w));
+        assert!(on_grid(sm.content_pad_x as f32));
+        assert!(on_grid(sm.content_pad_y as f32));
+        assert!(on_grid(sm.card_pad as f32));
+        assert!(on_grid(sm.card_gap));
+        assert!(on_grid(sm.card_radius));
+        assert!(on_grid(sm.section_gap));
+        assert!(on_grid(sm.title_sub_gap));
+        assert!(on_grid(sm.body_gap));
+        assert!(on_grid(sm.control_gap));
+        assert!(on_grid(sm.control_h));
+        assert!(on_grid(sm.row_h));
     }
 
     #[test]
