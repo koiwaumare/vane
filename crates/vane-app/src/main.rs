@@ -4,6 +4,7 @@ mod cef_bridge;
 mod color_wheel;
 mod icons;
 mod motion;
+mod popups;
 mod theme;
 mod velements;
 mod widgets;
@@ -8235,7 +8236,7 @@ impl VaneApp {
             self.persist();
         }
 
-        ui.add_space(velements::GRID_3);
+        ui.add_space(velements::GRID_4);
 
         let ve_tokens = velements::resolve_tokens(
             ctx.screen_rect().size(),
@@ -8415,12 +8416,10 @@ impl VaneApp {
                         if fresp.clicked() {
                             focus_native_window(frame);
                         }
-                        if (fresp.lost_focus() || fresp.has_focus())
-                            && ui.input(|i| i.key_pressed(egui::Key::Enter))
-                        {
+                        if ui.input(|i| i.key_pressed(egui::Key::Enter)) {
                             submit_folder = true;
                         }
-                        if ui.small_button("Add").clicked() {
+                        if widgets::vane_chip_button(ui, ctx, "Add", true, p).clicked() {
                             submit_folder = true;
                         }
                     });
@@ -8645,7 +8644,7 @@ impl VaneApp {
                             {
                                 submit_group = true;
                             }
-                            if ui.small_button("Add").clicked() {
+                            if widgets::vane_chip_button(ui, ctx, "Add", true, p).clicked() {
                                 submit_group = true;
                             }
                         });
@@ -10172,16 +10171,12 @@ impl VaneApp {
         );
 
         let ov_id = egui::ViewportId::from_hash_of("vane_split_drop_overlay");
-        let ov_builder = egui::ViewportBuilder::default()
-            .with_title("Vane Split Drop")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(ov_x, ov_y))
-            .with_inner_size(egui::vec2(ov_w, ov_h));
+        let ov_builder = popups::make_popup_viewport_builder(
+            "Vane Split Drop",
+            egui::pos2(ov_x, ov_y),
+            egui::vec2(ov_w, ov_h),
+            false,
+        );
 
         ctx.show_viewport_immediate(ov_id, ov_builder, |ov_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Split Drop", dark, border_rgb);
@@ -10356,16 +10351,12 @@ impl VaneApp {
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
 
         let vp_id = egui::ViewportId::from_hash_of("vane_rail_more_popover");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Menu")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Menu",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Menu", dark, border_rgb);
@@ -10576,16 +10567,12 @@ impl VaneApp {
         let mut act: Option<&'static str> = None;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_sidebar_more_popover");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Menu")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Menu",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Menu", dark, border_rgb);
@@ -10801,16 +10788,12 @@ impl VaneApp {
         };
 
         let popup_id = egui::ViewportId::from_hash_of("vane_floating_search_bar");
-        let popup_builder = egui::ViewportBuilder::default()
-            .with_title("Vane Search")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(self.focus_top_bar)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(popup_x, popup_y))
-            .with_inner_size(egui::vec2(popup_w, popup_h));
+        let popup_builder = popups::make_popup_viewport_builder(
+            "Vane Search",
+            egui::pos2(popup_x, popup_y),
+            egui::vec2(popup_w, popup_h),
+            self.focus_top_bar,
+        );
 
         ctx.show_viewport_immediate(popup_id, popup_builder, |popup_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Search", dark, border_rgb);
@@ -11130,16 +11113,12 @@ impl VaneApp {
         let mut chosen: Option<SuggestionAction> = None;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_sidebar_suggestions");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Suggestions")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Suggestions",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            false,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Suggestions", dark, border_rgb);
@@ -11206,16 +11185,12 @@ impl VaneApp {
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
 
         let vp_id = egui::ViewportId::from_hash_of("vane_history_popover");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane History")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane History",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane History", dark, border_rgb);
@@ -11400,11 +11375,11 @@ impl VaneApp {
 
                         ui.add_space(8.0);
                         ui.horizontal(|ui| {
-                            if ui.button("Open Full History").clicked() {
+                            if widgets::apple_button(ui, pop_ctx, "Open Full History", p).clicked() {
                                 open_full = true;
                             }
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                if !self.state.history.is_empty() && ui.button("Clear").clicked() {
+                                if !self.state.history.is_empty() && widgets::apple_button(ui, pop_ctx, "Clear", p).clicked() {
                                     clear_hist = true;
                                 }
                             });
@@ -11483,16 +11458,12 @@ impl VaneApp {
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
 
         let vp_id = egui::ViewportId::from_hash_of("vane_downloads_popover");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Downloads")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Downloads",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Downloads", dark, border_rgb);
@@ -11789,16 +11760,12 @@ impl VaneApp {
         let active_count = self.extensions.iter().filter(|e| e.enabled).count();
 
         let vp_id = egui::ViewportId::from_hash_of("vane_plugins_popover");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Extensions")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Extensions",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Extensions", dark, border_rgb);
@@ -11900,7 +11867,7 @@ impl VaneApp {
                                             .color(if is_err { p.error } else { p.ink }),
                                     );
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        if ui.small_button("×").clicked() {
+                                        if widgets::vane_chip_button(ui, pop_ctx, "×", false, p).clicked() {
                                             dismiss_prog = true;
                                         }
                                         let pct_lbl = if is_done {
@@ -12565,7 +12532,7 @@ impl VaneApp {
                                                 self.persist();
                                             }
                                         }
-                                        if ui.small_button("Refresh").clicked() {
+                                        if widgets::vane_chip_button(ui, win_ctx, "Refresh", false, p).clicked() {
                                             self.news_fetcher.request_refresh();
                                         }
                                     });
@@ -13000,14 +12967,14 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Active Tab Zoom").strong());
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
-                                        if ui.button("-").clicked() {
+                                        if widgets::vane_chip_button(ui, win_ctx, "-", false, p).clicked() {
                                             zoom_delta = Some(Some(-0.1));
                                         }
                                         ui.label(format!("{zoom_pct}%"));
-                                        if ui.button("+").clicked() {
+                                        if widgets::vane_chip_button(ui, win_ctx, "+", false, p).clicked() {
                                             zoom_delta = Some(Some(0.1));
                                         }
-                                        if ui.button("Reset").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Reset", p).clicked() {
                                             zoom_delta = Some(None);
                                         }
                                     });
@@ -13332,7 +13299,7 @@ impl VaneApp {
                                         self.persist();
                                     }
                                     ui.horizontal_wrapped(|ui| {
-                                        if ui.small_button("Update Official uBOL-home").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Update Official uBOL-home", p).clicked() {
                                             let ver = self
                                                 .ublock_extension_index()
                                                 .map(|i| self.extensions[i].manifest.version.clone())
@@ -13351,7 +13318,7 @@ impl VaneApp {
                                                 "Checking official uBlockOrigin/uBOL-home GitHub Releases...",
                                             );
                                         }
-                                        if ui.small_button("Open uBOL Dashboard").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Open uBOL Dashboard", p).clicked() {
                                             if let Some(dash_url) = self.engine.discover_ubol_dashboard_url() {
                                                 let id = self.open_new_tab(&dash_url, true);
                                                 self.ensure_tab_loaded(id, frame, self.last_pane_rect);
@@ -13362,7 +13329,7 @@ impl VaneApp {
                                                 );
                                             }
                                         }
-                                        if ui.small_button("Check Store Listing").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Check Store Listing", p).clicked() {
                                             let id = self.open_new_tab(
                                                 "https://chromewebstore.google.com/detail/ublock-origin-lite/ddkjiahejlhfcafbddmgiahcphecmpfh",
                                                 true,
@@ -13435,7 +13402,7 @@ impl VaneApp {
                                         {
                                             add_block_host = true;
                                         }
-                                        if ui.button("Block").clicked() {
+                                        if widgets::apple_primary_button(ui, win_ctx, "Block", p).clicked() {
                                             add_block_host = true;
                                         }
                                     });
@@ -13456,7 +13423,7 @@ impl VaneApp {
                                         {
                                             ui.horizontal(|ui| {
                                                 ui.label(host);
-                                                if ui.small_button("Remove").clicked() {
+                                                if widgets::vane_chip_button(ui, win_ctx, "Remove", false, p).clicked() {
                                                     rm_block_host = Some(i);
                                                 }
                                             });
@@ -13503,10 +13470,10 @@ impl VaneApp {
                                             egui::TextEdit::singleline(&mut self.proxy_input)
                                                 .hint_text("socks5://127.0.0.1:1080"),
                                         );
-                                        if ui.button("Apply").clicked() {
+                                        if widgets::apple_primary_button(ui, win_ctx, "Apply", p).clicked() {
                                             apply_proxy = true;
                                         }
-                                        if ui.button("Clear").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Clear", p).clicked() {
                                             clear_proxy = true;
                                         }
                                     });
@@ -13529,7 +13496,7 @@ impl VaneApp {
                                         toggle_dnt = true;
                                     }
                                     ui.add_space(6.0);
-                                    if ui.button("Open Veil Tab (Ctrl+Shift+N)").clicked() {
+                                    if widgets::apple_button(ui, win_ctx, "Open Veil Tab (Ctrl+Shift+N)", p).clicked() {
                                         open_private = true;
                                     }
                                 });
@@ -13537,25 +13504,27 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Clear Browsing Data").strong());
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
-                                        if ui
-                                            .button(format!(
-                                                "Clear History ({})",
-                                                self.state.history.len()
-                                            ))
-                                            .clicked()
+                                        if widgets::apple_button(
+                                            ui,
+                                            win_ctx,
+                                            &format!("Clear History ({})", self.state.history.len()),
+                                            p,
+                                        )
+                                        .clicked()
                                         {
                                             clear_hist = true;
                                         }
-                                        if ui
-                                            .button(format!(
-                                                "Clear Downloads ({})",
-                                                self.state.downloads.len()
-                                            ))
-                                            .clicked()
+                                        if widgets::apple_button(
+                                            ui,
+                                            win_ctx,
+                                            &format!("Clear Downloads ({})", self.state.downloads.len()),
+                                            p,
+                                        )
+                                        .clicked()
                                         {
                                             clear_dl = true;
                                         }
-                                        if ui.button("Clear Cache & Cookies").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Clear Cache & Cookies", p).clicked() {
                                             clear_cache = true;
                                         }
                                     });
@@ -13832,10 +13801,10 @@ impl VaneApp {
                                             egui::TextEdit::singleline(&mut self.download_dir_input)
                                                 .hint_text("System Downloads folder"),
                                         );
-                                        if ui.button("Apply").clicked() {
+                                        if widgets::apple_primary_button(ui, win_ctx, "Apply", p).clicked() {
                                             apply_dl_dir = true;
                                         }
-                                        if ui.button("Default").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Default", p).clicked() {
                                             reset_dl_dir = true;
                                         }
                                     });
@@ -13862,13 +13831,13 @@ impl VaneApp {
                                     }
                                     ui.add_space(6.0);
                                     ui.horizontal(|ui| {
-                                        if ui.button("Open Downloads Panel").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Open Downloads Panel", p).clicked() {
                                             open_dl_panel = true;
                                         }
-                                        if ui.button("Open Downloads Tab").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Open Downloads Tab", p).clicked() {
                                             open_dl_tab = true;
                                         }
-                                        if ui.button("Open in Explorer").clicked() {
+                                        if widgets::apple_button(ui, win_ctx, "Open in Explorer", p).clicked() {
                                             let dir = effective_download_dir(&self.state.download_dir);
                                             open_directory_in_explorer(&dir);
                                         }
@@ -14576,7 +14545,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.21 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.22 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -16077,11 +16046,12 @@ impl VaneApp {
                         ui.add_space(6.0);
                         ui.label(egui::RichText::new(error_msg).color(p.error));
                         ui.add_space(14.0);
+                        let btn_ctx = ui.ctx().clone();
                         ui.horizontal(|ui| {
-                            if ui.button("Retry").clicked() {
+                            if widgets::apple_primary_button(ui, &btn_ctx, "Retry", p).clicked() {
                                 *retry_tab = Some(tab_id);
                             }
-                            if ui.button("Back to New Tab").clicked() {
+                            if widgets::apple_button(ui, &btn_ctx, "Back to New Tab", p).clicked() {
                                 *home_tab = Some(tab_id);
                             }
                         });
@@ -16487,16 +16457,12 @@ impl VaneApp {
         let mut close_menu = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_context_menu");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Context")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Context",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Context", dark, border_rgb);
@@ -16872,16 +16838,12 @@ impl VaneApp {
         let mut close_pop = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_tab_action_menu");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Tab Actions")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Tab Actions",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Tab Actions", dark, border_rgb);
@@ -17219,16 +17181,12 @@ impl VaneApp {
         let mut open_customize = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_quick_search_launcher");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Quick Search")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Quick Search",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Quick Search", dark, border_rgb);
@@ -17689,17 +17647,13 @@ impl VaneApp {
         let spin_phase = (ctx.input(|i| i.time) as f32) * 7.0;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_loading_status_pill");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Status")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_mouse_passthrough(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Status",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            false,
+        )
+        .with_mouse_passthrough(true);
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Status", dark, border_rgb);
@@ -17797,16 +17751,12 @@ impl VaneApp {
         let mut reveal_path: Option<String> = None;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_download_toast");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Download")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Download",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            false,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Download", dark, border_rgb);
@@ -18120,16 +18070,12 @@ impl VaneApp {
         let mut toggle_fold = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_notice_toast");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Notice")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(est_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Notice",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(est_w, pop_h),
+            false,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Notice", dark, border_rgb);
@@ -18253,16 +18199,12 @@ impl VaneApp {
         let mut do_open_lens = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_ai_island");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane AI")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane AI",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            false,
+        );
 
         let mut pop_hovered_now = false;
         let mut pop_focused_now = false;
@@ -18524,16 +18466,12 @@ impl VaneApp {
         let mut action: Option<u8> = None; // 1 = Lens, 2 = Gemini, 3 = Copy
 
         let vp_id = egui::ViewportId::from_hash_of("vane_circle_search");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Circle to Search")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Circle to Search",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |ov_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Circle to Search", dark, border_rgb);
@@ -18645,16 +18583,16 @@ impl VaneApp {
                         ui.scope_builder(egui::UiBuilder::new().max_rect(bar_r.shrink2(egui::vec2(10.0, 4.0))), |ui| {
                             ui.horizontal_centered(|ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
-                                if ui.button("Google Lens").clicked() {
+                                if widgets::apple_primary_button(ui, ov_ctx, "Google Lens", p).clicked() {
                                     action = Some(1);
                                 }
-                                if ui.button("Ask Gemini").clicked() {
+                                if widgets::apple_button(ui, ov_ctx, "Ask Gemini", p).clicked() {
                                     action = Some(2);
                                 }
-                                if ui.button("Copy").clicked() {
+                                if widgets::apple_button(ui, ov_ctx, "Copy", p).clicked() {
                                     action = Some(3);
                                 }
-                                if ui.small_button("Redraw").clicked() {
+                                if widgets::vane_chip_button(ui, ov_ctx, "Redraw", false, p).clicked() {
                                     redraw = true;
                                 }
                             });
@@ -18965,16 +18903,12 @@ impl VaneApp {
         let dark = self.dark_mode();
         let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
         let vp_id = egui::ViewportId::from_hash_of("vane_hover_preview");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Preview")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Preview",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            false,
+        );
         ctx.show_viewport_immediate(vp_id, builder, |pv_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Preview", dark, border_rgb);
             egui::CentralPanel::default()
@@ -19108,16 +19042,12 @@ impl VaneApp {
         let dark = self.dark_mode();
         let border_rgb = [p.accent.r(), p.accent.g(), p.accent.b()];
         let vp_id = egui::ViewportId::from_hash_of("vane_suggest_ctx_menu");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Suggest Menu")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pos.x.round(), pos.y.round()))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Suggest Menu",
+            egui::pos2(pos.x.round(), pos.y.round()),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
         ctx.show_viewport_immediate(vp_id, builder, |m_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Suggest Menu", dark, border_rgb);
             let (esc, foc) = m_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
@@ -19203,16 +19133,12 @@ impl VaneApp {
         let pop_y = (root_rect.center().y - pop_h * 0.5).round();
         let mut close_qr = false;
         let vp_id = egui::ViewportId::from_hash_of("vane_qr_popup");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane QR Code")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane QR Code",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
         let dark = self.dark_mode();
         let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
         ctx.show_viewport_immediate(vp_id, builder, |q_ctx, _class| {
@@ -19291,16 +19217,12 @@ impl VaneApp {
         let mut changed = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_acoustics_popover");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Acoustics")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Acoustics",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Acoustics", dark, border_rgb);
@@ -19496,16 +19418,12 @@ impl VaneApp {
         let mut mode_changed = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_shield_popover");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Shield")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(false)
-            .with_taskbar(false)
-            .with_active(true)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(egui::pos2(pop_x, pop_y))
-            .with_inner_size(egui::vec2(pop_w, pop_h));
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Shield",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |sp_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Shield", dark, border_rgb);
@@ -19829,16 +19747,13 @@ impl VaneApp {
         let mut new_size: Option<egui::Vec2> = None;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_pip_window");
-        let builder = egui::ViewportBuilder::default()
-            .with_title("Vane Picture-in-Picture")
-            .with_decorations(false)
-            .with_transparent(false)
-            .with_resizable(true)
-            .with_taskbar(false)
-            .with_window_level(egui::WindowLevel::AlwaysOnTop)
-            .with_position(init_pos)
-            .with_inner_size(egui::vec2(init_w, init_h))
-            .with_min_inner_size(egui::vec2(240.0, 135.0));
+        let builder = popups::make_resizable_popup_viewport_builder(
+            "Vane Picture-in-Picture",
+            init_pos,
+            egui::vec2(init_w, init_h),
+            egui::vec2(240.0, 135.0),
+            false,
+        );
 
         ctx.show_viewport_immediate(vp_id, builder, |vp_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Picture-in-Picture", dark, border_rgb);

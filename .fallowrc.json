@@ -1,0 +1,20 @@
+{
+  "$schema": "https://fallow.tools/schema.json",
+  "entry": ["extensions/vane-page-badge/content.js"],
+  "ignorePatterns": [
+    "extensions/ublock-origin-lite/**",
+    "dist/**",
+    "runtime/**",
+    "target/**",
+    "profiles/**"
+  ],
+  "duplication": {
+    "ignore": [
+      "extensions/ublock-origin-lite/**",
+      "dist/**",
+      "runtime/**",
+      "target/**",
+      "profiles/**"
+    ]
+  }
+}

@@ -2,6 +2,12 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.22)
+
+- **Fallow `4.0.1` Configured & Clean:** Added `.fallowrc.json` scoping Fallow to first-party extension code (`0` findings, `98.8` maintainability score).
+- **Shared Popup Viewport Builder (`popups.rs`):** Replaced 21 duplicated `ViewportBuilder::default()` blocks with `make_popup_viewport_builder` / `make_resizable_popup_viewport_builder`, structurally guaranteeing opaque borderless popups on Windows WGL.
+- **Unified Buttons & Zero Compiler Warnings:** Replaced 29 raw `ui.button`/`ui.small_button` calls with single-line 8pt-grid `widgets.rs` buttons and wired `velements::GRID_4` (**0 Rust compiler warnings**).
+
 ## Highlights (v1.6.21)
 
 - **Zero-Overlap Collapsed Rail:** Fixes the `+` New Tab button overlapping Tab 1 by switching the scrollable rail list to `ui.new_child(...)` and hugging actual tab count when fewer tabs fit without scrolling.

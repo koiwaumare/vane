@@ -52,12 +52,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Vane\0"
             VALUE "FileDescription", "Vane Browser\0"
-            VALUE "FileVersion", "1.6.21.0\0"
+            VALUE "FileVersion", "1.6.22.0\0"
             VALUE "InternalName", "Vane\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Vane\0"
             VALUE "OriginalFilename", "Vane.exe\0"
             VALUE "ProductName", "Vane\0"
-            VALUE "ProductVersion", "1.6.21\0"
+            VALUE "ProductVersion", "1.6.22\0"
         END
     END
     BLOCK "VarFileInfo"

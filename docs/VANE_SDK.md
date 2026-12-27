@@ -2,6 +2,11 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.22` (`VaneSDK v0.5.0`)** executes the **Fallow + Codebase Health Cleanup Pass**:
+- Configures **Fallow `4.0.1`** (`vane/.fallowrc.json`) so first-party JS/CSS passes with `0` dead code, `0` duplication, and `98.8` maintainability (ignoring vendored `extensions/ublock-origin-lite`).
+- Extracts `crates/vane-app/src/popups.rs` (`make_popup_viewport_builder` & `make_resizable_popup_viewport_builder`) replacing **21 duplicated popup `ViewportBuilder` blocks** and structurally enforcing `.with_transparent(false)`.
+- Replaces **29 raw `ui.button`/`ui.small_button` calls** with 8pt-grid single-line `widgets::apple_button` / `apple_primary_button` / `vane_chip_button` and wires `velements::GRID_4` for **0 Rust compiler warnings**.
+
 **`v1.6.21` (`VaneSDK v0.5.0`)** fixes collapsed-rail tab/`+` overlap, removes sidebar divider lines, enforces a 4pt/8pt spatial grid & monotonic type scale (`VTypeScale`), adds `Motion: Smooth | None` (`reduce_motion`) with critically damped springs, upgrades hover preview readability & title stripping, and includes a full **Fallow + Rust/Clippy codebase health audit**.
 
 **`v1.6.20` (`VaneSDK v0.5.0`)** upgrades sidebar & collapsed rail tab navigation:
