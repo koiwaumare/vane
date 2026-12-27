@@ -124,21 +124,6 @@ pub fn apple_segmented(
     picked
 }
 
-/// Clean uppercase section label for grouping rows inside Settings sidebar.
-pub fn settings_group_header(ui: &mut Ui, label: &str, p: theme::Palette) {
-    ui.add_space(crate::velements::GRID_2);
-    ui.horizontal(|ui| {
-        ui.add_space(crate::velements::GRID_3);
-        ui.label(
-            egui::RichText::new(label)
-                .size(crate::velements::VTypeScale::default().caption)
-                .strong()
-                .color(p.ink_muted.gamma_multiply(0.9)),
-        );
-    });
-    ui.add_space(crate::velements::GRID_1);
-}
-
 /// Clean macOS System Settings sidebar row with colorful rounded-square squircle
 /// vector icon badge and Vane accent active selection pill.
 pub fn apple_sidebar_row(
@@ -157,11 +142,11 @@ pub fn apple_sidebar_row(
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("asr_h"), resp.hovered());
     if active {
-        ui.painter().rect_filled(r, 8.5, p.accent);
+        ui.painter().rect_filled(r, 8.0, p.accent);
     } else if ht > 0.01 {
         ui.painter().rect_filled(
             r,
-            8.5,
+            8.0,
             lerp_color(Color32::TRANSPARENT, p.surface_hover, ht),
         );
     }
@@ -180,7 +165,7 @@ pub fn apple_sidebar_row(
         egui::pos2(r.min.x + 35.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(12.4),
+        egui::FontId::proportional(crate::velements::VTypeScale::default().label),
         if active { p.accent_on } else { p.ink },
     );
     resp
@@ -276,7 +261,7 @@ pub fn vane_chip_button(
     selected: bool,
     p: theme::Palette,
 ) -> Response {
-    let font = egui::FontId::proportional(11.5);
+    let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
     let size = Vec2::new((tw + 24.0).max(32.0), 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());

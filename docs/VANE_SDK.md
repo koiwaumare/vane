@@ -2,6 +2,11 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.23` (`VaneSDK v0.5.0`)** completes the **full `MengTo/Skills` Anti-Slop Design Audit & One-Shot System-Wide Fix**:
+- Normalizes **ALL native UI typography** in `main.rs` from **37 drifting sizes → strict 5-step `VTypeScale`** (`11.0 / 12.0 / 13.0 / 15.0 / 20.0`) and lifts **all 14 sub-`11px` CSS rules** in `internal_pages.rs` to `>= 11px`.
+- Normalizes **all corner radii** across native UI and internal pages onto `VRadius` (`6 / 8 / 12 / 16 / 999`), snaps `add_space` & `Margin::same` onto the 4pt/8pt grid, and adds `paint_elevated_pill_with_stroke` to eliminate double-border stacking.
+- Unifies **Settings** onto Vane's active `Palette` (removing hardcoded macOS greys and 4 uppercase eyebrow kickers), fixes the stale About badge (`Version 1.6.11` → `1.6.23`) and backend-truth copy, strips prose em dashes & decorative arrows, adds `@media (prefers-reduced-motion: reduce)` to **all internal pages** (PDF Studio & Notes included), and locks invariants into `internal_pages_meet_mengto_design_invariants`.
+
 **`v1.6.22` (`VaneSDK v0.5.0`)** executes the **Fallow + Codebase Health Cleanup Pass**:
 - Configures **Fallow `4.0.1`** (`vane/.fallowrc.json`) so first-party JS/CSS passes with `0` dead code, `0` duplication, and `98.8` maintainability (ignoring vendored `extensions/ublock-origin-lite`).
 - Extracts `crates/vane-app/src/popups.rs` (`make_popup_viewport_builder` & `make_resizable_popup_viewport_builder`) replacing **21 duplicated popup `ViewportBuilder` blocks** and structurally enforcing `.with_transparent(false)`.

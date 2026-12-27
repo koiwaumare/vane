@@ -456,7 +456,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 .veil-card {{
   background: rgba(22, 26, 40, 0.82);
   border: 1px solid rgba(255, 255, 255, 0.11);
-  border-radius: 18px;
+  border-radius: 16px;
   padding: 16px 18px;
   -webkit-backdrop-filter: blur(26px) saturate(160%);
   backdrop-filter: blur(26px) saturate(160%);
@@ -490,7 +490,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 .shield-kpi {{
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 14px 15px;
 }}
 .shield-kpi-val {{
@@ -626,7 +626,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   border: 0;
   background: transparent;
   color: var(--nt-ink);
-  border-radius: 10px;
+  border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;
   cursor: pointer;
@@ -766,7 +766,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 .fav-squircle {{
   width: 62px;
   height: 62px;
-  border-radius: 18px;
+  border-radius: 16px;
   background: var(--nt-tile);
   border: 1px solid var(--nt-line);
   display: flex;
@@ -781,7 +781,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 .fav-img {{
   width: 30px;
   height: 30px;
-  border-radius: 7px;
+  border-radius: 8px;
   object-fit: contain;
 }}
 .fav-label {{
@@ -803,7 +803,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   gap: 14px;
   background: var(--nt-tile);
   border: 1px solid var(--nt-line);
-  border-radius: 18px;
+  border-radius: 16px;
   padding: 16px 18px;
 }}
 .priv-top {{
@@ -862,7 +862,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   justify-content: space-between;
   gap: 8px;
   padding: 7px 10px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: rgba(118, 118, 128, 0.06);
   border: 1px solid var(--nt-line);
   font-size: 11.8px;
@@ -972,7 +972,7 @@ html[data-theme="dark"] .news-more-btn:hover {{
 .privacy-icon {{
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--accent-soft);
   color: var(--accent);
   display: inline-flex;
@@ -1033,7 +1033,7 @@ html[data-theme="dark"] .glass-pill:hover {{
 .recent-list {{
   background: var(--nt-tile);
   border: 1px solid var(--nt-line);
-  border-radius: 18px;
+  border-radius: 16px;
   overflow: hidden;
 }}
 .recent-row {{
@@ -1059,7 +1059,7 @@ html[data-theme="dark"] .glass-pill:hover {{
 .recent-card-icon {{
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 8px;
   display: inline-flex;
   align-items: center;
   justify-content: center;
@@ -1233,7 +1233,7 @@ html[data-theme="dark"] .sf-row {{
   border-radius: 999px;
   background: var(--accent-soft);
   color: var(--accent);
-  font-size: 10.8px;
+  font-size: 11px;
   font-weight: 600;
 }}
 .section-head-row {{
@@ -1329,7 +1329,7 @@ html[data-theme="dark"] .customize-btn:hover {{
   width: 100%;
   height: 138px;
   object-fit: cover;
-  border-radius: 10px;
+  border-radius: 8px;
   margin-bottom: 10px;
   background: var(--nt-bg);
   display: block;
@@ -1354,7 +1354,7 @@ html[data-theme="dark"] .customize-btn:hover {{
   border-radius: 8px;
   border: 2px solid transparent;
   cursor: pointer;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #FFFFFF;
   text-shadow: 0 1px 2px rgba(0, 0, 0, 0.35);
@@ -1373,7 +1373,7 @@ html[data-theme="dark"] .customize-btn:hover {{
 .wp-photo-btn {{
   position: relative;
   height: 46px;
-  border-radius: 9px;
+  border-radius: 8px;
   border: 2px solid var(--border);
   overflow: hidden;
   padding: 0;
@@ -1444,7 +1444,7 @@ html[data-theme="dark"] .customize-btn:hover {{
 .nc-badge {{
   display: inline-block;
   align-self: flex-start;
-  font-size: 10.5px;
+  font-size: 11px;
   font-weight: 600;
   color: #FFFFFF;
   background: rgba(37,99,235,0.88);
@@ -1529,7 +1529,7 @@ html[data-theme="dark"] .customize-btn:hover {{
 .cws-card {{
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 14px;
   display: flex;
   flex-direction: column;
@@ -1725,7 +1725,7 @@ button.row:hover {{
   background: var(--canvas);
   color: var(--ink);
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 6px 12px;
   font-size: 12.5px;
   cursor: pointer;
@@ -1756,7 +1756,7 @@ button.row:hover {{
   color: var(--ink);
   caret-color: var(--accent);
   border: 1px solid var(--border);
-  border-radius: 9px;
+  border-radius: 8px;
   padding: 8px 12px;
   font-size: 13px;
   outline: none;
@@ -1837,7 +1837,7 @@ button.row:hover {{
 }}
 .seg-btn svg {{ width: 13px; height: 13px; flex-shrink: 0; }}
 .nt-sug-ic {{
-  width: 24px; height: 24px; border-radius: 7px;
+  width: 24px; height: 24px; border-radius: 8px;
   background: rgba(118,118,128,0.12);
   display: inline-flex; align-items: center; justify-content: center; flex-shrink: 0;
 }}
@@ -1854,7 +1854,7 @@ button.row:hover {{
 .ext-prog-card {{
   display: none; flex-direction: column; gap: 8px;
   background: var(--surface); border: 1px solid var(--border);
-  border-radius: 14px; padding: 12px 15px; margin-bottom: 16px;
+  border-radius: 12px; padding: 12px 15px; margin-bottom: 16px;
 }}
 .ext-prog-card.open {{
   display: flex;
@@ -2046,7 +2046,7 @@ button.row:hover {{
   margin: 12px 6px;
 }}
 .ext-store-callout {{
-  border-radius: 14px;
+  border-radius: 12px;
   border: 1px solid var(--border);
   background: var(--surface);
   padding: 13px 14px;
@@ -2114,7 +2114,7 @@ button.row:hover {{
 .ext-icon {{
   width: 40px;
   height: 40px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--accent-soft);
   color: var(--accent);
   display: inline-flex;
@@ -2161,7 +2161,7 @@ button.row:hover {{
   flex-shrink: 0;
 }}
 .ext-risk-badge {{
-  font-size: 10.2px;
+  font-size: 11px;
   font-weight: 600;
   padding: 1px 7px;
   border-radius: 999px;
@@ -2250,7 +2250,7 @@ button.row:hover {{
   margin-bottom: 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   padding: 14px 16px;
 }}
 .ext-drawer.open {{
@@ -2282,7 +2282,7 @@ button.row:hover {{
   background: var(--surface);
   color: var(--ink);
   border: 1px solid var(--border);
-  border-radius: 18px;
+  border-radius: 16px;
   padding: 20px 22px;
   box-shadow: 0 20px 54px rgba(0, 0, 0, 0.28);
 }}
@@ -2427,7 +2427,7 @@ button.row:hover {{
 .icon-act {{
   width: 26px;
   height: 26px;
-  border-radius: 7px;
+  border-radius: 8px;
   border: 1px solid transparent;
   background: transparent;
   color: var(--muted);
@@ -2453,7 +2453,7 @@ button.row:hover {{
   padding: 14px 16px;
   background: var(--surface);
   border: 1px solid var(--border);
-  border-radius: 14px;
+  border-radius: 12px;
   margin-bottom: 10px;
   transition: border-color 140ms ease, background 140ms ease, transform 140ms ease;
 }}
@@ -2498,7 +2498,7 @@ button.row:hover {{
 .dl-icon {{
   width: 36px;
   height: 36px;
-  border-radius: 10px;
+  border-radius: 8px;
   background: var(--canvas);
   border: 1px solid var(--border);
   color: var(--accent);
@@ -3493,7 +3493,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         );
 
         let body_cards = if data.news_items.is_empty() {
-            r#"<div class="recent-list"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Fetching curated stories for your region &amp; category — zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
+            r#"<div class="recent-list"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Fetching curated stories for your region &amp; category with zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
         } else if data.news_feed_mode_id == "partial" {
             let mut rows = String::from(r#"<div class="recent-list">"#);
             for (title, url, source, category, published, image_url) in data.news_items.iter().take(4) {
@@ -4678,7 +4678,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
         <div><p class="row-title">Accent color</p><p class="row-sub">Pick a preset or choose any custom browser frame color</p></div>
         {swatch_html}
         <div class="controls-row">
-          <input id="vane-custom-color" type="color" value="{}" style="width:40px;height:30px;border:1px solid var(--border);border-radius:7px;background:transparent;cursor:pointer;" aria-label="Custom browser color">
+          <input id="vane-custom-color" type="color" value="{}" style="width:40px;height:30px;border:1px solid var(--border);border-radius:8px;background:transparent;cursor:pointer;" aria-label="Custom browser color">
           <button type="button" class="btn-ghost" data-cmd="custom_color:reset">Reset Custom Color</button>
         </div>
       </div>
@@ -4920,7 +4920,7 @@ fn build_inspector(data: &InternalPageData) -> (String, String) {
         let iso_tag = if m.isolated { "Isolated" } else { "Core" };
         let b_cls = if m.status == "Audit Notice" { "badge err" } else { "badge on" };
         vmodulo_rows.push_str(&format!(
-            r#"<div class="row"><div><p class="row-title">{} <span style="font-size:10.5px;font-weight:600;color:var(--muted);">· {} · {iso_tag}</span></p><p class="row-sub">{}</p></div><span class="{b_cls}">{}</span></div>"#,
+            r#"<div class="row"><div><p class="row-title">{} <span style="font-size:11px;font-weight:600;color:var(--muted);">· {} · {iso_tag}</span></p><p class="row-sub">{}</p></div><span class="{b_cls}">{}</span></div>"#,
             html_escape(m.name),
             html_escape(m.category),
             html_escape(&m.detail),
@@ -5123,7 +5123,7 @@ html, body {{
 .doc-name:hover, .doc-name:focus {{ background: var(--chrome-2); outline: none; }}
 .sep {{ width: 1px; height: 22px; background: var(--border); margin: 0 3px; flex-shrink: 0; }}
 .tb {{
-  height: 30px; min-width: 30px; padding: 0 7px; border-radius: 7px;
+  height: 30px; min-width: 30px; padding: 0 7px; border-radius: 8px;
   border: 1px solid transparent; background: transparent; color: var(--ink);
   display: inline-flex; align-items: center; justify-content: center; gap: 5px;
   font-size: 11.5px; font-weight: 500; cursor: pointer; flex-shrink: 0;
@@ -5172,11 +5172,11 @@ html, body {{
 .thumb-card canvas {{ width: 100%; display: block; border-radius: 4px; }}
 .thumb-foot {{
   display: flex; align-items: center; justify-content: space-between; margin-top: 4px;
-  font-size: 10.5px; color: #334155;
+  font-size: 11px; color: #334155;
 }}
 .thumb-acts button {{
   border: 0; background: #F1F5F9; color: #334155; border-radius: 4px;
-  padding: 1px 4px; font-size: 10px; cursor: pointer; margin-left: 2px;
+  padding: 1px 4px; font-size: 11px; cursor: pointer; margin-left: 2px;
 }}
 .thumb-acts button:hover {{ background: #E2E8F0; }}
 .stage {{
@@ -5193,7 +5193,7 @@ html, body {{
   position: absolute; inset: 0; width: 100%; height: 100%; z-index: 3; touch-action: none;
 }}
 .page-badge {{
-  position: absolute; top: 8px; right: 8px; z-index: 5; font-size: 10px; font-weight: 600;
+  position: absolute; top: 8px; right: 8px; z-index: 5; font-size: 11px; font-weight: 600;
   background: rgba(15,23,42,0.72); color: #FFFFFF; border-radius: 999px; padding: 2px 7px;
   pointer-events: none;
 }}
@@ -5214,7 +5214,7 @@ html, body {{
 .find-bar {{
   position: fixed; top: 54px; right: 260px; z-index: 30;
   display: none; align-items: center; gap: 6px;
-  background: var(--chrome); border: 1px solid var(--border); border-radius: 10px;
+  background: var(--chrome); border: 1px solid var(--border); border-radius: 8px;
   padding: 6px 10px; box-shadow: var(--shadow);
 }}
 .find-bar.open {{ display: flex; }}
@@ -5229,16 +5229,19 @@ html, body {{
 .modal-bg.open {{ display: flex; }}
 .modal {{
   width: 440px; max-width: 92vw; background: var(--chrome); border: 1px solid var(--border);
-  border-radius: 14px; padding: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.35);
+  border-radius: 12px; padding: 16px; box-shadow: 0 24px 60px rgba(0,0,0,0.35);
 }}
 #sig-pad {{
   width: 100%; height: 150px; background: #FFFFFF; border: 1px dashed #94A3B8;
-  border-radius: 10px; cursor: crosshair; display: block;
+  border-radius: 8px; cursor: crosshair; display: block;
 }}
 .status-bar {{
   height: 24px; flex: 0 0 24px; background: var(--chrome); border-top: 1px solid var(--border);
   padding: 0 12px; display: flex; align-items: center; justify-content: space-between;
   font-size: 11px; color: var(--muted);
+}}
+@media (prefers-reduced-motion: reduce) {{
+  *, *::before, *::after {{ animation: none !important; transition: none !important; scroll-behavior: auto !important; }}
 }}
 </style>
 </head>
@@ -5391,7 +5394,7 @@ html, body {{
   </div>
 
   <footer class="status-bar">
-    <span id="status-msg">Vane PDF Studio ready — click Open to edit any PDF or annotate this blank sheet.</span>
+    <span id="status-msg">Vane PDF Studio ready. Click Open to edit any PDF or annotate this blank sheet.</span>
     <span>Adobe-compatible PDF 1.4 Export · Ctrl+F Find · Ctrl+Z Undo</span>
   </footer>
 </div>
@@ -5402,7 +5405,7 @@ html, body {{
     <div style="display:flex;gap:6px;margin-bottom:8px;">
       <button type="button" class="tb active" id="sig-tab-draw">Draw</button>
       <button type="button" class="tb" id="sig-tab-type">Type</button>
-      <input id="sig-type-inp" placeholder="Type full name..." style="flex:1;display:none;border:1px solid var(--border);border-radius:7px;padding:4px 8px;">
+      <input id="sig-type-inp" placeholder="Type full name..." style="flex:1;display:none;border:1px solid var(--border);border-radius:8px;padding:4px 8px;">
     </div>
     <canvas id="sig-pad" width="408" height="150"></canvas>
     <div style="display:flex;justify-content:flex-end;gap:8px;margin-top:10px;">
@@ -5844,10 +5847,10 @@ html, body {{
       const btn = document.createElement("button");
       btn.type = "button"; btn.className = "tb"; btn.style.height = "38px"; btn.style.borderColor = "var(--border)";
       btn.innerHTML = "<img src='" + u + "' style='height:28px;max-width:160px;object-fit:contain;'>";
-      btn.addEventListener("click", function() {{ activeSigData = u; tool = "sig"; setStatus("Signature #" + (i+1) + " ready — click on any page to place."); }});
+      btn.addEventListener("click", function() {{ activeSigData = u; tool = "sig"; setStatus("Signature #" + (i+1) + " ready. Click on any page to place."); }});
       list.appendChild(btn);
     }});
-    setStatus("Signature saved — click anywhere on a page to place it.");
+    setStatus("Signature saved. Click anywhere on a page to place it.");
   }});
 
   // Real Multi-Page PDF 1.4 Binary Exporter
@@ -5933,7 +5936,7 @@ html, body {{
         }}
         activePage = 0;
         renderAll();
-        setStatus("Loaded " + name + " (" + pdfDoc.numPages + " page" + (pdfDoc.numPages > 1 ? "s" : "") + ") — ready to edit.");
+        setStatus("Loaded " + name + " (" + pdfDoc.numPages + " page" + (pdfDoc.numPages > 1 ? "s" : "") + "). Ready to edit.");
       }} else {{
         const blobUrl = URL.createObjectURL(new Blob([bytes], {{ type: "application/pdf" }}));
         stage.innerHTML = "";
@@ -5941,7 +5944,7 @@ html, body {{
         ifr.src = blobUrl;
         ifr.style.cssText = "width:100%;height:100%;min-height:82vh;border:0;border-radius:8px;background:#fff;box-shadow:var(--shadow);";
         stage.appendChild(ifr);
-        setStatus("Opened " + name + " in native PDF viewer (offline mode — connect to enable multi-layer markup).");
+        setStatus("Opened " + name + " in native PDF viewer (offline mode: connect to enable multi-layer markup).");
       }}
     }} catch(err) {{
       setStatus("Could not render PDF: " + err);
@@ -6009,8 +6012,8 @@ button,input,select{{font-family:inherit}}
 @media(max-width:860px){{.app{{grid-template-columns:180px 214px minmax(0,1fr)}}}}
 .pane-folders{{background:{bg_side};border-right:1px solid {border};display:flex;flex-direction:column;min-height:0;padding:12px 10px;transition:opacity 140ms ease}}
 .brand-row{{display:flex;align-items:center;gap:9px;padding:4px 8px 12px;font-weight:700;font-size:14.5px;letter-spacing:-0.02em}}
-.brand-dot{{width:24px;height:24px;border-radius:7px;background:{amber};color:#fff;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}}
-.f-sec{{font-size:10px;font-weight:700;color:{muted};text-transform:uppercase;letter-spacing:0.06em;padding:11px 9px 4px;display:flex;align-items:center;justify-content:space-between}}
+.brand-dot{{width:24px;height:24px;border-radius:8px;background:{amber};color:#fff;display:inline-flex;align-items:center;justify-content:center;flex-shrink:0}}
+.f-sec{{font-size:11px;font-weight:700;color:{muted};text-transform:uppercase;letter-spacing:0.06em;padding:11px 9px 4px;display:flex;align-items:center;justify-content:space-between}}
 .f-scroll{{flex:1;overflow-y:auto;display:flex;flex-direction:column;gap:1px;padding-right:2px}}
 .f-item{{display:flex;align-items:center;justify-content:space-between;gap:6px;border:0;background:transparent;color:{ink};border-radius:8px;padding:6.5px 9px;font-size:12.6px;font-weight:500;cursor:pointer;text-align:left;width:100%;transition:background 100ms ease}}
 .f-item:hover{{background:rgba(128,128,136,0.11)}}
@@ -6020,7 +6023,7 @@ button,input,select{{font-family:inherit}}
 .f-right{{display:flex;align-items:center;gap:4px;flex-shrink:0}}
 .f-cnt{{font-size:11px;color:{muted};font-variant-numeric:tabular-nums}}
 .f-item.active .f-cnt{{color:{amber}}}
-.f-del{{border:0;background:transparent;color:{muted};width:18px;height:18px;border-radius:5px;display:none;align-items:center;justify-content:center;cursor:pointer;padding:0}}
+.f-del{{border:0;background:transparent;color:{muted};width:18px;height:18px;border-radius:6px;display:none;align-items:center;justify-content:center;cursor:pointer;padding:0}}
 .f-item:hover .f-del{{display:inline-flex}}
 .f-del:hover{{background:rgba(220,38,38,0.14);color:{danger}}}
 .tag-rail{{display:flex;flex-wrap:wrap;gap:4px;padding:4px 6px 6px}}
@@ -6033,21 +6036,21 @@ button,input,select{{font-family:inherit}}
 .l-top{{padding:12px 12px 10px;border-bottom:1px solid {border}}}
 .l-head{{display:flex;align-items:center;justify-content:space-between;gap:6px;margin-bottom:8px}}
 .l-title{{font-size:15.5px;font-weight:700;margin:0;letter-spacing:-0.02em;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
-.l-empty-btn{{border:1px solid {border};background:transparent;color:{danger};border-radius:7px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer;display:none}}
+.l-empty-btn{{border:1px solid {border};background:transparent;color:{danger};border-radius:8px;padding:3px 8px;font-size:11px;font-weight:600;cursor:pointer;display:none}}
 .l-empty-btn.show{{display:inline-flex}}
 .l-search-wrap{{position:relative}}
 .l-search-wrap svg{{position:absolute;left:9px;top:50%;transform:translateY(-50%);color:{muted};pointer-events:none}}
 .l-search{{width:100%;height:31px;border-radius:8px;border:1px solid {border};background:{bg_main};color:{ink};padding:0 10px 0 29px;font-size:12.4px;outline:none}}
 .l-search:focus{{border-color:{amber}}}
 .n-scroll{{flex:1;overflow-y:auto;padding:7px 8px}}
-.n-grp{{font-size:10.2px;font-weight:700;color:{muted};padding:9px 8px 4px;text-transform:uppercase;letter-spacing:0.05em}}
-.n-card{{display:block;width:100%;text-align:left;border:0;border-radius:9px;background:transparent;color:{ink};padding:9px 11px;margin-bottom:2px;cursor:pointer;transition:background 90ms ease}}
+.n-grp{{font-size:11px;font-weight:700;color:{muted};padding:9px 8px 4px;text-transform:uppercase;letter-spacing:0.05em}}
+.n-card{{display:block;width:100%;text-align:left;border:0;border-radius:8px;background:transparent;color:{ink};padding:9px 11px;margin-bottom:2px;cursor:pointer;transition:background 90ms ease}}
 .n-card:hover{{background:rgba(128,128,136,0.10)}}
 .n-card.active{{background:{bg_sel}}}
 .n-card-t{{font-size:12.9px;font-weight:700;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;margin-bottom:3px;display:flex;align-items:center;gap:5px}}
 .n-card-m{{font-size:11.3px;color:{muted};white-space:nowrap;overflow:hidden;text-overflow:ellipsis}}
 .n-card-tags{{display:flex;gap:4px;margin-top:4px;flex-wrap:wrap}}
-.n-tag-mini{{font-size:10px;color:{amber};background:{amber_soft};border-radius:5px;padding:1px 5px;font-weight:600}}
+.n-tag-mini{{font-size:11px;color:{amber};background:{amber_soft};border-radius:6px;padding:1px 5px;font-weight:600}}
 .pane-ed{{background:{bg_main};display:flex;flex-direction:column;min-height:0;min-width:0;position:relative}}
 .ed-bar{{display:flex;align-items:center;gap:2px;padding:7px 10px;border-bottom:1px solid {border};flex-wrap:nowrap;overflow-x:auto;flex-shrink:0}}
 .ed-bar::-webkit-scrollbar{{height:0}}
@@ -6062,12 +6065,12 @@ button,input,select{{font-family:inherit}}
 .tbl-bar.open{{display:flex}}
 .find-bar{{display:none;align-items:center;gap:6px;padding:6px 14px;border-bottom:1px solid {border};background:{bg_list};flex-shrink:0}}
 .find-bar.open{{display:flex}}
-.find-inp{{height:26px;border-radius:7px;border:1px solid {border};background:{bg_main};color:{ink};padding:0 9px;font-size:12px;width:210px;outline:none}}
+.find-inp{{height:26px;border-radius:8px;border:1px solid {border};background:{bg_main};color:{ink};padding:0 9px;font-size:12px;width:210px;outline:none}}
 .find-inp:focus{{border-color:{amber}}}
 .find-cnt{{font-size:11px;color:{muted};min-width:48px}}
-.pop{{display:none;position:fixed;z-index:50;background:{bg_elev};border:1px solid {border};border-radius:11px;padding:9px;box-shadow:0 14px 36px rgba(0,0,0,0.22);min-width:190px}}
+.pop{{display:none;position:fixed;z-index:50;background:{bg_elev};border:1px solid {border};border-radius:12px;padding:9px;box-shadow:0 14px 36px rgba(0,0,0,0.22);min-width:190px}}
 .pop.open{{display:block}}
-.pop-title{{font-size:10px;font-weight:700;color:{muted};text-transform:uppercase;letter-spacing:0.06em;margin:0 0 6px 2px}}
+.pop-title{{font-size:11px;font-weight:700;color:{muted};text-transform:uppercase;letter-spacing:0.06em;margin:0 0 6px 2px}}
 .swatch-row{{display:flex;gap:6px;align-items:center}}
 .swatch{{width:24px;height:24px;border-radius:6px;border:1px solid rgba(128,128,136,0.25);cursor:pointer;display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;color:#111}}
 .swatch:hover{{transform:scale(1.1)}}
@@ -6075,15 +6078,15 @@ button,input,select{{font-family:inherit}}
 .out-item:hover{{background:{amber_soft};color:{amber}}}
 .out-item.h2{{padding-left:18px;color:{muted}}}
 .out-item.h3{{padding-left:28px;color:{muted};font-size:11.3px}}
-.slash-menu{{display:none;position:fixed;z-index:60;background:{bg_elev};border:1px solid {border};border-radius:11px;padding:5px;box-shadow:0 16px 40px rgba(0,0,0,0.26);width:236px;max-height:310px;overflow-y:auto}}
+.slash-menu{{display:none;position:fixed;z-index:60;background:{bg_elev};border:1px solid {border};border-radius:12px;padding:5px;box-shadow:0 16px 40px rgba(0,0,0,0.26);width:236px;max-height:310px;overflow-y:auto}}
 .slash-menu.open{{display:block}}
-.slash-item{{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;color:{ink};border-radius:7px;padding:7px 9px;cursor:pointer;text-align:left}}
+.slash-item{{display:flex;align-items:center;gap:9px;width:100%;border:0;background:transparent;color:{ink};border-radius:8px;padding:7px 9px;cursor:pointer;text-align:left}}
 .slash-item:hover,.slash-item.sel{{background:{amber_soft};color:{amber}}}
 .slash-ico{{width:24px;height:24px;border-radius:6px;border:1px solid {border};display:inline-flex;align-items:center;justify-content:center;font-size:11px;font-weight:700;flex-shrink:0;background:{bg_main};color:{ink}}}
 .slash-item.sel .slash-ico{{border-color:{amber};color:{amber}}}
 .slash-meta{{display:flex;flex-direction:column;min-width:0}}
 .slash-meta strong{{font-size:12.2px;font-weight:600}}
-.slash-meta span{{font-size:10.5px;color:{muted}}}
+.slash-meta span{{font-size:11px;color:{muted}}}
 .ed-meta{{text-align:center;font-size:11.2px;color:{muted};padding:10px 16px 2px;flex-shrink:0}}
 .ed-src{{text-align:center;font-size:11.1px;color:{amber};padding:0 16px 4px;flex-shrink:0}}
 .ed-wrap{{flex:1;overflow-y:auto;padding:12px 40px 56px}}
@@ -6096,13 +6099,13 @@ button,input,select{{font-family:inherit}}
 .ed-body h2{{font-size:18.5px;font-weight:750;letter-spacing:-0.015em;margin:16px 0 6px}}
 .ed-body h3{{font-size:15.5px;font-weight:700;margin:12px 0 4px}}
 .ed-body blockquote{{margin:10px 0;padding:6px 14px;border-left:3px solid {amber};color:{muted};background:rgba(128,128,136,0.06);border-radius:0 7px 7px 0}}
-.ed-callout{{margin:12px 0;padding:10px 14px;border-radius:9px;background:{callout_bg};border:1px solid {amber_soft};border-left:3px solid {amber}}}
-.ed-body code{{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:0.9em;background:{code_bg};border-radius:5px;padding:1.5px 5px}}
-.ed-body pre{{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:12.8px;line-height:1.55;background:{code_bg};border:1px solid {border};border-radius:9px;padding:12px 14px;overflow-x:auto;margin:12px 0}}
+.ed-callout{{margin:12px 0;padding:10px 14px;border-radius:8px;background:{callout_bg};border:1px solid {amber_soft};border-left:3px solid {amber}}}
+.ed-body code{{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:0.9em;background:{code_bg};border-radius:6px;padding:1.5px 5px}}
+.ed-body pre{{font-family:ui-monospace,"SF Mono",Consolas,monospace;font-size:12.8px;line-height:1.55;background:{code_bg};border:1px solid {border};border-radius:8px;padding:12px 14px;overflow-x:auto;margin:12px 0}}
 .ed-body pre code{{background:transparent;padding:0;border-radius:0}}
 .ed-body hr{{border:0;border-top:1px solid {border};margin:18px 0}}
 .ed-body a{{color:{amber};text-decoration:underline;text-underline-offset:2px}}
-.ed-body img{{max-width:100%;border-radius:9px;margin:10px 0;border:1px solid {border};display:block}}
+.ed-body img{{max-width:100%;border-radius:8px;margin:10px 0;border:1px solid {border};display:block}}
 .ed-body table{{border-collapse:collapse;width:100%;margin:12px 0;border-radius:8px;overflow:hidden}}
 .ed-body td,.ed-body th{{border:1px solid {border};padding:7px 10px;min-width:64px;text-align:left;vertical-align:top}}
 .ed-body th{{background:{bg_list};font-weight:700;font-size:12.6px}}
@@ -6122,6 +6125,9 @@ svg{{display:block;flex-shrink:0}}
   .ed-wrap{{overflow:visible;padding:0}}
   .ed-inner{{max-width:100%}}
 }}
+@media (prefers-reduced-motion: reduce) {{
+  *, *::before, *::after {{ animation: none !important; transition: none !important; scroll-behavior: auto !important; }}
+}}
 </style></head><body>
 <div id="app" class="app">
   <aside class="pane-folders">
@@ -6133,7 +6139,7 @@ svg{{display:block;flex-shrink:0}}
       <div class="f-sec"><span>Library</span></div>
       <div id="f-list"></div>
       <div id="tag-sec" style="display:none">
-        <div class="f-sec"><span>Tags</span><button type="button" id="btn-clear-tag" style="border:0;background:transparent;color:{amber};font-size:10px;font-weight:700;cursor:pointer;display:none">Clear</button></div>
+        <div class="f-sec"><span>Tags</span><button type="button" id="btn-clear-tag" style="border:0;background:transparent;color:{amber};font-size:11px;font-weight:700;cursor:pointer;display:none">Clear</button></div>
         <div id="tag-rail" class="tag-rail"></div>
       </div>
     </div>
@@ -7330,5 +7336,48 @@ mod tests {
         assert!(html_veil.contains(".newtab-wrap.is-private.card-glass"));
         assert!(html_veil.contains("https://theporndudes.com/"));
         assert!(html_veil.contains("ThePornDudes"));
+    }
+
+    #[test]
+    fn internal_pages_meet_mengto_design_invariants() {
+        let data = sample_data();
+        for url in [
+            "vane://newtab",
+            "vane://history",
+            "vane://downloads",
+            "vane://extensions",
+            "vane://settings",
+            "vane://inspector",
+            "vane://shield",
+            "vane://pdf",
+            "vane://notes",
+        ] {
+            let (_title, html) = build_internal_page_html(url, &data);
+            assert!(
+                html.contains("prefers-reduced-motion"),
+                "{url} missing prefers-reduced-motion"
+            );
+            assert!(
+                !html.contains(" — "),
+                "{url} contains prose em dash"
+            );
+            let bad_sub11 = [
+                format!("font-size:{}px", 9),
+                format!("font-size: {}px", 9),
+                format!("font-size:{}px", 10),
+                format!("font-size: {}px", 10),
+                format!("font-size:10.{}px", 2),
+                format!("font-size: 10.{}px", 2),
+                format!("font-size:10.{}px", 5),
+                format!("font-size: 10.{}px", 5),
+                format!("font-size: 10.{}px", 8),
+            ];
+            for pat in &bad_sub11 {
+                assert!(
+                    !html.contains(pat.as_str()),
+                    "{url} contains sub-11px font-size ({pat})"
+                );
+            }
+        }
     }
 }

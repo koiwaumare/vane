@@ -5625,7 +5625,7 @@ impl eframe::App for VaneApp {
                         ev.version.unwrap_or_default()
                     );
                 }
-                self.set_notice(format!("{} — applying now.", ev.message), false);
+                self.set_notice(format!("{}: applying now.", ev.message), false);
                 let visible_web_ids: Vec<u64> = self
                     .state
                     .tabs
@@ -6167,19 +6167,14 @@ impl eframe::App for VaneApp {
                                 let (ab_rect, ab_resp) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
                                 tab_zone_bottom = tab_zone_bottom.max(ab_rect.max.y);
                                 let ab_hov = ab_resp.hovered();
-                                paint_elevated_pill(
+                                theme::paint_elevated_pill_with_stroke(
                                     ui.painter(),
                                     ab_rect,
                                     8.0,
                                     p.accent_soft,
                                     p.accent,
+                                    1.5,
                                     0.35,
-                                );
-                                ui.painter().rect_stroke(
-                                    ab_rect,
-                                    8.0,
-                                    egui::Stroke::new(1.5_f32, p.accent),
-                                    egui::StrokeKind::Inside,
                                 );
                                 paint_real_favicon(
                                     ui.painter(),
@@ -6311,19 +6306,14 @@ impl eframe::App for VaneApp {
                             let draw_sticky_rail_chip = |app: &mut VaneApp, ui: &mut egui::Ui, up: bool, active_info: &(u64, String, String, bool, bool)| -> bool {
                                 let (chip_r, chip_resp) = ui.allocate_exact_size(egui::vec2(28.0, item_h), egui::Sense::click());
                                 let ch = motion::snappy_hover_t(ctx, egui::Id::new(("rail_sticky_chip", up)), chip_resp.hovered());
-                                paint_elevated_pill(
+                                theme::paint_elevated_pill_with_stroke(
                                     ui.painter(),
                                     chip_r,
                                     8.0,
                                     lerp_color(p.accent_soft, p.surface_hover, ch * 0.25).gamma_multiply(rail_t),
                                     p.accent.gamma_multiply(rail_t),
+                                    1.5,
                                     rail_t * 0.5,
-                                );
-                                ui.painter().rect_stroke(
-                                    chip_r,
-                                    8.0,
-                                    egui::Stroke::new(1.5_f32, p.accent.gamma_multiply(rail_t)),
-                                    egui::StrokeKind::Inside,
                                 );
                                 paint_real_favicon(
                                     ui.painter(),
@@ -6430,21 +6420,16 @@ impl eframe::App for VaneApp {
                                     lerp_color(p.border, p.accent.gamma_multiply(0.5), r_ht)
                                 }
                                 .gamma_multiply(rail_t);
-                                paint_elevated_pill(
+                                theme::paint_elevated_pill_with_stroke(
                                     list_ui.painter(),
                                     slide_rect,
                                     8.0,
                                     fill,
                                     border,
+                                    if is_active { 1.6 } else { 1.0 },
                                     if is_active { rail_t * 0.4 } else { 0.0 },
                                 );
                                 if is_active {
-                                    list_ui.painter().rect_stroke(
-                                        slide_rect,
-                                        8.0,
-                                        egui::Stroke::new(1.6_f32, p.accent.gamma_multiply(rail_t)),
-                                        egui::StrokeKind::Inside,
-                                    );
                                     list_ui.painter().circle_filled(
                                         egui::pos2(slide_rect.center().x, slide_rect.max.y - 3.5),
                                         2.0,
@@ -6770,7 +6755,7 @@ impl eframe::App for VaneApp {
                                         if active_dls.len() >= 2 {
                                             let bc = egui::pos2(dr.max.x - 4.0, dr.min.y + 4.0);
                                             ui.painter().circle_filled(bc, 6.2, p.accent);
-                                            ui.painter().text(bc, egui::Align2::CENTER_CENTER, active_dls.len().to_string(), egui::FontId::proportional(8.6), p.accent_on);
+                                            ui.painter().text(bc, egui::Align2::CENTER_CENTER, active_dls.len().to_string(), egui::FontId::proportional(11.0), p.accent_on);
                                         }
                                         if dresp.hovered() {
                                             let sub = if dl_active {
@@ -7017,7 +7002,7 @@ impl eframe::App for VaneApp {
                     );
 
                     // Right-side AI card chrome + header
-                    ui.painter().rect_filled(ai_outer, 10.0, p.canvas);
+                    ui.painter().rect_filled(ai_outer, 8.0, p.canvas);
                     let ai_hdr_h = 34.0_f32;
                     let ai_hdr = egui::Rect::from_min_size(
                         egui::pos2(ai_outer.min.x + 1.0, ai_outer.min.y + 1.0),
@@ -7039,7 +7024,7 @@ impl eframe::App for VaneApp {
                         egui::pos2(ai_hdr.min.x + 28.0, ai_hdr.center().y),
                         egui::Align2::LEFT_CENTER,
                         if is_lens { "Google Lens" } else { "Gemini AI" },
-                        egui::FontId::proportional(12.2),
+                        egui::FontId::proportional(12.0),
                         p.ink,
                     );
 
@@ -7253,7 +7238,7 @@ impl eframe::App for VaneApp {
                     let mut do_swap = false;
                     let mut close_pane: Option<PaneFocus> = None;
 
-                    ui.painter().rect_filled(left_outer, 10.0, p.canvas);
+                    ui.painter().rect_filled(left_outer, 8.0, p.canvas);
                     let left_header = egui::Rect::from_min_size(
                         egui::pos2(left_outer.min.x + 1.0, left_outer.min.y + 1.0),
                         egui::vec2((left_w - 2.0).max(40.0), header_h),
@@ -7368,7 +7353,7 @@ impl eframe::App for VaneApp {
                     }
 
                     if let Some(sid) = sec_id {
-                        ui.painter().rect_filled(right_outer, 10.0, p.canvas);
+                        ui.painter().rect_filled(right_outer, 8.0, p.canvas);
                         let right_header = egui::Rect::from_min_size(
                             egui::pos2(right_outer.min.x + 1.0, right_outer.min.y + 1.0),
                             egui::vec2((right_w - 2.0).max(40.0), header_h),
@@ -7837,7 +7822,7 @@ impl VaneApp {
                 }
             },
         );
-        ui.add_space(10.0);
+        ui.add_space(12.0);
 
         // Liquid Glass Address Bar Pill: Shield + URL Input + History + Star (Private tinted when Incognito!)
         let focused_is_private = self
@@ -7883,7 +7868,7 @@ impl VaneApp {
             egui::vec2(inner_w, 34.0),
             egui::Layout::left_to_right(egui::Align::Center),
             |ui| {
-                ui.add_space(7.0);
+                ui.add_space(8.0);
                 ui.spacing_mut().item_spacing.x = 4.0;
 
                 let show_count = ublock_idx.is_none()
@@ -7919,7 +7904,7 @@ impl VaneApp {
                         egui::pos2(sh_rect.max.x - 1.0, sh_rect.center().y + 3.5),
                         egui::Align2::RIGHT_CENTER,
                         count_str,
-                        egui::FontId::proportional(8.5),
+                        egui::FontId::proportional(11.0),
                         p.shield_green,
                     );
                 }
@@ -8110,7 +8095,7 @@ impl VaneApp {
                     drop_rect.center(),
                     egui::Align2::CENTER_CENTER,
                     "Drop tab to pin",
-                    egui::FontId::proportional(11.5),
+                    egui::FontId::proportional(12.0),
                     if drag_pin_hover {
                         p.accent
                     } else {
@@ -8380,7 +8365,7 @@ impl VaneApp {
                             egui::Sense::click(),
                         );
                         if presp.hovered() {
-                            ui.painter().rect_filled(pr, 5.0, p.surface_hover);
+                            ui.painter().rect_filled(pr, 6.0, p.surface_hover);
                         }
                         draw_plus_icon(
                             ui.painter(),
@@ -8426,7 +8411,7 @@ impl VaneApp {
                 }
 
                 if !self.state.folders.is_empty() {
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
                     for (fi, folder) in self.state.folders.iter_mut().enumerate() {
                         let (f_rect, f_resp) =
                             ui.allocate_exact_size(egui::vec2(inner_w, 29.0), egui::Sense::click());
@@ -8485,7 +8470,7 @@ impl VaneApp {
                             egui::pos2(f_rect.min.x + 24.0, f_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             truncate_chars(&folder.name, label_max),
-                            egui::FontId::proportional(12.4),
+                            egui::FontId::proportional(12.0),
                             p.ink,
                         );
 
@@ -8566,7 +8551,7 @@ impl VaneApp {
                     }
                 }
 
-                ui.add_space(10.0);
+                ui.add_space(12.0);
 
                 // Today vertical tabs with Tab Groups, drag-to-reorder, drag-to-group, drag-to-split, and drag-to-pin
                 ui.horizontal(|ui| {
@@ -8583,7 +8568,7 @@ impl VaneApp {
                         );
                         if gresp.hovered() {
                             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                            ui.painter().rect_filled(gr, 5.0, p.surface_hover);
+                            ui.painter().rect_filled(gr, 6.0, p.surface_hover);
                         }
                         draw_group_icon(
                             ui.painter(),
@@ -8617,7 +8602,7 @@ impl VaneApp {
                         ui.cursor().min,
                         egui::vec2(inner_w, 56.0),
                     );
-                    ui.painter().rect_filled(gf_rect, 10.0, p.surface);
+                    ui.painter().rect_filled(gf_rect, 8.0, p.surface);
                     ui.painter().rect_stroke(
                         gf_rect,
                         10.0,
@@ -8680,7 +8665,7 @@ impl VaneApp {
                     ui.add_space(4.0);
                 }
 
-                ui.add_space(5.0);
+                ui.add_space(4.0);
 
                 let secondary_id = if self.state.split_view.enabled {
                     self.state.split_view.secondary_tab_id
@@ -8797,15 +8782,15 @@ impl VaneApp {
                         egui::pos2(g_rect.min.x + 36.0, g_rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         truncate_chars(&g.name, g_label_max),
-                        egui::FontId::proportional(12.2),
+                        egui::FontId::proportional(12.0),
                         p.ink,
                     );
                     if g_hov && !is_drop_grp {
                         if gadd_resp.hovered() {
-                            ui.painter().rect_filled(gadd_r, 5.0, p.surface_active);
+                            ui.painter().rect_filled(gadd_r, 6.0, p.surface_active);
                         }
                         if gdel_resp.hovered() {
-                            ui.painter().rect_filled(gdel_r, 5.0, p.surface_active);
+                            ui.painter().rect_filled(gdel_r, 6.0, p.surface_active);
                         }
                         draw_plus_icon(ui.painter(), gadd_r.center(), 3.2, p.ink_muted);
                         draw_close_x(ui.painter(), gdel_r.center(), 2.9, p.ink_muted);
@@ -8815,12 +8800,12 @@ impl VaneApp {
                             egui::vec2(18.0, 15.0),
                         );
                         ui.painter()
-                            .rect_filled(badge_r, 7.5, gcol.gamma_multiply(0.16));
+                            .rect_filled(badge_r, 8.0, gcol.gamma_multiply(0.16));
                         ui.painter().text(
                             badge_r.center(),
                             egui::Align2::CENTER_CENTER,
                             member_count.to_string(),
-                            egui::FontId::proportional(10.0),
+                            egui::FontId::proportional(11.0),
                             gcol,
                         );
                     }
@@ -8853,7 +8838,7 @@ impl VaneApp {
                             }
                         }
                     }
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
                 }
                 for (idx, t) in tabs_light.iter().enumerate() {
                     if t.6.is_none() {
@@ -8962,7 +8947,7 @@ impl VaneApp {
                                         egui::pos2(left_r.min.x + 25.0, left_r.center().y),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(t_title, max_c),
-                                        egui::FontId::proportional(11.4),
+                                        egui::FontId::proportional(11.0),
                                         if focused_id == tid { p.ink } else { p.ink_muted },
                                     );
                                     paint_real_favicon(
@@ -8980,7 +8965,7 @@ impl VaneApp {
                                         egui::pos2(right_r.min.x + 24.0, right_r.center().y),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(s_title, max_c),
-                                        egui::FontId::proportional(11.4),
+                                        egui::FontId::proportional(11.0),
                                         if focused_id == sec_id { p.ink } else { p.ink_muted },
                                     );
                                     if left_resp.clicked() {
@@ -9003,7 +8988,7 @@ impl VaneApp {
                                         self.tab_action_opened_at = Some(Instant::now());
                                         self.tab_action_was_focused = false;
                                     }
-                                    ui.add_space(3.0);
+                                    ui.add_space(4.0);
                                     continue;
                                 }
                             }
@@ -9083,19 +9068,14 @@ impl VaneApp {
                             0.4,
                         );
                     } else if is_focused {
-                        paint_elevated_pill(
+                        theme::paint_elevated_pill_with_stroke(
                             ui.painter(),
                             row_rect,
                             10.0,
                             lerp_color(p.surface_active, p.accent_soft, 0.28),
                             p.accent,
+                            1.25,
                             0.3,
-                        );
-                        ui.painter().rect_stroke(
-                            row_rect,
-                            10.0,
-                            egui::Stroke::new(1.25_f32, p.accent),
-                            egui::StrokeKind::Inside,
                         );
                         ui.painter().circle_filled(
                             egui::pos2(row_rect.min.x + 10.0, row_rect.center().y),
@@ -9129,7 +9109,7 @@ impl VaneApp {
                             egui::pos2(text_x, row_rect.center().y),
                             egui::Align2::LEFT_CENTER,
                             "z",
-                            egui::FontId::proportional(10.5),
+                            egui::FontId::proportional(11.0),
                             p.ink_muted.gamma_multiply(alpha),
                         );
                         text_x += 14.0;
@@ -9200,8 +9180,8 @@ impl VaneApp {
                     if let Some(rl) = ram_label {
                         let is_sleep = rl == "Sleep";
                         let b_rect = egui::Rect::from_center_size(
-                            egui::pos2(row_rect.max.x - 21.0, row_rect.center().y),
-                            egui::vec2(32.0, 15.0),
+                            egui::pos2(row_rect.max.x - 24.0, row_rect.center().y),
+                            egui::vec2(38.0, 18.0),
                         );
                         ui.painter().rect_filled(
                             b_rect,
@@ -9212,7 +9192,7 @@ impl VaneApp {
                             b_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             rl,
-                            egui::FontId::monospace(8.6),
+                            egui::FontId::monospace(11.0),
                             if is_sleep { p.accent } else { p.ink_muted },
                         );
                     }
@@ -9222,7 +9202,7 @@ impl VaneApp {
                             egui::pos2(row_rect.max.x - 10.0, row_rect.center().y),
                             egui::Align2::RIGHT_CENTER,
                             "Private",
-                            egui::FontId::proportional(10.0),
+                            egui::FontId::proportional(11.0),
                             p.accent,
                         );
                     }
@@ -9237,7 +9217,7 @@ impl VaneApp {
                             badge_rect.center(),
                             egui::Align2::CENTER_CENTER,
                             "Split",
-                            egui::FontId::proportional(10.0),
+                            egui::FontId::proportional(11.0),
                             p.accent_on,
                         );
                     } else if is_secondary {
@@ -9245,7 +9225,7 @@ impl VaneApp {
                             egui::pos2(close_rect.min.x - 6.0, row_rect.center().y),
                             egui::Align2::RIGHT_CENTER,
                             "R",
-                            egui::FontId::proportional(10.0),
+                            egui::FontId::proportional(11.0),
                             p.accent,
                         );
                     }
@@ -9255,7 +9235,7 @@ impl VaneApp {
                     }
                     if show_close {
                         if close_resp.hovered() {
-                            ui.painter().rect_filled(close_rect, 5.0, p.surface_hover);
+                            ui.painter().rect_filled(close_rect, 6.0, p.surface_hover);
                         }
                         draw_close_x(
                             ui.painter(),
@@ -9332,10 +9312,10 @@ impl VaneApp {
                         }
                     }
 
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
                 }
 
-                ui.add_space(3.0);
+                ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
                     let new_w = (inner_w - 36.0).max(80.0);
@@ -9364,7 +9344,7 @@ impl VaneApp {
                         egui::pos2(new_rect.min.x + 27.0, new_rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         "New Tab",
-                        egui::FontId::proportional(12.3),
+                        egui::FontId::proportional(12.0),
                         nt_col,
                     );
                     if new_resp
@@ -9664,7 +9644,7 @@ impl VaneApp {
 
         // Elevated Apple Music-style bottom Media Player Card
         if let Some((mtab_id, minfo)) = active_media {
-            ui.add_space(5.0);
+            ui.add_space(4.0);
             let card_h = ve_tokens.media_card_h;
             let card_rect = egui::Rect::from_min_size(
                 ui.cursor().min,
@@ -9741,14 +9721,14 @@ impl VaneApp {
                 egui::pos2(text_left, top_cy - 6.8),
                 egui::Align2::LEFT_CENTER,
                 truncate_chars(&title_clean, max_c),
-                egui::FontId::proportional(11.9),
+                egui::FontId::proportional(12.0),
                 p.ink,
             );
             ui.painter().text(
                 egui::pos2(text_left, top_cy + 7.5),
                 egui::Align2::LEFT_CENTER,
                 truncate_chars(&sub, max_c),
-                egui::FontId::proportional(10.2),
+                egui::FontId::proportional(11.0),
                 if minfo.in_pip { p.accent } else { p.ink_muted },
             );
             if minfo.playing {
@@ -9816,7 +9796,7 @@ impl VaneApp {
                     .on_hover_text(tip)
                     .on_hover_cursor(egui::CursorIcon::PointingHand);
                 if resp.hovered() {
-                    ui.painter().rect_filled(r, 7.0, p.surface_hover);
+                    ui.painter().rect_filled(r, 6.0, p.surface_hover);
                 }
                 (r, resp)
             };
@@ -9830,7 +9810,7 @@ impl VaneApp {
                 },
             );
             if minfo.in_pip {
-                ui.painter().rect_filled(pip_r, 7.0, p.accent_soft);
+                ui.painter().rect_filled(pip_r, 6.0, p.accent_soft);
             }
             draw_pip_icon(
                 ui.painter(),
@@ -9964,7 +9944,7 @@ impl VaneApp {
                     egui::pos2(fxr.min.x + 26.0, fxr.center().y),
                     egui::Align2::LEFT_CENTER,
                     fx_label,
-                    egui::FontId::proportional(10.8),
+                    egui::FontId::proportional(11.0),
                     if fx_active || self.acoustics_popover_open {
                         p.accent
                     } else {
@@ -10015,12 +9995,12 @@ impl VaneApp {
                 if presp.hovered() {
                     ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                 }
-                ui.painter().rect_filled(pr, 9.0, if presp.hovered() { p.surface_hover } else { p.surface });
-                ui.painter().rect_stroke(pr, 9.0, egui::Stroke::new(1.0_f32, p.accent.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+                ui.painter().rect_filled(pr, 8.0, if presp.hovered() { p.surface_hover } else { p.surface });
+                ui.painter().rect_stroke(pr, 8.0, egui::Stroke::new(1.0_f32, p.accent.gamma_multiply(0.45)), egui::StrokeKind::Inside);
                 draw_download_icon(ui.painter(), egui::pos2(pr.min.x + 15.0, pr.center().y - 3.0), p.accent);
-                ui.painter().text(egui::pos2(pr.min.x + 28.0, pr.min.y + 11.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.2), p.ink);
+                ui.painter().text(egui::pos2(pr.min.x + 28.0, pr.min.y + 11.0), egui::Align2::LEFT_CENTER, label, egui::FontId::proportional(11.0), p.ink);
                 let sz_txt = if total_rx > 0 { format_bytes(total_rx) } else { "Starting...".to_string() };
-                ui.painter().text(egui::pos2(pr.max.x - 10.0, pr.min.y + 11.0), egui::Align2::RIGHT_CENTER, sz_txt, egui::FontId::proportional(10.0), p.accent);
+                ui.painter().text(egui::pos2(pr.max.x - 10.0, pr.min.y + 11.0), egui::Align2::RIGHT_CENTER, sz_txt, egui::FontId::proportional(11.0), p.accent);
                 let track = egui::Rect::from_min_size(egui::pos2(pr.min.x + 28.0, pr.max.y - 10.0), egui::vec2((pr.width() - 38.0).max(40.0), 3.5));
                 ui.painter().rect_filled(track, 2.0, p.border);
                 let avg = (active_dls.iter().map(|d| if d.total_bytes > 0 { (d.received_bytes as f32 / d.total_bytes as f32).clamp(0.1, 0.98) } else { 0.35 + ((ctx.input(|i| i.time) as f32 * 0.6).sin().abs() * 0.35) }).sum::<f32>() / active_dls.len() as f32).clamp(0.1, 0.98);
@@ -10202,7 +10182,7 @@ impl VaneApp {
                         egui::pos2(full.center().x, full.min.y + 24.0),
                         egui::Align2::CENTER_CENTER,
                         "Drop onto either half to split view",
-                        egui::FontId::proportional(12.5),
+                        egui::FontId::proportional(13.0),
                         p.ink_muted,
                     );
 
@@ -10377,7 +10357,7 @@ impl VaneApp {
 
                         // Accent swatches row
                         ui.horizontal(|ui| {
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.label(egui::RichText::new("Accent").size(11.0).color(p.ink_muted));
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 ui.spacing_mut().item_spacing.x = 6.0;
@@ -10584,12 +10564,12 @@ impl VaneApp {
                 close_pop = true;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(10)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(12)))
                 .show(pop_ctx, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
 
                     ui.horizontal(|ui| {
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.label(egui::RichText::new("Accent").size(11.0).color(p.ink_muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
@@ -10616,7 +10596,7 @@ impl VaneApp {
                             }
                         });
                     });
-                    ui.add_space(5.0);
+                    ui.add_space(4.0);
                     let sep = ui.available_rect_before_wrap();
                     ui.painter().line_segment(
                         [
@@ -10625,7 +10605,7 @@ impl VaneApp {
                         ],
                         egui::Stroke::new(1.0_f32, p.hairline),
                     );
-                    ui.add_space(5.0);
+                    ui.add_space(4.0);
 
                     let draw_row = |ui: &mut egui::Ui, label: &str, kind: u8| -> bool {
                         let (r, resp) = ui.allocate_exact_size(
@@ -10641,7 +10621,7 @@ impl VaneApp {
                             pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         if ht > 0.01 {
-                            ui.painter().rect_filled(r, 7.0, p.surface_hover.gamma_multiply(ht));
+                            ui.painter().rect_filled(r, 6.0, p.surface_hover.gamma_multiply(ht));
                         }
                         let ic = egui::pos2(r.min.x + 15.0, r.center().y);
                         let col = lerp_color(p.ink_muted, p.accent, ht);
@@ -10659,7 +10639,7 @@ impl VaneApp {
                             egui::pos2(r.min.x + 31.0, r.center().y),
                             egui::Align2::LEFT_CENTER,
                             label,
-                            egui::FontId::proportional(12.6),
+                            egui::FontId::proportional(13.0),
                             p.ink,
                         );
                         resp.clicked()
@@ -10845,7 +10825,7 @@ impl VaneApp {
                                 egui::Sense::click(),
                             );
                             if sh_resp.hovered() {
-                                ui.painter().rect_filled(sh_rect, 14.0, p.surface_hover);
+                                ui.painter().rect_filled(sh_rect, 12.0, p.surface_hover);
                             }
                             draw_shield_icon(ui.painter(), sh_rect.center(), shield_active, p);
                             if sh_resp.clicked() {
@@ -10890,7 +10870,7 @@ impl VaneApp {
                                 egui::Sense::click(),
                             );
                             if hi_resp.hovered() {
-                                ui.painter().rect_filled(hi_rect, 13.0, p.surface_hover);
+                                ui.painter().rect_filled(hi_rect, 12.0, p.surface_hover);
                             }
                             draw_clock_icon(
                                 ui.painter(),
@@ -10911,7 +10891,7 @@ impl VaneApp {
                                 egui::Sense::click(),
                             );
                             if st_resp.hovered() {
-                                ui.painter().rect_filled(st_rect, 13.0, p.surface_hover);
+                                ui.painter().rect_filled(st_rect, 12.0, p.surface_hover);
                             }
                             draw_star_icon(
                                 ui.painter(),
@@ -11238,7 +11218,7 @@ impl VaneApp {
                                 }
                             });
                         });
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
 
                         let srect = egui::Rect::from_min_size(
                             ui.cursor().min,
@@ -11249,7 +11229,7 @@ impl VaneApp {
                             egui::vec2(ui.available_width(), 32.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                ui.add_space(10.0);
+                                ui.add_space(12.0);
                                 draw_search_icon(
                                     ui.painter(),
                                     ui.cursor().min + egui::vec2(6.0, 16.0),
@@ -11269,7 +11249,7 @@ impl VaneApp {
                                 }
                             },
                         );
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
 
                         let q = self.history_query.trim().to_ascii_lowercase();
                         let list_h = (ui.available_height() - 40.0).max(80.0);
@@ -11331,7 +11311,7 @@ impl VaneApp {
                                         egui::pos2(r.min.x + 36.0, r.center().y - 6.5),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(&entry.title, 28),
-                                        egui::FontId::proportional(12.5),
+                                        egui::FontId::proportional(13.0),
                                         p.ink,
                                     );
                                     ui.painter().text(
@@ -11343,7 +11323,7 @@ impl VaneApp {
                                     );
                                     if hov {
                                         if rm_resp.hovered() {
-                                            ui.painter().rect_filled(rm_r, 5.0, p.surface_active);
+                                            ui.painter().rect_filled(rm_r, 6.0, p.surface_active);
                                         }
                                         draw_close_x(
                                             ui.painter(),
@@ -11356,7 +11336,7 @@ impl VaneApp {
                                             egui::pos2(r.max.x - 10.0, r.center().y),
                                             egui::Align2::RIGHT_CENTER,
                                             format_relative_time(entry.timestamp_secs),
-                                            egui::FontId::proportional(10.5),
+                                            egui::FontId::proportional(11.0),
                                             p.ink_muted,
                                         );
                                     }
@@ -11515,7 +11495,7 @@ impl VaneApp {
                                 }
                             });
                         });
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
 
                         let list_h = (ui.available_height() - 40.0).max(80.0);
                         egui::ScrollArea::vertical().max_height(list_h).show(ui, |ui| {
@@ -11530,7 +11510,7 @@ impl VaneApp {
                                         egui::RichText::new(
                                             "Files saved in Vane appear here automatically.",
                                         )
-                                        .size(11.5)
+                                        .size(12.0)
                                         .color(p.ink_muted),
                                     );
                                 });
@@ -11576,7 +11556,7 @@ impl VaneApp {
                                         egui::pos2(r.min.x + 36.0, r.center().y - 7.5),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(&d.filename, 26),
-                                        egui::FontId::proportional(12.3),
+                                        egui::FontId::proportional(12.0),
                                         p.ink,
                                     );
                                     let sz = if d.status == DownloadStatus::InProgress && d.received_bytes > 0 {
@@ -11604,7 +11584,7 @@ impl VaneApp {
                                         egui::pos2(r.min.x + 36.0, r.center().y + 7.5),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(&sub, 34),
-                                        egui::FontId::proportional(10.8),
+                                        egui::FontId::proportional(11.0),
                                         p.ink_muted,
                                     );
                                     if let Some(fr) = folder_resp {
@@ -11627,7 +11607,7 @@ impl VaneApp {
                                             folder_r.center(),
                                             egui::Align2::CENTER_CENTER,
                                             "Folder",
-                                            egui::FontId::proportional(10.5),
+                                            egui::FontId::proportional(11.0),
                                             p.ink,
                                         );
                                         if fr.on_hover_text("Show in folder").clicked() {
@@ -11777,7 +11757,7 @@ impl VaneApp {
                 close_pop = true;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(14)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(16)))
                 .show(pop_ctx, |ui| {
                     // Header row: Puzzle icon + title + active pill + Rescan + Close
                     ui.horizontal(|ui| {
@@ -11790,19 +11770,19 @@ impl VaneApp {
                             );
                             ui.painter().rect_stroke(sq, 1.2, egui::Stroke::new(1.3_f32, p.accent), egui::StrokeKind::Inside);
                         }
-                        ui.label(egui::RichText::new("Extensions").size(14.5).strong().color(p.ink));
+                        ui.label(egui::RichText::new("Extensions").size(15.0).strong().color(p.ink));
                         let badge_txt = format!("{active_count} active");
                         let bp_r = egui::Rect::from_min_size(
                             ui.cursor().min + egui::vec2(2.0, 2.0),
                             egui::vec2(58.0, 18.0),
                         );
                         ui.allocate_exact_size(egui::vec2(62.0, 20.0), egui::Sense::hover());
-                        ui.painter().rect_filled(bp_r, 9.0, p.accent_soft);
+                        ui.painter().rect_filled(bp_r, 8.0, p.accent_soft);
                         ui.painter().text(
                             bp_r.center(),
                             egui::Align2::CENTER_CENTER,
                             badge_txt,
-                            egui::FontId::proportional(10.0),
+                            egui::FontId::proportional(11.0),
                             p.accent,
                         );
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -11811,7 +11791,7 @@ impl VaneApp {
                                 egui::Sense::click(),
                             );
                             if cresp.hovered() {
-                                ui.painter().rect_filled(cr, 7.0, p.surface_hover);
+                                ui.painter().rect_filled(cr, 6.0, p.surface_hover);
                             }
                             draw_close_x(
                                 ui.painter(),
@@ -11851,7 +11831,7 @@ impl VaneApp {
 
                     // Inline live progress bar (updates / installs)
                     if !self.ext_progress_state.is_empty() {
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         let is_err = self.ext_progress_state == "error";
                         let is_done = self.ext_progress_state == "done";
                         egui::Frame::new()
@@ -11863,7 +11843,7 @@ impl VaneApp {
                                 ui.horizontal(|ui| {
                                     ui.label(
                                         egui::RichText::new(truncate_chars(&self.ext_progress_msg, 36))
-                                            .size(10.8)
+                                            .size(11.0)
                                             .color(if is_err { p.error } else { p.ink }),
                                     );
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -11877,7 +11857,7 @@ impl VaneApp {
                                         } else {
                                             format!("{}%", self.ext_progress_pct)
                                         };
-                                        ui.label(egui::RichText::new(pct_lbl).size(10.0).color(p.ink_muted));
+                                        ui.label(egui::RichText::new(pct_lbl).size(11.0).color(p.ink_muted));
                                     });
                                 });
                                 let bw = ui.available_width();
@@ -11900,7 +11880,7 @@ impl VaneApp {
                     }
 
                     if self.extensions_dirty {
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         if widgets::vane_accent_pill_button(ui, pop_ctx, "Reload Active Tab to Apply", true, p).clicked() {
                             do_reload = true;
                         }
@@ -11918,7 +11898,7 @@ impl VaneApp {
                                     } else {
                                         "No extensions match your search."
                                     })
-                                    .size(12.2)
+                                    .size(12.0)
                                     .color(p.ink_muted),
                                 );
                             });
@@ -11975,7 +11955,7 @@ impl VaneApp {
                                                 ic_r.center(),
                                                 egui::Align2::CENTER_CENTER,
                                                 initial,
-                                                egui::FontId::proportional(13.5),
+                                                egui::FontId::proportional(13.0),
                                                 p.accent,
                                             );
                                         }
@@ -11985,7 +11965,7 @@ impl VaneApp {
                                             ui.set_max_width(text_w);
                                             ui.label(
                                                 egui::RichText::new(truncate_chars(&ext.manifest.name, 26))
-                                                    .size(12.6)
+                                                    .size(13.0)
                                                     .strong()
                                                     .color(if ext.enabled { p.ink } else { p.ink_muted }),
                                             );
@@ -11996,7 +11976,7 @@ impl VaneApp {
                                             };
                                             ui.label(
                                                 egui::RichText::new(format!("v{} · {}", ext.manifest.version, meta_tail))
-                                                    .size(10.4)
+                                                    .size(11.0)
                                                     .color(p.ink_muted),
                                             );
                                         });
@@ -12016,7 +11996,7 @@ impl VaneApp {
                                         });
                                     });
                                 });
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                         }
                         for err in &self.extension_errors {
                             ui.label(
@@ -12241,18 +12221,13 @@ impl VaneApp {
                 .frame(
                     egui::Frame::new()
                         .fill(p.frame_bg)
-                        .inner_margin(egui::Margin::symmetric(16, 10)),
+                        .inner_margin(egui::Margin::symmetric(16, 12)),
                 )
                 .show(win_ctx, |ui| {
-                    let hrect = ui.max_rect().expand2(egui::vec2(16.0, 10.0));
-                    ui.painter().line_segment(
-                        [egui::pos2(hrect.min.x, hrect.max.y - 0.5), egui::pos2(hrect.max.x, hrect.max.y - 0.5)],
-                        egui::Stroke::new(1.0_f32, p.hairline),
-                    );
                     ui.horizontal_centered(|ui| {
                         draw_vane_logo(ui, 22.0, p);
-                        ui.add_space(6.0);
-                        ui.label(egui::RichText::new("Settings").size(15.5).strong().color(p.ink));
+                        ui.add_space(8.0);
+                        ui.label(egui::RichText::new("Settings").size(15.0).strong().color(p.ink));
                         ui.add_space(16.0);
 
                         // Live Settings search bar
@@ -12273,7 +12248,7 @@ impl VaneApp {
                             egui::vec2(search_w, 30.0),
                             egui::Layout::left_to_right(egui::Align::Center),
                             |ui| {
-                                ui.add_space(10.0);
+                                ui.add_space(12.0);
                                 draw_search_icon(
                                     ui.painter(),
                                     ui.cursor().min + egui::vec2(6.0, 15.0),
@@ -12319,7 +12294,7 @@ impl VaneApp {
                             if draw_win_caption_btn(ui, WinBtn::Close, 28.0, 28.0, p).clicked() {
                                 close_win = true;
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             if widgets::vane_chip_button(ui, win_ctx, "Open in Tab", false, p).clicked() {
                                 open_in_tab = true;
                             }
@@ -12327,55 +12302,44 @@ impl VaneApp {
                     });
                 });
 
-            // Left category rail — macOS System Settings colorful icon badges + solid #007AFF active pill
+            // Left category rail unified onto Vane's active theme Palette (no hardcoded greys, no eyebrow kickers)
             egui::SidePanel::left("settings_rail")
                 .resizable(false)
-                .exact_width(214.0)
+                .exact_width(216.0)
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if dark {
-                            egui::Color32::from_rgb(0x23, 0x23, 0x26)
-                        } else {
-                            egui::Color32::from_rgb(0xEC, 0xEC, 0xF0)
-                        })
-                        .inner_margin(egui::Margin::symmetric(10, 14)),
+                        .fill(p.frame_bg)
+                        .inner_margin(egui::Margin::symmetric(12, 16)),
                 )
                 .show(win_ctx, |ui| {
-                    ui.spacing_mut().item_spacing.y = 2.0;
-                    for (group_lbl, items) in [
-                        (
-                            "GENERAL",
-                            vec![
-                                (SettingsSection::General, egui::Color32::from_rgb(0x64, 0x74, 0x8B), SettingsIcon::General, "General"),
-                                (SettingsSection::Appearance, egui::Color32::from_rgb(0x25, 0x63, 0xEB), SettingsIcon::Appearance, "Appearance"),
-                            ],
-                        ),
-                        (
-                            "SECURITY & MEDIA",
-                            vec![
-                                (SettingsSection::Vault, egui::Color32::from_rgb(0x58, 0x56, 0xD6), SettingsIcon::Vault, "Vault & 2FA"),
-                                (SettingsSection::Privacy, egui::Color32::from_rgb(0x16, 0xA3, 0x4A), SettingsIcon::Privacy, "Privacy & Shield"),
-                                (SettingsSection::Media, egui::Color32::from_rgb(0xE1, 0x1D, 0x48), SettingsIcon::Media, "Vane Acoustics"),
-                            ],
-                        ),
-                        (
-                            "WORKSPACE",
-                            vec![
-                                (SettingsSection::Pdf, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), SettingsIcon::Pdf, "Productivity"),
-                                (SettingsSection::Downloads, egui::Color32::from_rgb(0x02, 0x84, 0xC7), SettingsIcon::Downloads, "Downloads"),
-                                (SettingsSection::Tabs, egui::Color32::from_rgb(0xD9, 0x77, 0x06), SettingsIcon::Tabs, "Tabs & Perf"),
-                                (SettingsSection::Extensions, egui::Color32::from_rgb(0x7C, 0x3A, 0xED), SettingsIcon::Extensions, "Extensions"),
-                            ],
-                        ),
-                        (
-                            "SYSTEM",
-                            vec![
-                                (SettingsSection::About, egui::Color32::from_rgb(0x47, 0x55, 0x69), SettingsIcon::About, "Developer & About"),
-                            ],
-                        ),
-                    ] {
-                        widgets::settings_group_header(ui, group_lbl, p);
+                    ui.spacing_mut().item_spacing.y = 4.0;
+                    for (group_idx, items) in [
+                        vec![
+                            (SettingsSection::General, egui::Color32::from_rgb(0x64, 0x74, 0x8B), SettingsIcon::General, "General"),
+                            (SettingsSection::Appearance, egui::Color32::from_rgb(0x25, 0x63, 0xEB), SettingsIcon::Appearance, "Appearance"),
+                        ],
+                        vec![
+                            (SettingsSection::Vault, egui::Color32::from_rgb(0x58, 0x56, 0xD6), SettingsIcon::Vault, "Vault & 2FA"),
+                            (SettingsSection::Privacy, egui::Color32::from_rgb(0x16, 0xA3, 0x4A), SettingsIcon::Privacy, "Privacy & Shield"),
+                            (SettingsSection::Media, egui::Color32::from_rgb(0xE1, 0x1D, 0x48), SettingsIcon::Media, "Vane Acoustics"),
+                        ],
+                        vec![
+                            (SettingsSection::Pdf, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), SettingsIcon::Pdf, "Productivity"),
+                            (SettingsSection::Downloads, egui::Color32::from_rgb(0x02, 0x84, 0xC7), SettingsIcon::Downloads, "Downloads"),
+                            (SettingsSection::Tabs, egui::Color32::from_rgb(0xD9, 0x77, 0x06), SettingsIcon::Tabs, "Tabs & Perf"),
+                            (SettingsSection::Extensions, egui::Color32::from_rgb(0x7C, 0x3A, 0xED), SettingsIcon::Extensions, "Extensions"),
+                        ],
+                        vec![
+                            (SettingsSection::About, egui::Color32::from_rgb(0x47, 0x55, 0x69), SettingsIcon::About, "Developer & About"),
+                        ],
+                    ]
+                    .into_iter()
+                    .enumerate()
+                    {
+                        if group_idx > 0 {
+                            ui.add_space(velements::GRID_3);
+                        }
                         for (sec, bg, icon, label) in items {
                             let active = self.settings_search.trim().is_empty()
                                 && self.settings_section == sec;
@@ -12387,22 +12351,10 @@ impl VaneApp {
                     }
                 });
 
-            // Right content pane (macOS / Safari System Preferences grouped inset canvas)
-            let sf_bg = if dark {
-                egui::Color32::from_rgb(0x1C, 0x1C, 0x1E)
-            } else {
-                egui::Color32::from_rgb(0xF5, 0xF5, 0xF7)
-            };
-            let sf_card_bg = if dark {
-                egui::Color32::from_rgb(0x28, 0x28, 0x2B)
-            } else {
-                egui::Color32::WHITE
-            };
-            let sf_card_border = if dark {
-                egui::Color32::from_rgb(0x3A, 0x3A, 0x3E)
-            } else {
-                egui::Color32::from_rgb(0xE2, 0xE2, 0xE7)
-            };
+            // Right content pane unified onto Vane's active theme Palette
+            let sf_bg = p.surface_elevated;
+            let sf_card_bg = if dark { p.surface } else { p.canvas };
+            let sf_card_border = p.border;
             egui::CentralPanel::default()
                 .frame(
                     egui::Frame::new()
@@ -12431,7 +12383,7 @@ impl VaneApp {
                                 ui.set_width(ui.available_width());
                                 body(ui);
                             });
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
                     };
 
                     egui::ScrollArea::vertical().show(ui, |ui| {
@@ -12442,7 +12394,7 @@ impl VaneApp {
                             ) {
                                 ui.label(
                                     egui::RichText::new("General & Startup")
-                                        .size(19.0)
+                                        .size(20.0)
                                         .strong()
                                         .color(p.ink),
                                 );
@@ -12475,7 +12427,7 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("On Startup").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         for mode in [StartupMode::RestoreSession, StartupMode::NewTab] {
                                             if ui
@@ -12492,7 +12444,7 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("New Tab Page").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let mut pins = self.state.show_newtab_pins;
                                     if ui
                                         .checkbox(&mut pins, "Show logo-only pinned favorites")
@@ -12511,10 +12463,10 @@ impl VaneApp {
                                         egui::RichText::new(
                                             "Zero-tracking Tech, World & Culture RSS feed.",
                                         )
-                                        .size(11.5)
+                                        .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         for mode in NewsFeedMode::ALL {
                                             if ui
@@ -12560,11 +12512,11 @@ impl VaneApp {
                                 "appearance theme light dark accent cloud blossom sage lavender paper sidebar width zoom",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                                 ui.label(
                                     egui::RichText::new("Appearance")
-                                        .size(19.0)
+                                        .size(20.0)
                                         .strong()
                                         .color(p.ink),
                                 );
@@ -12613,7 +12565,7 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Theme Mode").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let cur_tm = if self.state.theme == ThemeMode::Paper { 0 } else { 1 };
                                     if let Some(pick) = widgets::apple_segmented(
                                         ui,
@@ -12640,7 +12592,7 @@ impl VaneApp {
                                         .color(p.ink_muted),
                                     );
                                     ui.add_space(8.0);
-                                    ui.label(egui::RichText::new("Recommended Themes").size(11.5).color(p.ink_muted));
+                                    ui.label(egui::RichText::new("Recommended Themes").size(12.0).color(p.ink_muted));
                                     ui.add_space(4.0);
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -12675,7 +12627,7 @@ impl VaneApp {
                                                 egui::pos2(sr.min.x + 25.0, sr.center().y),
                                                 egui::Align2::LEFT_CENTER,
                                                 preset.name,
-                                                egui::FontId::proportional(11.5),
+                                                egui::FontId::proportional(12.0),
                                                 p.ink,
                                             );
                                             if sresp.clicked() {
@@ -12692,7 +12644,7 @@ impl VaneApp {
                                             }
                                         }
                                     });
-                                    ui.add_space(10.0);
+                                    ui.add_space(12.0);
                                     ui.horizontal(|ui| {
                                         if let Some(pick) = widgets::apple_segmented(
                                             ui,
@@ -12734,7 +12686,7 @@ impl VaneApp {
                                         ) {
                                             self.set_custom_part_color(ctx, part_key, &hex);
                                         }
-                                        ui.add_space(14.0);
+                                        ui.add_space(16.0);
                                         ui.vertical(|ui| {
                                             ui.label(
                                                 egui::RichText::new(format!(
@@ -12746,7 +12698,7 @@ impl VaneApp {
                                                         _ => "Primary Accent",
                                                     }
                                                 ))
-                                                .size(12.5)
+                                                .size(13.0)
                                                 .strong()
                                                 .color(p.ink),
                                             );
@@ -12756,7 +12708,7 @@ impl VaneApp {
                                                     .size(12.0)
                                                     .color(p.ink_muted),
                                             );
-                                            ui.add_space(6.0);
+                                            ui.add_space(8.0);
                                             if let Some(hex) = color_wheel::show_rgb_hex_editor(ui, part_key, cur_col, p) {
                                                 self.set_custom_part_color(ctx, part_key, &hex);
                                             }
@@ -12795,7 +12747,7 @@ impl VaneApp {
                                                 egui::pos2(sr.min.x + 24.0, sr.center().y),
                                                 egui::Align2::LEFT_CENTER,
                                                 accent.label(),
-                                                egui::FontId::proportional(11.5),
+                                                egui::FontId::proportional(12.0),
                                                 p.ink,
                                             );
                                             if sresp.clicked() {
@@ -12812,10 +12764,10 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Start Page Wallpaper").strong());
                                     ui.label(
                                         egui::RichText::new("Real daily photography with automatic dark scrim for sharp text contrast.")
-                                            .size(11.5)
+                                            .size(12.0)
                                             .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal_wrapped(|ui| {
                                         if widgets::apple_button(ui, win_ctx, "None", p).clicked() {
                                             self.state.newtab_wallpaper.clear();
@@ -12869,10 +12821,10 @@ impl VaneApp {
                                         egui::RichText::new(
                                             "Persistent responsive density & collision-proof sidebar layout budgets.",
                                         )
-                                        .size(11.8)
+                                        .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let cur_d = match self.state.velements_density {
                                         VElementsDensity::Auto => 0,
                                         VElementsDensity::Compact => 1,
@@ -12925,13 +12877,13 @@ impl VaneApp {
                                             vp_sz.x,
                                             vp_sz.y
                                         ))
-                                        .size(11.2)
+                                        .size(11.0)
                                         .color(p.ink_muted),
                                     );
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Sidebar").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let mut sb_open = self.state.sidebar_open;
                                     if ui
                                         .checkbox(&mut sb_open, "Show expanded sidebar")
@@ -12946,7 +12898,7 @@ impl VaneApp {
                                                 "Width: {:.0} px",
                                                 self.state.sidebar_width
                                             ))
-                                            .size(12.5)
+                                            .size(13.0)
                                             .color(p.ink_muted),
                                         );
                                         if ui
@@ -12965,7 +12917,7 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Active Tab Zoom").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         if widgets::vane_chip_button(ui, win_ctx, "-", false, p).clicked() {
                                             zoom_delta = Some(Some(-0.1));
@@ -12985,14 +12937,14 @@ impl VaneApp {
                                 SettingsSection::Vault,
                                 "vault authenticator totp 2fa google password wallet card crypto security",
                             ) {
-                                ui.label(egui::RichText::new("Vane Vault & Authenticator").size(19.0).strong().color(p.ink));
+                                ui.label(egui::RichText::new("Vane Vault & Authenticator").size(20.0).strong().color(p.ink));
                                 ui.add_space(4.0);
-                                ui.label(egui::RichText::new("Protected locally with Windows DPAPI encryption (profiles/vane_vault.dat).").size(11.8).color(p.ink_muted));
-                                ui.add_space(10.0);
+                                ui.label(egui::RichText::new("Protected locally with Windows DPAPI encryption (profiles/vane_vault.dat).").size(12.0).color(p.ink_muted));
+                                ui.add_space(12.0);
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("2FA Authenticator (TOTP)").strong());
-                                    ui.label(egui::RichText::new("Paste an otpauth://totp/... URI (Google Authenticator, Authy, Microsoft Authenticator) or a Base32 secret.").size(11.5).color(p.ink_muted));
-                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new("Paste an otpauth://totp/... URI (Google Authenticator, Authy, Microsoft Authenticator) or a Base32 secret.").size(12.0).color(p.ink_muted));
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         let w = (ui.available_width() - 96.0).max(160.0);
                                         ui.add_sized([w, 28.0], egui::TextEdit::singleline(&mut self.vault_otp_input).hint_text("otpauth://totp/... or Base32 secret"));
@@ -13029,9 +12981,9 @@ impl VaneApp {
                                     let mut vault_notice: Option<String> = None;
                                     for entry in &self.vault.totp {
                                         if let Some((code, rem)) = generate_totp(&entry.secret_b32, now, entry.digits, entry.period) {
-                                            ui.add_space(6.0);
+                                            ui.add_space(8.0);
                                             ui.horizontal(|ui| {
-                                                ui.label(egui::RichText::new(format!("{} {}", entry.issuer, entry.account)).size(12.2).color(p.ink));
+                                                ui.label(egui::RichText::new(format!("{} {}", entry.issuer, entry.account)).size(12.0).color(p.ink));
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                     if widgets::apple_button(ui, win_ctx, "Remove", p).clicked() {
                                                         rm_totp = Some(entry.id);
@@ -13041,7 +12993,7 @@ impl VaneApp {
                                                         vault_notice = Some(format!("Copied 2FA code {code}"));
                                                     }
                                                     ui.label(egui::RichText::new(format!("{rem}s")).size(11.0).color(if rem <= 5 { p.error } else { p.ink_muted }));
-                                                    ui.label(egui::RichText::new(&code).monospace().strong().size(16.0).color(p.accent));
+                                                    ui.label(egui::RichText::new(&code).monospace().strong().size(15.0).color(p.accent));
                                                 });
                                             });
                                         }
@@ -13161,13 +13113,13 @@ impl VaneApp {
                                 "productivity notes vane notes pdf studio reader editor annotate sign redact workspace",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
-                                ui.label(egui::RichText::new("Vane Productivity").size(19.0).strong().color(p.ink));
+                                ui.label(egui::RichText::new("Vane Productivity").size(20.0).strong().color(p.ink));
                                 ui.add_space(4.0);
                                 ui.label(
                                     egui::RichText::new("Built-in local-first workspace apps designed for focused reading and writing.")
-                                        .size(12.2)
+                                        .size(12.0)
                                         .color(p.ink_muted),
                                 );
                                 ui.add_space(12.0);
@@ -13175,22 +13127,22 @@ impl VaneApp {
                                 let folder_count = self.notes_store.folders.len();
                                 card(ui, &mut |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("Vane Notes").size(14.0).strong().color(p.ink));
+                                        ui.label(egui::RichText::new("Vane Notes").size(15.0).strong().color(p.ink));
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.label(
                                                 egui::RichText::new(format!("{note_count} note(s) · {folder_count} folder(s)"))
-                                                    .size(11.4)
+                                                    .size(11.0)
                                                     .color(p.ink_muted),
                                             );
                                         });
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new("Three-pane macOS-style notes with folders, date grouping, rich formatting, checklists, tables, web clipping, and Markdown export. Stored locally on your device.")
                                             .size(12.0)
                                             .color(p.ink_muted),
                                     );
-                                    ui.add_space(10.0);
+                                    ui.add_space(12.0);
                                     ui.horizontal(|ui| {
                                         if widgets::apple_primary_button(ui, win_ctx, "Open Vane Notes", p).clicked() {
                                             let id = self.open_new_tab("vane://notes", true);
@@ -13219,7 +13171,7 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("Vane PDF Studio").size(14.0).strong().color(p.ink));
+                                        ui.label(egui::RichText::new("Vane PDF Studio").size(15.0).strong().color(p.ink));
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             let mut en = self.state.pdf_studio_enabled;
                                             if safari_toggle(ui, win_ctx, egui::Id::new("tg_pdf_en"), &mut en, p) {
@@ -13228,13 +13180,13 @@ impl VaneApp {
                                             }
                                         });
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new("Professional PDF reading and editing with Pen, Highlighter, Shapes, Text, Redact, Signature Pad, Rotate, Dark Read, and lossless PDF export.")
                                             .size(12.0)
                                             .color(p.ink_muted),
                                     );
-                                    ui.add_space(10.0);
+                                    ui.add_space(12.0);
                                     ui.horizontal(|ui| {
                                         if widgets::apple_primary_button(ui, win_ctx, "Open PDF Studio", p).clicked() {
                                             let id = self.open_new_tab("vane://pdf", true);
@@ -13258,11 +13210,11 @@ impl VaneApp {
                                 "privacy shield ublock adblock tracker ad block domain clear history browsing data",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                                 ui.label(
                                     egui::RichText::new("Privacy & Shield")
-                                        .size(19.0)
+                                        .size(20.0)
                                         .strong()
                                         .color(p.ink),
                                 );
@@ -13284,7 +13236,7 @@ impl VaneApp {
                                         {
                                             toggle_ext_id = Some(ext_id.clone());
                                         }
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     if ui
                                         .button(if self.state.adblock_auto_update {
                                             "Auto-Update: On"
@@ -13390,7 +13342,7 @@ impl VaneApp {
                                     ui.label(
                                         egui::RichText::new("Custom Blocked Domains").strong(),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         let r = ui.add_sized(
                                             [260.0, 28.0],
@@ -13406,7 +13358,7 @@ impl VaneApp {
                                             add_block_host = true;
                                         }
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     if self.state.shield.custom_blocked_hosts.is_empty() {
                                         ui.label(
                                             egui::RichText::new("No custom domains added.")
@@ -13439,7 +13391,7 @@ impl VaneApp {
                                         .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal_wrapped(|ui| {
                                         for dns in DnsProvider::ALL {
                                             if ui
@@ -13463,7 +13415,7 @@ impl VaneApp {
                                         .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         ui.add_sized(
                                             [290.0, 28.0],
@@ -13480,7 +13432,7 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Tracking & Cookies").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let mut blk_ck = self.state.block_third_party_cookies;
                                     if ui
                                         .checkbox(
@@ -13495,14 +13447,14 @@ impl VaneApp {
                                     if ui.checkbox(&mut dnt, "Send Do Not Track header").changed() {
                                         toggle_dnt = true;
                                     }
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     if widgets::apple_button(ui, win_ctx, "Open Veil Tab (Ctrl+Shift+N)", p).clicked() {
                                         open_private = true;
                                     }
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Clear Browsing Data").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         if widgets::apple_button(
                                             ui,
@@ -13536,11 +13488,11 @@ impl VaneApp {
                                 "media streaming playback pill drm widevine playready netflix spotify disney youtube autoplay",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                                 ui.label(
                                     egui::RichText::new("Media & Streaming")
-                                        .size(19.0)
+                                        .size(20.0)
                                         .strong()
                                         .color(p.ink),
                                 );
@@ -13549,7 +13501,7 @@ impl VaneApp {
                                     ui.label(
                                         egui::RichText::new("Sidebar Media & Auto-PiP").strong(),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         ui.label("Show sidebar media player");
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -13559,7 +13511,7 @@ impl VaneApp {
                                             }
                                         });
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         ui.label("Auto-PiP playing video when switching tabs");
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
@@ -13578,13 +13530,13 @@ impl VaneApp {
                                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                             ui.label(
                                                 egui::RichText::new(if self.audio_viz_active { "LIVE WASAPI FFT" } else if self.audio_live_level > 0.02 { "LIVE DSP" } else { "READY" })
-                                                    .size(10.0)
+                                                    .size(11.0)
                                                     .strong()
                                                     .color(if self.audio_viz_active || self.audio_live_level > 0.02 { p.shield_green } else { p.ink_muted }),
                                             );
                                         });
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let vis_w = ui.available_width().max(260.0);
                                     let (vis_r, _) = ui.allocate_exact_size(egui::vec2(vis_w, 118.0), egui::Sense::hover());
                                     draw_acoustics_visualizer(
@@ -13600,7 +13552,7 @@ impl VaneApp {
                                     if self.audio_viz_active || self.audio_live_level > 0.012 {
                                         win_ctx.request_repaint_after(Duration::from_millis(16));
                                     }
-                                    ui.add_space(10.0);
+                                    ui.add_space(12.0);
                                     let mut changed_audio = false;
                                     ui.horizontal(|ui| {
                                         ui.label(egui::RichText::new(format!("Preamp Boost: {}%", self.state.audio_boost_pct)).size(12.0));
@@ -13649,7 +13601,7 @@ impl VaneApp {
                                     ) {
                                         changed_audio = true;
                                     }
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = egui::vec2(5.0, 5.0);
                                         for (bit, lbl) in [(0u8, "FL"), (2, "C"), (1, "FR"), (4, "SL"), (5, "SR"), (3, "SUB")] {
@@ -13659,7 +13611,7 @@ impl VaneApp {
                                                 changed_audio = true;
                                             }
                                         }
-                                        ui.add_space(6.0);
+                                        ui.add_space(8.0);
                                         if widgets::vane_chip_button(ui, win_ctx, "Headphones", self.state.audio_headphone_mode, p).clicked() && !self.state.audio_headphone_mode {
                                             self.state.audio_headphone_mode = true;
                                             changed_audio = true;
@@ -13679,14 +13631,14 @@ impl VaneApp {
                                     });
                                     ui.add_space(8.0);
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new(format!("Stage Depth: {}%", self.state.audio_stage_depth)).size(11.6));
+                                        ui.label(egui::RichText::new(format!("Stage Depth: {}%", self.state.audio_stage_depth)).size(12.0));
                                         let mut sd = self.state.audio_stage_depth as f32;
                                         if widgets::apple_slider(ui, win_ctx, egui::Id::new("set_ac_depth"), &mut sd, 0.0..=100.0, 120.0, p) {
                                             self.state.audio_stage_depth = sd.round().clamp(0.0, 100.0) as u16;
                                             changed_audio = true;
                                         }
                                         ui.add_space(8.0);
-                                        ui.label(egui::RichText::new(format!("L/R Balance: {:+}", self.state.audio_lr_balance)).size(11.6));
+                                        ui.label(egui::RichText::new(format!("L/R Balance: {:+}", self.state.audio_lr_balance)).size(12.0));
                                         let mut bal = self.state.audio_lr_balance as f32;
                                         if widgets::apple_slider(ui, win_ctx, egui::Id::new("set_ac_bal"), &mut bal, -100.0..=100.0, 110.0, p) {
                                             self.state.audio_lr_balance = bal.round().clamp(-100.0, 100.0) as i8;
@@ -13695,14 +13647,14 @@ impl VaneApp {
                                     });
                                     ui.add_space(4.0);
                                     ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new(format!("Subwoofer Bass: {:+} dB", self.state.audio_sub_bass)).size(11.6));
+                                        ui.label(egui::RichText::new(format!("Subwoofer Bass: {:+} dB", self.state.audio_sub_bass)).size(12.0));
                                         let mut sb = self.state.audio_sub_bass as f32;
                                         if widgets::apple_slider(ui, win_ctx, egui::Id::new("set_ac_sub"), &mut sb, -12.0..=12.0, 115.0, p) {
                                             self.state.audio_sub_bass = sb.round().clamp(-12.0, 12.0) as i8;
                                             changed_audio = true;
                                         }
                                         ui.add_space(8.0);
-                                        ui.label(egui::RichText::new(format!("Tweeter Air: {:+} dB", self.state.audio_tweeter_air)).size(11.6));
+                                        ui.label(egui::RichText::new(format!("Tweeter Air: {:+} dB", self.state.audio_tweeter_air)).size(12.0));
                                         let mut tw = self.state.audio_tweeter_air as f32;
                                         if widgets::apple_slider(ui, win_ctx, egui::Id::new("set_ac_tw"), &mut tw, -12.0..=12.0, 110.0, p) {
                                             self.state.audio_tweeter_air = tw.round().clamp(-12.0, 12.0) as i8;
@@ -13724,7 +13676,7 @@ impl VaneApp {
                                         }
                                     });
                                     ui.add_space(8.0);
-                                    ui.label(egui::RichText::new("10-Band Graphic EQ (-12 dB to +12 dB)").size(11.5).color(p.ink_muted));
+                                    ui.label(egui::RichText::new("10-Band Graphic EQ (-12 dB to +12 dB)").size(12.0).color(p.ink_muted));
                                     let band_labels = ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -13736,7 +13688,7 @@ impl VaneApp {
                                                     self.state.audio_spatial_mode = AudioSpatialMode::Custom;
                                                     changed_audio = true;
                                                 }
-                                                ui.label(egui::RichText::new(*lbl).size(9.5).color(p.ink_muted));
+                                                ui.label(egui::RichText::new(*lbl).size(11.0).color(p.ink_muted));
                                             });
                                         }
                                     });
@@ -13757,7 +13709,7 @@ impl VaneApp {
                                         .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let mut drm = self.state.enable_drm;
                                     if ui
                                         .checkbox(
@@ -13776,11 +13728,11 @@ impl VaneApp {
                                 "downloads folder path location save files",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                                 ui.label(
                                     egui::RichText::new("Downloads")
-                                        .size(19.0)
+                                        .size(20.0)
                                         .strong()
                                         .color(p.ink),
                                 );
@@ -13815,10 +13767,10 @@ impl VaneApp {
                                             "{} download item(s) recorded.",
                                             self.state.downloads.len()
                                         ))
-                                        .size(12.5)
+                                        .size(13.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let mut ask_dl = self.state.ask_download_location;
                                     if ui
                                         .checkbox(&mut ask_dl, "Ask where to save each file")
@@ -13829,7 +13781,7 @@ impl VaneApp {
                                         self.refresh_open_internal_tabs();
                                         self.persist();
                                     }
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         if widgets::apple_button(ui, win_ctx, "Open Downloads Panel", p).clicked() {
                                             open_dl_panel = true;
@@ -13850,11 +13802,11 @@ impl VaneApp {
                                 "tabs performance sleep idle suspend memory split ratio reset zoom vengine vrenderm migration native webview",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                                 ui.label(
                                     egui::RichText::new("Tabs & Performance")
-                                        .size(19.0)
+                                        .size(20.0)
                                         .strong()
                                         .color(p.ink),
                                 );
@@ -13872,10 +13824,10 @@ impl VaneApp {
                                         egui::RichText::new(
                                             "Stable (WebView2) delivers full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and crisp native DPI. Experimental vEngine (CEF 158 + VaneSDK v0.5.0) stays preserved and opt-in while stabilizing.",
                                         )
-                                        .size(11.8)
+                                        .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let cur_be = match self.state.engine_backend {
                                         VEngineBackend::WebView2 => 0,
                                         VEngineBackend::ChromiumCef => 1,
@@ -13929,7 +13881,7 @@ impl VaneApp {
                                             egui::RichText::new(format!(
                                                 "Active web tabs: {native_cnt} vEngine CEF OSR · {compat_cnt} DRM Host"
                                             ))
-                                            .size(11.2)
+                                            .size(11.0)
                                             .color(p.ink_muted),
                                         );
                                     } else {
@@ -13938,14 +13890,14 @@ impl VaneApp {
                                             egui::RichText::new(
                                                 "Active: Stable WebView2 · VaneShield 3-layer YouTube adblock + Vane Veil active",
                                             )
-                                            .size(11.2)
+                                            .size(11.0)
                                             .color(p.ink_muted),
                                         );
                                     }
                                     if let Some(ref err) = self.cef_init_error {
                                         ui.label(
                                             egui::RichText::new(format!("CEF init notice: {err}"))
-                                                .size(10.8)
+                                                .size(11.0)
                                                 .color(p.error),
                                         );
                                     }
@@ -13999,7 +13951,7 @@ impl VaneApp {
                                             "Sleeping tabs: {sleeping_cnt} · Smart Tab Memory: {}",
                                             if self.state.enable_smart_memory { "On (keeps warm tabs)" } else { "Off (strict)" }
                                         ))
-                                        .size(11.2)
+                                        .size(11.0)
                                         .color(p.ink_muted),
                                     );
                                     ui.add_space(8.0);
@@ -14018,7 +13970,7 @@ impl VaneApp {
                                             });
                                         }
                                     });
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let mut ag = self.state.auto_group_on_open;
                                     if ui
                                         .checkbox(&mut ag, "Auto-group tabs by rule on open (Media, Dev, Social, Workspace)")
@@ -14067,8 +14019,8 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Periodic Auto-Refresh").strong());
-                                    ui.label(egui::RichText::new("Automatically reloads the active web tab on a schedule.").size(11.8).color(p.ink_muted));
-                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new("Automatically reloads the active web tab on a schedule.").size(12.0).color(p.ink_muted));
+                                    ui.add_space(8.0);
                                     let cur_ar = match self.state.auto_refresh_secs {
                                         30 => 1,
                                         60 => 2,
@@ -14115,7 +14067,7 @@ impl VaneApp {
                                         win_ctx.request_repaint_after(Duration::from_secs(1));
                                         format!("Status: Next refresh in {rem}s")
                                     };
-                                    ui.label(egui::RichText::new(ar_status).size(11.2).color(p.ink_muted));
+                                    ui.label(egui::RichText::new(ar_status).size(11.0).color(p.ink_muted));
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Split View").strong());
@@ -14129,7 +14081,7 @@ impl VaneApp {
                                         .size(12.0)
                                         .color(p.ink_muted),
                                     );
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         if widgets::apple_button(ui, win_ctx, "Reset Split to 50 / 50", p).clicked() {
                                             reset_split_ratio = true;
@@ -14154,8 +14106,8 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Master Feature Toggles").strong());
-                                    ui.label(egui::RichText::new("Turn built-in Vane features on or off immediately.").size(11.6).color(p.ink_muted));
-                                    ui.add_space(6.0);
+                                    ui.label(egui::RichText::new("Turn built-in Vane features on or off immediately.").size(12.0).color(p.ink_muted));
+                                    ui.add_space(8.0);
                                     for (id_key, label, val) in [
                                         ("vane_ai", "Vane AI Assistant & Circle-to-Search", self.state.enable_vane_ai),
                                         ("vane_acoustics", "Vane Acoustics DSP & Visualizer", self.state.enable_vane_acoustics),
@@ -14167,7 +14119,7 @@ impl VaneApp {
                                     ] {
                                         let mut cur = val;
                                         ui.horizontal(|ui| {
-                                            ui.label(egui::RichText::new(label).size(12.2).color(p.ink));
+                                            ui.label(egui::RichText::new(label).size(12.0).color(p.ink));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                 if safari_toggle(ui, win_ctx, egui::Id::new(("m_feat", id_key)), &mut cur, p) {
                                                     match id_key {
@@ -14212,11 +14164,11 @@ impl VaneApp {
                                 "extensions plugins chrome mv3 mv2 rescan developer mode",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                                 // Top bar matching vane://extensions
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new("Extensions").size(19.0).strong().color(p.ink));
+                                    ui.label(egui::RichText::new("Extensions").size(20.0).strong().color(p.ink));
                                     ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                         let mut dev = self.state.ext_developer_mode;
                                         if safari_toggle(ui, win_ctx, egui::Id::new("set_ext_dev"), &mut dev, p) {
@@ -14245,12 +14197,12 @@ impl VaneApp {
                                     }
                                 });
                                 if !self.ext_progress_state.is_empty() {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     let is_err = self.ext_progress_state == "error";
                                     let is_done = self.ext_progress_state == "done";
                                     card(ui, &mut |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.label(egui::RichText::new(&self.ext_progress_msg).size(11.6).color(if is_err { p.error } else { p.ink }));
+                                            ui.label(egui::RichText::new(&self.ext_progress_msg).size(12.0).color(if is_err { p.error } else { p.ink }));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                                 let lbl = if is_done { "Done".to_string() } else if is_err { "Error".to_string() } else { format!("{}%", self.ext_progress_pct) };
                                                 ui.label(egui::RichText::new(lbl).size(11.0).strong().color(if is_err { p.error } else { p.accent }));
@@ -14275,7 +14227,7 @@ impl VaneApp {
                                                 self.persist();
                                             }
                                             ui.add_space(8.0);
-                                            ui.label(egui::RichText::new("Pin new to Toolbar").size(11.6).color(p.ink_muted));
+                                            ui.label(egui::RichText::new("Pin new to Toolbar").size(12.0).color(p.ink_muted));
                                         });
                                     });
                                     ui.add_space(8.0);
@@ -14309,14 +14261,14 @@ impl VaneApp {
                                     let mut cancel = false;
                                     card(ui, &mut |ui| {
                                         ui.horizontal(|ui| {
-                                            ui.label(egui::RichText::new(format!("Permission Review · {}", pending.display_name)).size(13.5).strong().color(p.ink));
+                                            ui.label(egui::RichText::new(format!("Permission Review · {}", pending.display_name)).size(13.0).strong().color(p.ink));
                                             ui.label(egui::RichText::new(format!("v{}", pending.version.as_deref().unwrap_or("?"))).size(11.0).color(p.ink_muted));
                                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                ui.label(egui::RichText::new(risk.to_ascii_uppercase()).size(10.0).strong().color(rcol));
+                                                ui.label(egui::RichText::new(risk.to_ascii_uppercase()).size(11.0).strong().color(rcol));
                                             });
                                         });
                                         ui.add_space(4.0);
-                                        ui.label(egui::RichText::new(pending.risk_summary.as_deref().unwrap_or("Review requested permissions before installing.")).size(11.5).color(p.ink_muted));
+                                        ui.label(egui::RichText::new(pending.risk_summary.as_deref().unwrap_or("Review requested permissions before installing.")).size(12.0).color(p.ink_muted));
                                         if !pending.permissions.is_empty() {
                                             ui.add_space(4.0);
                                             ui.label(egui::RichText::new(format!("Requested: {}", pending.permissions.join(", "))).size(11.0).color(p.ink));
@@ -14395,7 +14347,7 @@ impl VaneApp {
                                                 if let Some(tex) = icon_tex {
                                                     ui.painter().image(tex.id(), ir, egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)), egui::Color32::WHITE);
                                                 } else {
-                                                    ui.painter().rect_filled(ir, 9.0, p.accent_soft);
+                                                    ui.painter().rect_filled(ir, 8.0, p.accent_soft);
                                                     let ch = ext.manifest.name.chars().next().unwrap_or('E').to_ascii_uppercase().to_string();
                                                     ui.painter().text(ir.center(), egui::Align2::CENTER_CENTER, ch, egui::FontId::proportional(15.0), p.accent);
                                                 }
@@ -14403,7 +14355,7 @@ impl VaneApp {
                                                 let audit = ext.audit_permissions();
                                                 ui.vertical(|ui| {
                                                     ui.horizontal(|ui| {
-                                                        ui.label(egui::RichText::new(&ext.manifest.name).size(13.5).strong().color(p.ink));
+                                                        ui.label(egui::RichText::new(&ext.manifest.name).size(13.0).strong().color(p.ink));
                                                         ui.add_space(4.0);
                                                         ui.label(egui::RichText::new(format!("v{}", ext.manifest.version)).size(11.0).color(p.ink_muted));
                                                         let rcol = match audit.risk {
@@ -14411,16 +14363,16 @@ impl VaneApp {
                                                             vane_core::ExtensionRiskLevel::Moderate => p.warning,
                                                             vane_core::ExtensionRiskLevel::Low => p.shield_green,
                                                         };
-                                                        ui.label(egui::RichText::new(audit.risk.label()).size(10.0).strong().color(rcol)).on_hover_text(&audit.summary);
+                                                        ui.label(egui::RichText::new(audit.risk.label()).size(11.0).strong().color(rcol)).on_hover_text(&audit.summary);
                                                     });
-                                                    ui.label(egui::RichText::new(truncate_chars(desc, 96)).size(11.6).color(p.ink_muted));
+                                                    ui.label(egui::RichText::new(truncate_chars(desc, 96)).size(12.0).color(p.ink_muted));
                                                     if self.state.ext_developer_mode {
                                                         let did = ext.cws_id().unwrap_or_else(|| ext.id.clone());
-                                                        ui.label(egui::RichText::new(format!("ID: {did} · MV{}", ext.manifest.manifest_version)).size(10.6).color(p.ink_muted));
+                                                        ui.label(egui::RichText::new(format!("ID: {did} · MV{}", ext.manifest.manifest_version)).size(11.0).color(p.ink_muted));
                                                     }
                                                 });
                                             });
-                                            ui.add_space(6.0);
+                                            ui.add_space(8.0);
                                             ui.horizontal(|ui| {
                                                 if is_ubol && widgets::vane_chip_button(ui, win_ctx, "Dashboard", false, p).clicked() {
                                                     open_ubol = true;
@@ -14491,34 +14443,39 @@ impl VaneApp {
                                 "about vane version koiwaumare github webview2 chromium shortcuts devtools",
                             ) {
                                 if searching {
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                 }
                                 card(ui, &mut |ui| {
                                     ui.vertical_centered(|ui| {
                                         ui.add_space(8.0);
                                         let (lr, _) = ui.allocate_exact_size(egui::vec2(76.0, 76.0), egui::Sense::hover());
                                         icons::paint_vane_logo(ui.painter(), lr.center(), 76.0, p);
-                                        ui.add_space(10.0);
-                                        ui.label(egui::RichText::new("Vane Browser").size(22.0).strong().color(p.ink));
+                                        ui.add_space(12.0);
+                                        ui.label(egui::RichText::new("Vane Browser").size(20.0).strong().color(p.ink));
                                         ui.add_space(4.0);
                                         let pill = egui::Rect::from_center_size(
                                             ui.cursor().min + egui::vec2(ui.available_width() * 0.5, 11.0),
                                             egui::vec2(238.0, 22.0),
                                         );
-                                        ui.painter().rect_filled(pill, 11.0, p.accent_soft);
+                                        ui.painter().rect_filled(pill, 12.0, p.accent_soft);
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.11 · Made by koiwaumare",
-                                            egui::FontId::proportional(11.5),
+                                            "Version 1.6.23 · Made by koiwaumare",
+                                            egui::FontId::proportional(11.0),
                                             p.accent,
                                         );
-                                        ui.add_space(28.0);
+                                        ui.add_space(24.0);
+                                        let active_eng = if self.state.engine_backend == VEngineBackend::ChromiumCef {
+                                            "Experimental CEF 158 OSR"
+                                        } else {
+                                            "Stable WebView2"
+                                        };
                                         ui.label(
-                                            egui::RichText::new(
-                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS → vEngine 158 (D3D11 GPU OSR) → VaneSDK v0.5.0 (VaneShield + vJS) → vModulo.",
-                                            )
-                                            .size(12.2)
+                                            egui::RichText::new(format!(
+                                                "A calm, fast, privacy-first desktop browser crafted in Rust.\nVaneOS · {active_eng} · VaneSDK v0.5.0 · vModulo"
+                                            ))
+                                            .size(12.0)
                                             .color(p.ink_muted),
                                         );
                                         ui.add_space(12.0);
@@ -14545,7 +14502,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.22 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.23 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -14554,11 +14511,11 @@ impl VaneApp {
                                         ("Vane Shield", "Built-in tracker defense + official uBlock Origin Lite via Chrome Web Store".to_string()),
                                     ] {
                                         ui.horizontal(|ui| {
-                                            ui.label(egui::RichText::new(name).strong().size(11.8).color(p.ink));
-                                            ui.label(egui::RichText::new(format!("— {desc}")).size(11.5).color(p.ink_muted));
+                                            ui.label(egui::RichText::new(name).strong().size(12.0).color(p.ink));
+                                            ui.label(egui::RichText::new(format!("· {desc}")).size(12.0).color(p.ink_muted));
                                         });
                                     }
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new(format!(
                                             "Open tabs: {} · Favorites: {} · History: {} · Downloads: {}",
@@ -14567,13 +14524,13 @@ impl VaneApp {
                                             self.state.history.len(),
                                             self.state.downloads.len()
                                         ))
-                                        .size(11.2)
+                                        .size(11.0)
                                         .color(p.ink_muted),
                                     );
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("Keyboard Shortcuts").strong());
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     for (key, desc) in [
                                         ("Ctrl+Space", "Vane Command universal & contextual search"),
                                         ("Ctrl+S", "Show / hide sidebar"),
@@ -14587,7 +14544,7 @@ impl VaneApp {
                                     ] {
                                         ui.horizontal(|ui| {
                                             ui.label(egui::RichText::new(key).monospace().color(p.accent));
-                                            ui.label(egui::RichText::new(desc).size(12.2).color(p.ink_muted));
+                                            ui.label(egui::RichText::new(desc).size(12.0).color(p.ink_muted));
                                         });
                                     }
                                 });
@@ -14894,8 +14851,8 @@ impl VaneApp {
             let avail_text_w = (rect.max.x - right_controls_w - text_x - 6.0).max(24.0);
             let show_host = rect.width() > 340.0 && !is_vane_url(&url);
             let host_str = if show_host { host_short(&url) } else { String::new() };
-            let title_font = egui::FontId::proportional(12.5);
-            let host_font = egui::FontId::proportional(11.5);
+            let title_font = egui::FontId::proportional(13.0);
+            let host_font = egui::FontId::proportional(12.0);
             let host_w = if show_host {
                 ui.painter()
                     .layout_no_wrap(host_str.clone(), host_font.clone(), p.ink_muted)
@@ -15039,14 +14996,14 @@ impl VaneApp {
                 egui::pos2(cx, cy + 2.0),
                 egui::Align2::CENTER_CENTER,
                 "Playing in Picture-in-Picture",
-                egui::FontId::proportional(16.0),
+                egui::FontId::proportional(15.0),
                 egui::Color32::WHITE,
             );
             ui.painter().text(
                 egui::pos2(cx, cy + 26.0),
                 egui::Align2::CENTER_CENTER,
                 truncate_chars(&pip_title, 54),
-                egui::FontId::proportional(12.2),
+                egui::FontId::proportional(12.0),
                 egui::Color32::from_rgb(168, 178, 196),
             );
             let btn_r = egui::Rect::from_center_size(egui::pos2(cx, cy + 64.0), egui::vec2(174.0, 34.0));
@@ -15066,7 +15023,7 @@ impl VaneApp {
                 btn_r.center(),
                 egui::Align2::CENTER_CENTER,
                 "Return Video to Tab",
-                egui::FontId::proportional(12.4),
+                egui::FontId::proportional(12.0),
                 p.accent_on,
             );
             if btn_resp.clicked() {
@@ -15339,7 +15296,7 @@ impl VaneApp {
                                             d.js_scripts_run,
                                             d.images_loaded
                                         ))
-                                        .size(10.6)
+                                        .size(11.0)
                                         .color(p.ink_muted),
                                     );
                                 }
@@ -15376,14 +15333,14 @@ impl VaneApp {
                         let mut run_repl = false;
                         ui.scope_builder(cb, |ui| {
                             ui.horizontal(|ui| {
-                                ui.label(egui::RichText::new("vJS Console (boa_engine)").size(11.2).strong().color(p.accent));
+                                ui.label(egui::RichText::new("vJS Console (boa_engine)").size(11.0).strong().color(p.accent));
                                 if let Some(ref d) = doc_snap {
                                     ui.label(
                                         egui::RichText::new(format!(
                                             "· {} script(s) · {} failed · {} mutation(s) · {} µs",
                                             d.js_scripts_run, d.js_scripts_failed, d.js_mutations, d.js_us
                                         ))
-                                        .size(10.4)
+                                        .size(11.0)
                                         .color(p.ink_muted),
                                     );
                                 }
@@ -15413,7 +15370,7 @@ impl VaneApp {
                                     for (cmd, out, is_err) in &self.vjs_repl_history {
                                         ui.label(egui::RichText::new(format!("> {cmd}")).monospace().size(11.0).color(p.ink));
                                         ui.label(
-                                            egui::RichText::new(format!("← {out}"))
+                                            egui::RichText::new(format!("Result: {out}"))
                                                 .monospace()
                                                 .size(11.0)
                                                 .color(if *is_err { p.error } else { p.accent }),
@@ -15481,15 +15438,15 @@ impl VaneApp {
                                                 ui.spinner();
                                                 ui.label(
                                                     egui::RichText::new(format!("Fetching via VaneSDK vNet: {tab_url}"))
-                                                        .size(13.5)
+                                                        .size(13.0)
                                                         .color(p.ink_muted),
                                                 );
                                             });
                                         } else if let Some(ref d) = doc_snap {
                                             if let Some(ref err) = d.error {
                                                 ui.add_space(28.0);
-                                                ui.label(egui::RichText::new("vRenderM could not render this page").size(18.0).strong().color(page_fg));
-                                                ui.add_space(6.0);
+                                                ui.label(egui::RichText::new("vRenderM could not render this page").size(20.0).strong().color(page_fg));
+                                                ui.add_space(8.0);
                                                 ui.label(egui::RichText::new(err).color(p.error));
                                                 ui.add_space(12.0);
                                                 ui.horizontal(|ui| {
@@ -15504,7 +15461,7 @@ impl VaneApp {
                                                 if d.blocks.is_empty() {
                                                     ui.label(
                                                         egui::RichText::new("No static HTML blocks extracted (this may be a JS-only app).")
-                                                            .size(13.5)
+                                                            .size(13.0)
                                                             .color(p.ink_muted),
                                                     );
                                                     ui.add_space(8.0);
@@ -15576,7 +15533,7 @@ impl VaneApp {
                                                                     br.center(),
                                                                     egui::Align2::CENTER_CENTER,
                                                                     &hero.duration_badge,
-                                                                    egui::FontId::proportional(10.5),
+                                                                    egui::FontId::proportional(11.0),
                                                                     egui::Color32::WHITE,
                                                                 );
                                                             }
@@ -15597,11 +15554,11 @@ impl VaneApp {
                                                                 ui.vertical(|ui| {
                                                                     ui.label(
                                                                         egui::RichText::new(&hero.title)
-                                                                            .size(19.0)
+                                                                            .size(20.0)
                                                                             .strong()
                                                                             .color(page_fg),
                                                                     );
-                                                                    ui.add_space(6.0);
+                                                                    ui.add_space(8.0);
                                                                     ui.horizontal_wrapped(|ui| {
                                                                         if !hero.channel.is_empty() {
                                                                             egui::Frame::new()
@@ -15611,7 +15568,7 @@ impl VaneApp {
                                                                                 .show(ui, |ui| {
                                                                                     ui.label(
                                                                                         egui::RichText::new(&hero.channel)
-                                                                                            .size(11.5)
+                                                                                            .size(12.0)
                                                                                             .strong()
                                                                                             .color(p.accent),
                                                                                     );
@@ -15629,7 +15586,7 @@ impl VaneApp {
                                                                         ui.add_space(8.0);
                                                                         ui.label(
                                                                             egui::RichText::new(&hero.description)
-                                                                                .size(12.4)
+                                                                                .size(12.0)
                                                                                 .color(p.ink_muted),
                                                                         );
                                                                     }
@@ -15652,7 +15609,7 @@ impl VaneApp {
                                                             if let Some(ref h) = heading {
                                                                 ui.label(
                                                                     egui::RichText::new(h)
-                                                                        .size(16.0)
+                                                                        .size(15.0)
                                                                         .strong()
                                                                         .color(page_fg),
                                                                 );
@@ -15700,7 +15657,7 @@ impl VaneApp {
                                                                     cr.min,
                                                                     egui::vec2(cr.width(), thumb_h),
                                                                 );
-                                                                ui.painter().rect_filled(thumb_r, 10.0, egui::Color32::from_rgb(0x11, 0x18, 0x27));
+                                                                ui.painter().rect_filled(thumb_r, 8.0, egui::Color32::from_rgb(0x11, 0x18, 0x27));
                                                                 if let Some(tex) = self.native_img_textures.get(&card.image_url) {
                                                                     ui.painter().image(
                                                                         tex.id(),
@@ -15723,7 +15680,7 @@ impl VaneApp {
                                                                         br.center(),
                                                                         egui::Align2::CENTER_CENTER,
                                                                         &card.badge,
-                                                                        egui::FontId::proportional(9.8),
+                                                                        egui::FontId::proportional(11.0),
                                                                         egui::Color32::WHITE,
                                                                     );
                                                                 }
@@ -15733,7 +15690,7 @@ impl VaneApp {
                                                                     egui::pos2(txt_x, thumb_r.max.y + 18.0),
                                                                     egui::Align2::LEFT_CENTER,
                                                                     truncate_chars(&card.title, max_chars),
-                                                                    egui::FontId::proportional(12.2),
+                                                                    egui::FontId::proportional(12.0),
                                                                     page_fg,
                                                                 );
                                                                 if !card.subtitle.is_empty() {
@@ -15741,7 +15698,7 @@ impl VaneApp {
                                                                         egui::pos2(txt_x, thumb_r.max.y + 38.0),
                                                                         egui::Align2::LEFT_CENTER,
                                                                         truncate_chars(&card.subtitle, max_chars),
-                                                                        egui::FontId::proportional(10.8),
+                                                                        egui::FontId::proportional(11.0),
                                                                         p.ink_muted,
                                                                     );
                                                                 }
@@ -15750,7 +15707,7 @@ impl VaneApp {
                                                                         egui::pos2(txt_x, thumb_r.max.y + 54.0),
                                                                         egui::Align2::LEFT_CENTER,
                                                                         truncate_chars(&card.meta, max_chars),
-                                                                        egui::FontId::proportional(10.2),
+                                                                        egui::FontId::proportional(11.0),
                                                                         p.ink_muted.gamma_multiply(0.85),
                                                                     );
                                                                 }
@@ -15772,7 +15729,7 @@ impl VaneApp {
                                                                     }
                                                                 }
                                                             });
-                                                            ui.add_space(10.0);
+                                                            ui.add_space(12.0);
                                                         }
                                                         VRenderBlock::Heading { level, text, color } => {
                                                             let sz = match level {
@@ -15793,10 +15750,10 @@ impl VaneApp {
                                                                 ui.horizontal_wrapped(|ui| {
                                                                     ui.spacing_mut().item_spacing = egui::vec2(4.0, 2.0);
                                                                     for sp in spans {
-                                                                        let mut rt = egui::RichText::new(&sp.text).size(14.0);
+                                                                        let mut rt = egui::RichText::new(&sp.text).size(15.0);
                                                                         if sp.bold { rt = rt.strong(); }
                                                                         if sp.italic { rt = rt.italics(); }
-                                                                        if sp.code { rt = rt.monospace().size(12.6); }
+                                                                        if sp.code { rt = rt.monospace().size(13.0); }
                                                                         if let Some(ref href) = sp.href {
                                                                             rt = rt.color(p.accent);
                                                                             if ui.add(egui::Link::new(rt)).on_hover_text(href).clicked() {
@@ -15818,7 +15775,7 @@ impl VaneApp {
                                                             } else {
                                                                 draw_spans(ui);
                                                             }
-                                                            ui.add_space(6.0);
+                                                            ui.add_space(8.0);
                                                         }
                                                         VRenderBlock::Image { url, alt, link_href, .. } => {
                                                             if let Some(tex) = self.native_img_textures.get(url) {
@@ -15839,9 +15796,9 @@ impl VaneApp {
                                                                     resp.on_hover_text(alt);
                                                                 }
                                                             } else if !alt.is_empty() {
-                                                                ui.label(egui::RichText::new(format!("[Image: {alt}]")).size(11.8).italics().color(p.ink_muted));
+                                                                ui.label(egui::RichText::new(format!("[Image: {alt}]")).size(12.0).italics().color(p.ink_muted));
                                                             }
-                                                            ui.add_space(6.0);
+                                                            ui.add_space(8.0);
                                                         }
                                                         VRenderBlock::Form { id, action, method, fields, submit_label } => {
                                                             egui::Frame::new()
@@ -15922,7 +15879,7 @@ impl VaneApp {
                                                                 };
                                                                 ui.label(egui::RichText::new(marker).color(p.accent).strong());
                                                                 for sp in spans {
-                                                                    let mut rt = egui::RichText::new(&sp.text).size(13.6);
+                                                                    let mut rt = egui::RichText::new(&sp.text).size(13.0);
                                                                     if sp.bold { rt = rt.strong(); }
                                                                     if sp.italic { rt = rt.italics(); }
                                                                     if let Some(ref href) = sp.href {
@@ -15949,7 +15906,7 @@ impl VaneApp {
                                                                         .show(ui, |ui| {
                                                                             if !headers.is_empty() {
                                                                                 for h in headers {
-                                                                                    ui.label(egui::RichText::new(h).strong().size(12.2).color(p.ink));
+                                                                                    ui.label(egui::RichText::new(h).strong().size(12.0).color(p.ink));
                                                                                 }
                                                                                 ui.end_row();
                                                                             }
@@ -15967,11 +15924,11 @@ impl VaneApp {
                                                             egui::Frame::new()
                                                                 .fill(p.surface)
                                                                 .corner_radius(8.0)
-                                                                .inner_margin(egui::Margin::same(10))
+                                                                .inner_margin(egui::Margin::same(12))
                                                                 .show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new(text).monospace().size(12.2).color(p.ink));
+                                                                    ui.label(egui::RichText::new(text).monospace().size(12.0).color(p.ink));
                                                                 });
-                                                            ui.add_space(6.0);
+                                                            ui.add_space(8.0);
                                                         }
                                                         VRenderBlock::Quote(text) => {
                                                             egui::Frame::new()
@@ -15979,14 +15936,14 @@ impl VaneApp {
                                                                 .corner_radius(6.0)
                                                                 .inner_margin(egui::Margin::symmetric(12, 8))
                                                                 .show(ui, |ui| {
-                                                                    ui.label(egui::RichText::new(text).italics().size(13.5).color(p.ink));
+                                                                    ui.label(egui::RichText::new(text).italics().size(13.0).color(p.ink));
                                                                 });
-                                                            ui.add_space(6.0);
+                                                            ui.add_space(8.0);
                                                         }
                                                         VRenderBlock::Divider => {
-                                                            ui.add_space(6.0);
+                                                            ui.add_space(8.0);
                                                             ui.separator();
-                                                            ui.add_space(6.0);
+                                                            ui.add_space(8.0);
                                                         }
                                                     }
                                                 }
@@ -16039,13 +15996,13 @@ impl VaneApp {
                     .show(ui, |ui| {
                         ui.label(
                             egui::RichText::new("Unable to load page")
-                                .size(18.0)
+                                .size(20.0)
                                 .strong()
                                 .color(p.ink),
                         );
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         ui.label(egui::RichText::new(error_msg).color(p.error));
-                        ui.add_space(14.0);
+                        ui.add_space(16.0);
                         let btn_ctx = ui.ctx().clone();
                         ui.horizontal(|ui| {
                             if widgets::apple_primary_button(ui, &btn_ctx, "Retry", p).clicked() {
@@ -16249,7 +16206,7 @@ fn render_suggestion_rows_ext(
                 egui::pos2(r.min.x + 34.0, r.center().y),
                 egui::Align2::LEFT_CENTER,
                 truncate_chars(&item.label, max_c),
-                egui::FontId::proportional(12.5),
+                egui::FontId::proportional(13.0),
                 p.ink,
             );
             if is_open_tab {
@@ -16269,7 +16226,7 @@ fn render_suggestion_rows_ext(
                     pill_r.center(),
                     egui::Align2::CENTER_CENTER,
                     "Switch to tab",
-                    egui::FontId::proportional(10.2),
+                    egui::FontId::proportional(11.0),
                     p.accent,
                 );
             } else {
@@ -16284,7 +16241,7 @@ fn render_suggestion_rows_ext(
             if let Some(nr) = nt_resp {
                 if row_hov || is_sel {
                     if nr.hovered() {
-                        ui.painter().rect_filled(newtab_r, 5.0, p.accent_soft);
+                        ui.painter().rect_filled(newtab_r, 6.0, p.accent_soft);
                     }
                     draw_plus_icon(
                         ui.painter(),
@@ -16301,7 +16258,7 @@ fn render_suggestion_rows_ext(
             if let Some(sr) = sp_resp {
                 if row_hov || is_sel {
                     if sr.hovered() {
-                        ui.painter().rect_filled(split_r, 5.0, p.accent_soft);
+                        ui.painter().rect_filled(split_r, 6.0, p.accent_soft);
                     }
                     let sp_col = if sr.hovered() { p.accent } else { p.ink_muted };
                     let sp_box = egui::Rect::from_center_size(split_r.center(), egui::vec2(11.0, 9.0));
@@ -16319,7 +16276,7 @@ fn render_suggestion_rows_ext(
             if let Some(dresp) = del_resp {
                 if row_hov || is_sel {
                     if dresp.hovered() {
-                        ui.painter().rect_filled(del_r, 5.0, p.surface_active);
+                        ui.painter().rect_filled(del_r, 6.0, p.surface_active);
                     }
                     draw_close_x(
                         ui.painter(),
@@ -16523,7 +16480,7 @@ impl VaneApp {
                                         egui::pos2(r.min.x + 12.0, r.center().y),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(label, 24),
-                                        egui::FontId::proportional(12.5),
+                                        egui::FontId::proportional(13.0),
                                         lerp_color(p.ink, p.accent, row_ht),
                                     );
                                     if !shortcut.is_empty() {
@@ -16531,7 +16488,7 @@ impl VaneApp {
                                             egui::pos2(r.max.x - 10.0, r.center().y),
                                             egui::Align2::RIGHT_CENTER,
                                             *shortcut,
-                                            egui::FontId::proportional(10.5),
+                                            egui::FontId::proportional(11.0),
                                             p.ink_muted,
                                         );
                                     }
@@ -16582,7 +16539,7 @@ impl VaneApp {
                 "gemini_img" => {
                     ctx.copy_text(info.img_url);
                     self.pending_ctx_action = Some(PendingContextAction::OpenInAiPanel(GEMINI_URL.to_string()));
-                    self.set_notice("Image URL copied — paste in Gemini.", false);
+                    self.set_notice("Image URL copied. Paste in Gemini.", false);
                 }
                 "save_img" => {
                     let js_u = serde_json::to_string(&info.img_url).unwrap_or_else(|_| "\"\"".to_string());
@@ -16880,7 +16837,7 @@ impl VaneApp {
                             egui::pos2(hdr_r.min.x + 30.0, hdr_r.center().y - 7.0),
                             egui::Align2::LEFT_CENTER,
                             truncate_chars(&title, 24),
-                            egui::FontId::proportional(12.5),
+                            egui::FontId::proportional(13.0),
                             p.ink,
                         );
                         ui.painter().text(
@@ -16948,7 +16905,7 @@ impl VaneApp {
                                         egui::pos2(r.min.x + 10.0, r.center().y),
                                         egui::Align2::LEFT_CENTER,
                                         truncate_chars(label, 30),
-                                        egui::FontId::proportional(12.5),
+                                        egui::FontId::proportional(13.0),
                                         text_col,
                                     );
                                     if resp.clicked() {
@@ -17289,7 +17246,7 @@ impl VaneApp {
                                 br.center(),
                                 egui::Align2::CENTER_CENTER,
                                 truncate_chars(&active_badge, 14),
-                                egui::FontId::proportional(11.5),
+                                egui::FontId::proportional(12.0),
                                 p.accent,
                             );
                             if site_lbl.is_some()
@@ -17312,7 +17269,7 @@ impl VaneApp {
                                 [text_w, 24.0],
                                 egui::TextEdit::singleline(&mut self.quick_search_query)
                                     .frame(false)
-                                    .font(egui::FontId::proportional(14.5))
+                                    .font(egui::FontId::proportional(15.0))
                                     .clip_text(true)
                                     .hint_text(hint),
                             );
@@ -17394,7 +17351,7 @@ impl VaneApp {
                                 esc_r.center(),
                                 egui::Align2::CENTER_CENTER,
                                 "Esc",
-                                egui::FontId::proportional(10.0),
+                                egui::FontId::proportional(11.0),
                                 p.ink_muted,
                             );
                             if esc_resp.on_hover_text("Close (Esc)").clicked() {
@@ -17452,14 +17409,14 @@ impl VaneApp {
                             kb.center(),
                             egui::Align2::CENTER_CENTER,
                             badge_label,
-                            egui::FontId::proportional(9.5),
+                            egui::FontId::proportional(11.0),
                             p.accent_on,
                         );
                         ui.painter().text(
                             egui::pos2(ans_rect.min.x + 62.0, ans_rect.min.y + 16.0),
                             egui::Align2::LEFT_CENTER,
                             truncate_chars(&ans.result, 36),
-                            egui::FontId::proportional(17.5),
+                            egui::FontId::proportional(20.0),
                             p.ink,
                         );
                         ui.painter().text(
@@ -17473,7 +17430,7 @@ impl VaneApp {
                             egui::pos2(ans_rect.max.x - 12.0, ans_rect.center().y),
                             egui::Align2::RIGHT_CENTER,
                             "Copy · Enter",
-                            egui::FontId::proportional(10.5),
+                            egui::FontId::proportional(11.0),
                             p.accent,
                         );
                         if ans_resp.clicked() {
@@ -17682,7 +17639,7 @@ impl VaneApp {
                         egui::pos2(pill_rect.min.x + 26.0, pill_rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         label.clone(),
-                        egui::FontId::proportional(11.5),
+                        egui::FontId::proportional(12.0),
                         p.ink_muted,
                     );
                 });
@@ -17773,22 +17730,22 @@ impl VaneApp {
                         } else {
                             "Downloads".to_string()
                         };
-                        ui.label(egui::RichText::new(hdr_lbl).size(11.4).strong().color(p.ink_muted));
+                        ui.label(egui::RichText::new(hdr_lbl).size(11.0).strong().color(p.ink_muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (xr, xresp) = ui.allocate_exact_size(egui::vec2(18.0, 18.0), egui::Sense::click());
                             if xresp.hovered() {
                                 pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                ui.painter().rect_filled(xr, 9.0, p.surface_hover);
+                                ui.painter().rect_filled(xr, 8.0, p.surface_hover);
                             }
                             draw_close_x(ui.painter(), xr.center(), 2.8, if xresp.hovered() { p.ink } else { p.ink_muted });
                             if xresp.clicked() {
                                 dismiss = true;
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             let h_lbl = ui.add(
                                 egui::Label::new(
                                     egui::RichText::new("History")
-                                        .size(11.2)
+                                        .size(11.0)
                                         .color(p.accent),
                                 )
                                 .sense(egui::Sense::click()),
@@ -17801,7 +17758,7 @@ impl VaneApp {
                             }
                         });
                     });
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
                     let sep_r = ui.available_rect_before_wrap();
                     ui.painter().line_segment(
                         [egui::pos2(sep_r.min.x, sep_r.min.y), egui::pos2(sep_r.max.x, sep_r.min.y)],
@@ -17861,7 +17818,7 @@ impl VaneApp {
                             egui::pos2(text_left, r.min.y + 27.5),
                             egui::Align2::LEFT_CENTER,
                             sub,
-                            egui::FontId::proportional(10.6),
+                            egui::FontId::proportional(11.0),
                             p.ink_muted,
                         );
 
@@ -17891,7 +17848,7 @@ impl VaneApp {
                                 pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                 ui.painter().rect_filled(open_r, 6.0, p.accent_soft);
                             }
-                            ui.painter().text(open_r.center(), egui::Align2::CENTER_CENTER, "Open", egui::FontId::proportional(11.2), p.accent);
+                            ui.painter().text(open_r.center(), egui::Align2::CENTER_CENTER, "Open", egui::FontId::proportional(11.0), p.accent);
                             if open_resp.clicked() {
                                 open_path = Some(entry.path.clone());
                             }
@@ -17913,7 +17870,7 @@ impl VaneApp {
                         ui.add_space(2.0);
                     }
                     if extra_more > 0 {
-                        ui.label(egui::RichText::new(format!("+{extra_more} more in Download History")).size(10.2).color(p.ink_muted));
+                        ui.label(egui::RichText::new(format!("+{extra_more} more in Download History")).size(11.0).color(p.ink_muted));
                     }
                 });
         });
@@ -18016,7 +17973,7 @@ fn safari_toggle(
     }
     let t = motion::hover_t(ctx, id, *on);
     let track_col = lerp_color(p.border, p.accent, t);
-    ui.painter().rect_filled(rect, 11.0, track_col);
+    ui.painter().rect_filled(rect, 12.0, track_col);
     let knob_x = rect.min.x + 11.0 + t * 16.0;
     ui.painter().circle_filled(
         egui::pos2(knob_x, rect.center().y),
@@ -18091,17 +18048,17 @@ impl VaneApp {
                         if expanded {
                             ui.add_sized(
                                 [text_w, pop_h - 20.0],
-                                egui::Label::new(egui::RichText::new(&msg).size(11.6).color(p.ink)).wrap(),
+                                egui::Label::new(egui::RichText::new(&msg).size(12.0).color(p.ink)).wrap(),
                             );
                         } else {
                             let max_c = (text_w / 6.3).floor().max(12.0) as usize;
-                            ui.label(egui::RichText::new(truncate_chars(&msg, max_c)).size(11.8).color(p.ink));
+                            ui.label(egui::RichText::new(truncate_chars(&msg, max_c)).size(12.0).color(p.ink));
                         }
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (xr, xresp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
                             if xresp.hovered() {
                                 pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                ui.painter().rect_filled(xr, 10.0, p.surface_hover);
+                                ui.painter().rect_filled(xr, 8.0, p.surface_hover);
                             }
                             draw_close_x(ui.painter(), xr.center(), 3.0, if xresp.hovered() { p.ink } else { p.ink_muted });
                             if xresp.clicked() {
@@ -18111,7 +18068,7 @@ impl VaneApp {
                                 let (fr, fresp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
                                 if fresp.hovered() {
                                     pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                    ui.painter().rect_filled(fr, 10.0, p.surface_hover);
+                                    ui.painter().rect_filled(fr, 8.0, p.surface_hover);
                                 }
                                 draw_animated_chevron(ui.painter(), fr.center(), if expanded { 1.0 } else { 0.0 }, p.ink_muted);
                                 if fresp.on_hover_text(if expanded { "Collapse" } else { "Expand details" }).clicked() {
@@ -18247,7 +18204,7 @@ impl VaneApp {
                             egui::pos2(main_r.min.x + 28.0, main_r.center().y),
                             egui::Align2::LEFT_CENTER,
                             "Vane AI",
-                            egui::FontId::proportional(11.4),
+                            egui::FontId::proportional(11.0),
                             p.ink,
                         );
                         ui.painter().line_segment(
@@ -18283,7 +18240,7 @@ impl VaneApp {
                                     p.accent,
                                 );
                                 ui.add_space(18.0);
-                                ui.label(egui::RichText::new("Vane AI").size(13.5).strong().color(p.ink));
+                                ui.label(egui::RichText::new("Vane AI").size(13.0).strong().color(p.ink));
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     if widgets::vane_chip_button(ui, pop_ctx, "×", false, p).clicked() {
                                         toggle_expand = true;
@@ -18293,7 +18250,7 @@ impl VaneApp {
                                     }
                                 });
                             });
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             egui::Frame::new()
                                 .fill(p.surface)
                                 .stroke(egui::Stroke::new(1.0_f32, p.border))
@@ -18309,7 +18266,7 @@ impl VaneApp {
                                     );
                                     ui.label(
                                         egui::RichText::new(host_short(&active_url))
-                                            .size(10.8)
+                                            .size(11.0)
                                             .color(p.ink_muted),
                                     );
                                     if !self.ai_island_ctx_snippet.is_empty()
@@ -18321,11 +18278,11 @@ impl VaneApp {
                                                 &self.ai_island_ctx_snippet,
                                                 120,
                                             ))
-                                            .size(10.4)
+                                            .size(11.0)
                                             .color(p.ink_muted),
                                         );
                                     }
-                                    ui.add_space(6.0);
+                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         if widgets::vane_chip_button(ui, pop_ctx, "Read Page", false, p).clicked() {
                                             do_read_page = true;
@@ -18364,13 +18321,13 @@ impl VaneApp {
                                 egui::pos2(csr.min.x + 34.0, csr.center().y),
                                 egui::Align2::LEFT_CENTER,
                                 "Circle to Search on this page",
-                                egui::FontId::proportional(12.2),
+                                egui::FontId::proportional(12.0),
                                 p.accent_on,
                             );
                             if cs_resp.clicked() {
                                 do_circle_search = true;
                             }
-                            ui.add_space(6.0);
+                            ui.add_space(8.0);
                             ui.horizontal(|ui| {
                                 if widgets::vane_chip_button(ui, pop_ctx, "Open Vane Lens", false, p).clicked() {
                                     do_open_lens = true;
@@ -18378,7 +18335,7 @@ impl VaneApp {
                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                     ui.label(
                                         egui::RichText::new("Active tab context ready")
-                                            .size(10.0)
+                                            .size(11.0)
                                             .color(p.ink_muted),
                                     );
                                 });
@@ -18409,7 +18366,7 @@ impl VaneApp {
             self.ai_island_open = false;
             self.state.ai_panel_open = true;
             self.ai_panel_url = GEMINI_URL.to_string();
-            self.set_notice("Active tab context copied — press Ctrl+V in Gemini.", false);
+            self.set_notice("Active tab context copied. Press Ctrl+V in Gemini.", false);
             self.persist();
         } else if do_share_all_tabs {
             let mut summary = String::from("Open Browser Tabs:\n");
@@ -18420,7 +18377,7 @@ impl VaneApp {
             self.ai_island_open = false;
             self.state.ai_panel_open = true;
             self.ai_panel_url = GEMINI_URL.to_string();
-            self.set_notice("Open tabs copied — press Ctrl+V in Gemini.", false);
+            self.set_notice("Open tabs copied. Press Ctrl+V in Gemini.", false);
             self.persist();
         } else if do_open_side {
             self.ai_island_open = false;
@@ -18628,7 +18585,7 @@ impl VaneApp {
                         egui::pos2(tip_r.center().x - 12.0, tip_r.center().y),
                         egui::Align2::CENTER_CENTER,
                         "Circle or drag over anything · Esc to cancel",
-                        egui::FontId::proportional(11.6),
+                        egui::FontId::proportional(12.0),
                         egui::Color32::WHITE,
                     );
                     let cx_r = egui::Rect::from_center_size(
@@ -18664,7 +18621,7 @@ impl VaneApp {
                     2 => {
                         self.state.ai_panel_open = true;
                         self.ai_panel_url = GEMINI_URL.to_string();
-                        self.set_notice("Selection copied — press Ctrl+V in Gemini.", false);
+                        self.set_notice("Selection copied. Press Ctrl+V in Gemini.", false);
                     }
                     _ => {
                         self.set_notice("Selected region copied to clipboard.", false);
@@ -18692,8 +18649,8 @@ impl VaneApp {
         focused_id: u64,
         frame: &eframe::Frame,
     ) {
-        ui.painter().rect_filled(rect, 10.0, p.surface_elevated);
-        ui.painter().rect_stroke(rect, 10.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+        ui.painter().rect_filled(rect, 8.0, p.surface_elevated);
+        ui.painter().rect_stroke(rect, 8.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
 
         let header_h = 32.0_f32;
         let header_r = egui::Rect::from_min_size(rect.min, egui::vec2(rect.width(), header_h)).shrink2(egui::vec2(10.0, 4.0));
@@ -18709,9 +18666,9 @@ impl VaneApp {
         ui.scope_builder(egui::UiBuilder::new().max_rect(header_r), |ui| {
             ui.horizontal(|ui| {
                 ui.label(egui::RichText::new("vEngine DevTools").size(12.0).strong().color(p.ink));
-                ui.add_space(6.0);
+                ui.add_space(8.0);
                 if live_cdp {
-                    ui.label(egui::RichText::new("Chrome Inspect").size(10.2).strong().color(p.accent));
+                    ui.label(egui::RichText::new("Chrome Inspect").size(11.0).strong().color(p.accent));
                 }
                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                     if widgets::vane_chip_button(ui, ctx, "×", false, p).clicked() {
@@ -18769,11 +18726,11 @@ impl VaneApp {
                             } else {
                                 &self.devtools_dom
                             };
-                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(10.8).color(p.ink)).selectable(true));
+                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(11.0).color(p.ink)).selectable(true));
                         }
                         1 => {
                             if self.devtools_logs.is_empty() {
-                                ui.label(egui::RichText::new("Console ready — console.log / errors appear here.").size(11.0).color(p.ink_muted));
+                                ui.label(egui::RichText::new("Console ready. Logs and errors appear here.").size(11.0).color(p.ink_muted));
                             }
                             for (lvl, msg) in &self.devtools_logs {
                                 let col = match lvl.as_str() {
@@ -18781,7 +18738,7 @@ impl VaneApp {
                                     "warn" => p.warning,
                                     _ => p.ink,
                                 };
-                                ui.label(egui::RichText::new(format!("[{lvl}] {msg}")).monospace().size(10.8).color(col));
+                                ui.label(egui::RichText::new(format!("[{lvl}] {msg}")).monospace().size(11.0).color(col));
                             }
                         }
                         2 => {
@@ -18791,8 +18748,8 @@ impl VaneApp {
                             for (method, url, status, ms) in &self.devtools_net {
                                 let col = if *status >= 400 || *status == 0 { p.error } else { p.shield_green };
                                 ui.horizontal(|ui| {
-                                    ui.label(egui::RichText::new(format!("{method} {status} {ms}ms")).monospace().size(10.5).color(col));
-                                    ui.label(egui::RichText::new(truncate_chars(url, 72)).monospace().size(10.5).color(p.ink_muted));
+                                    ui.label(egui::RichText::new(format!("{method} {status} {ms}ms")).monospace().size(11.0).color(col));
+                                    ui.label(egui::RichText::new(truncate_chars(url, 72)).monospace().size(11.0).color(p.ink_muted));
                                 });
                             }
                         }
@@ -18802,7 +18759,7 @@ impl VaneApp {
                             } else {
                                 &self.devtools_storage
                             };
-                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(10.8).color(p.ink)).selectable(true));
+                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(11.0).color(p.ink)).selectable(true));
                         }
                         _ => {
                             let txt = if self.devtools_source.is_empty() {
@@ -18810,7 +18767,7 @@ impl VaneApp {
                             } else {
                                 &self.devtools_source
                             };
-                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(10.5).color(p.ink)).selectable(true));
+                            ui.add(egui::Label::new(egui::RichText::new(txt).monospace().size(11.0).color(p.ink)).selectable(true));
                         }
                     }
                 });
@@ -18820,7 +18777,7 @@ impl VaneApp {
                     let resp = ui.add_sized(
                         [w, 24.0],
                         egui::TextEdit::singleline(&mut self.devtools_eval_input)
-                            .font(egui::FontId::monospace(11.2))
+                            .font(egui::FontId::monospace(11.0))
                             .hint_text("Evaluate JS in active tab..."),
                     );
                     let enter = resp.lost_focus() && ctx.input(|i| i.key_pressed(egui::Key::Enter));
@@ -18946,12 +18903,12 @@ impl VaneApp {
                         if let Some(badge) = prev.badge {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                                 let (br, _) = ui.allocate_exact_size(egui::vec2(52.0, 20.0), egui::Sense::hover());
-                                ui.painter().rect_filled(br, 10.0, p.accent_soft);
+                                ui.painter().rect_filled(br, 8.0, p.accent_soft);
                                 ui.painter().text(
                                     br.center(),
                                     egui::Align2::CENTER_CENTER,
                                     badge,
-                                    egui::FontId::proportional(10.5),
+                                    egui::FontId::proportional(11.0),
                                     p.accent,
                                 );
                             });
@@ -18973,7 +18930,7 @@ impl VaneApp {
                     };
                     ui.label(
                         egui::RichText::new(sub_line)
-                            .size(11.5)
+                            .size(12.0)
                             .color(p.ink_muted),
                     );
                     if is_tab_card {
@@ -19006,7 +18963,7 @@ impl VaneApp {
                                 c + egui::vec2(0.0, 22.0),
                                 egui::Align2::CENTER_CENTER,
                                 truncate_chars(&prev.subtitle, 28),
-                                egui::FontId::proportional(10.2),
+                                egui::FontId::proportional(11.0),
                                 p.ink_muted,
                             );
                         }
@@ -19058,7 +19015,7 @@ impl VaneApp {
                 close_menu = true;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(6)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(8)))
                 .show(m_ctx, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
                     for (lbl, mode) in [
@@ -19072,13 +19029,13 @@ impl VaneApp {
                         let ht = motion::snappy_hover_t(m_ctx, resp.id.with("sctx_h"), resp.hovered());
                         if resp.hovered() {
                             m_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                            ui.painter().rect_filled(r, 7.0, p.accent_soft);
+                            ui.painter().rect_filled(r, 6.0, p.accent_soft);
                         }
                         ui.painter().text(
                             egui::pos2(r.min.x + 12.0, r.center().y),
                             egui::Align2::LEFT_CENTER,
                             lbl,
-                            egui::FontId::proportional(12.2),
+                            egui::FontId::proportional(12.0),
                             lerp_color(p.ink, p.accent, ht),
                         );
                         if resp.clicked() {
@@ -19150,27 +19107,27 @@ impl VaneApp {
                 .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(16)))
                 .show(q_ctx, |ui| {
                     ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new("Share Link").size(14.0).strong().color(p.ink));
-                        ui.add_space(6.0);
+                        ui.label(egui::RichText::new("Share Link").size(15.0).strong().color(p.ink));
+                        ui.add_space(8.0);
                         ui.label(egui::RichText::new(truncate_chars(&url, 38)).size(11.0).color(p.ink_muted));
-                        ui.add_space(10.0);
+                        ui.add_space(12.0);
                         let qr_url = format!(
                             "https://api.qrserver.com/v1/create-qr-code/?size=180x180&data={}",
                             vane_engine::suggest::percent_encode_query(&url)
                         );
                         ui.label(egui::RichText::new("Ready to scan or copy:").size(11.0).color(p.ink_muted));
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         if widgets::apple_primary_button(ui, q_ctx, "Open Scannable QR Tab", p).clicked() {
                             self.pending_ctx_action = Some(PendingContextAction::OpenUrl { url: qr_url, is_private: false });
                             close_qr = true;
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         if widgets::apple_button(ui, q_ctx, "Copy URL", p).clicked() {
                             ctx.copy_text(url.clone());
                             self.set_notice("URL copied to clipboard.", false);
                             close_qr = true;
                         }
-                        ui.add_space(6.0);
+                        ui.add_space(8.0);
                         if widgets::apple_button(ui, q_ctx, "Close", p).clicked() {
                             close_qr = true;
                         }
@@ -19237,12 +19194,12 @@ impl VaneApp {
                 close_pop = true;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(14)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(16)))
                 .show(pop_ctx, |ui| {
                     ui.horizontal(|ui| {
                         let (ir, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
                         draw_acoustics_icon(ui.painter(), ir.center(), 14.0, p.accent);
-                        ui.label(egui::RichText::new("Vane Acoustics").size(13.5).strong().color(p.ink));
+                        ui.label(egui::RichText::new("Vane Acoustics").size(13.0).strong().color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if widgets::vane_chip_button(ui, pop_ctx, "×", false, p).clicked() {
                                 close_pop = true;
@@ -19266,11 +19223,11 @@ impl VaneApp {
                     if self.audio_viz_active || self.audio_live_level > 0.012 {
                         pop_ctx.request_repaint_after(Duration::from_millis(16));
                     }
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         ui.label(
                             egui::RichText::new("Output Boost")
-                                .size(11.6)
+                                .size(12.0)
                                 .strong()
                                 .color(p.ink),
                         );
@@ -19278,7 +19235,7 @@ impl VaneApp {
                             let db = 20.0 * ((self.state.audio_boost_pct as f32 / 100.0).max(0.01)).log10();
                             ui.label(
                                 egui::RichText::new(format!("{}% · +{:.1} dB", self.state.audio_boost_pct, db))
-                                    .size(10.8)
+                                    .size(11.0)
                                     .color(p.accent),
                             );
                         });
@@ -19288,7 +19245,7 @@ impl VaneApp {
                         self.state.audio_boost_pct = ((bf / 10.0).round() * 10.0).clamp(100.0, 400.0) as u16;
                         changed = true;
                     }
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = 5.0;
                         for pct in [100u16, 150, 200, 300] {
@@ -19311,7 +19268,7 @@ impl VaneApp {
                             }
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
                     ui.horizontal(|ui| {
                         if widgets::vane_accent_pill_button(ui, pop_ctx, "10-Band EQ", true, p).clicked() {
                             open_full_eq = true;
@@ -19322,7 +19279,7 @@ impl VaneApp {
                                 self.state.auto_pip_on_switch = ap;
                                 self.persist();
                             }
-                            ui.label(egui::RichText::new("Auto-PiP").size(10.8).color(p.ink_muted));
+                            ui.label(egui::RichText::new("Auto-PiP").size(11.0).color(p.ink_muted));
                         });
                     });
                 });
@@ -19439,19 +19396,19 @@ impl VaneApp {
             }
 
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(14)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(16)))
                 .show(sp_ctx, |ui| {
                     ui.horizontal(|ui| {
-                        ui.label(egui::RichText::new("Vane Shield").size(13.5).strong().color(p.ink));
+                        ui.label(egui::RichText::new("Vane Shield").size(13.0).strong().color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let badge_txt = format!("{tab_blocked} blocked");
                             let br = ui.allocate_exact_size(egui::vec2(72.0, 19.0), egui::Sense::hover()).0;
-                            ui.painter().rect_filled(br, 9.5, p.accent_soft);
-                            ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, badge_txt, egui::FontId::proportional(9.8), p.accent);
+                            ui.painter().rect_filled(br, 8.0, p.accent_soft);
+                            ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, badge_txt, egui::FontId::proportional(11.0), p.accent);
                         });
                     });
                     ui.label(egui::RichText::new(truncate_chars(&host_label, 34)).size(11.0).color(p.ink_muted));
-                    ui.add_space(6.0);
+                    ui.add_space(8.0);
                     ui.horizontal(|ui| {
                         for (lbl, cnt) in [
                             ("Ads", site_counts[0]),
@@ -19464,19 +19421,19 @@ impl VaneApp {
                                 egui::pos2(r.center().x, r.min.y + 11.5),
                                 egui::Align2::CENTER_CENTER,
                                 format!("{cnt}"),
-                                egui::FontId::proportional(12.2),
+                                egui::FontId::proportional(12.0),
                                 p.ink,
                             );
                             ui.painter().text(
                                 egui::pos2(r.center().x, r.min.y + 25.0),
                                 egui::Align2::CENTER_CENTER,
                                 lbl,
-                                egui::FontId::proportional(9.6),
+                                egui::FontId::proportional(11.0),
                                 p.ink_muted,
                             );
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(12.0);
 
                     let sl_w = ui.available_width();
                     let (track_r, track_resp) = ui.allocate_exact_size(egui::vec2(sl_w, 28.0), egui::Sense::click_and_drag());
@@ -19501,16 +19458,16 @@ impl VaneApp {
                             }
                         }
                     }
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
                     let mode_name = ShieldMode::from_u8(mode).label();
                     ui.vertical_centered(|ui| {
-                        ui.label(egui::RichText::new(format!("Mode: {mode_name}")).size(12.2).strong().color(p.accent));
+                        ui.label(egui::RichText::new(format!("Mode: {mode_name}")).size(12.0).strong().color(p.accent));
                     });
                     ui.add_space(8.0);
                     ui.separator();
-                    ui.add_space(5.0);
-                    ui.label(egui::RichText::new("On this website").size(10.8).color(p.ink_muted));
-                    ui.add_space(3.0);
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new("On this website").size(11.0).color(p.ink_muted));
+                    ui.add_space(4.0);
                     if ui.add_sized([sl_w, 27.0], egui::Button::new("Pick Element (Hide Forever)").frame(false)).clicked() {
                         do_pick = true;
                     }
@@ -19520,9 +19477,9 @@ impl VaneApp {
                     if ui.add_sized([sl_w, 27.0], egui::Button::new("Privacy Settings").frame(false)).clicked() {
                         open_settings_priv = true;
                     }
-                    ui.add_space(5.0);
+                    ui.add_space(4.0);
                     ui.separator();
-                    ui.add_space(5.0);
+                    ui.add_space(4.0);
                     ui.horizontal(|ui| {
                         let mut bp = self.state.block_ad_popups;
                         if safari_toggle(ui, sp_ctx, egui::Id::new("pop_sh_popup_blk"), &mut bp, p) {
@@ -19530,7 +19487,7 @@ impl VaneApp {
                             self.sync_vane_shield_engine();
                             self.persist();
                         }
-                        ui.label(egui::RichText::new("Block popups").size(11.4).color(p.ink));
+                        ui.label(egui::RichText::new("Block popups").size(11.0).color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             if widgets::vane_chip_button(ui, sp_ctx, "Shield Dashboard", false, p).clicked() {
                                 open_shield_dash = true;
@@ -19815,7 +19772,7 @@ impl VaneApp {
                             egui::pos2(top_r.min.x + 12.0, top_r.center().y),
                             egui::Align2::LEFT_CENTER,
                             truncate_chars(&tab_title, max_title_chars.max(10)),
-                            egui::FontId::proportional(11.4),
+                            egui::FontId::proportional(11.0),
                             egui::Color32::from_white_alpha(238),
                         );
 
@@ -20137,7 +20094,7 @@ fn draw_acoustics_visualizer(
             egui::pos2(inner.min.x + t * inner.width(), inner.max.y - 1.0),
             egui::Align2::CENTER_BOTTOM,
             *lbl,
-            egui::FontId::proportional(8.8),
+            egui::FontId::proportional(11.0),
             egui::Color32::from_rgba_unmultiplied(148, 163, 184, 195),
         );
     }
@@ -20183,7 +20140,7 @@ fn draw_acoustics_visualizer(
         egui::pos2(rect.min.x + 10.0, rect.min.y + 7.0),
         egui::Align2::LEFT_TOP,
         format!("{} · +{:.1} dB", mode.short_label(), db),
-        egui::FontId::proportional(9.8),
+        egui::FontId::proportional(11.0),
         egui::Color32::from_rgba_unmultiplied(226, 232, 240, 220),
     );
 }

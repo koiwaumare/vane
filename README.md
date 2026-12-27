@@ -2,6 +2,12 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.23)
+
+- **System-Wide `MengTo/Skills` Design Consistency Pass:** Collapsed **37 drifting font sizes → 5 strict `VTypeScale` tokens** (`11 / 12 / 13 / 15 / 20px`), unified corner radii onto `VRadius` (`6 / 8 / 12 / 999px`), snapped spacing/margins to the 4pt/8pt grid, and eliminated double-border pill stacking via `paint_elevated_pill_with_stroke`.
+- **Unified Settings & Product Truth:** Removed hardcoded Settings greys and 4 eyebrow kickers so Settings inherits Vane's active accent theme seamlessly; fixed the stale About badge (`1.6.11` → `1.6.23`) and dynamic backend copy; stripped prose em dashes & decorative arrows.
+- **100% Internal Page Standards:** Lifted all sub-`11px` CSS rules to `>= 11px`, added `@media (prefers-reduced-motion: reduce)` to **Vane PDF Studio** and **Vane Notes**, and locked invariants into automated tests.
+
 ## Highlights (v1.6.22)
 
 - **Fallow `4.0.1` Configured & Clean:** Added `.fallowrc.json` scoping Fallow to first-party extension code (`0` findings, `98.8` maintainability score).

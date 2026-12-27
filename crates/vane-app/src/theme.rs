@@ -452,12 +452,13 @@ pub fn lerp_color(a: Color32, b: Color32, t: f32) -> Color32 {
 }
 
 /// Elevated rounded surface with a soft 2-layer downward offset shadow (never a muddy halo).
-pub fn paint_elevated_pill(
+pub fn paint_elevated_pill_with_stroke(
     painter: &egui::Painter,
     rect: Rect,
     radius: f32,
     fill: Color32,
     border: Color32,
+    stroke_width: f32,
     shadow_alpha: f32,
 ) {
     let s = shadow_alpha.clamp(0.0, 1.0);
@@ -478,7 +479,20 @@ pub fn paint_elevated_pill(
         );
     }
     painter.rect_filled(rect, radius, fill);
-    painter.rect_stroke(rect, radius, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    if stroke_width > 0.0 {
+        painter.rect_stroke(rect, radius, Stroke::new(stroke_width, border), egui::StrokeKind::Inside);
+    }
+}
+
+pub fn paint_elevated_pill(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    fill: Color32,
+    border: Color32,
+    shadow_alpha: f32,
+) {
+    paint_elevated_pill_with_stroke(painter, rect, radius, fill, border, 1.0, shadow_alpha);
 }
 
 fn build_visuals_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) -> Visuals {

@@ -38,6 +38,26 @@ impl Default for VTypeScale {
     }
 }
 
+/// 4-step corner radius scale for unified shape language across Vane UI.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VRadius {
+    pub sm: f32,
+    pub md: f32,
+    pub lg: f32,
+    pub pill: f32,
+}
+
+impl Default for VRadius {
+    fn default() -> Self {
+        Self {
+            sm: 6.0,
+            md: 8.0,
+            lg: 12.0,
+            pill: 999.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VElementsTokens {
     pub resolved_density: VElementsDensity,
@@ -49,6 +69,7 @@ pub struct VElementsTokens {
     pub card_pad: i8,
     pub corner_radius: f32,
     pub type_scale: VTypeScale,
+    pub radius: VRadius,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -86,6 +107,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
             card_pad: 12,
             corner_radius: 8.0,
             type_scale: VTypeScale::default(),
+            radius: VRadius::default(),
         },
         VElementsDensity::Spacious => VElementsTokens {
             resolved_density,
@@ -97,6 +119,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
             card_pad: 20,
             corner_radius: 12.0,
             type_scale: VTypeScale::default(),
+            radius: VRadius::default(),
         },
         _ => VElementsTokens {
             resolved_density: VElementsDensity::Balanced,
@@ -108,6 +131,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
             card_pad: 16,
             corner_radius: 12.0,
             type_scale: VTypeScale::default(),
+            radius: VRadius::default(),
         },
     }
 }
@@ -193,6 +217,8 @@ mod tests {
             let s = t.type_scale;
             assert!(s.caption >= 11.0);
             assert!(s.caption < s.label && s.label < s.body && s.body < s.heading && s.heading < s.title);
+            let r = t.radius;
+            assert!(r.sm < r.md && r.md < r.lg && r.lg < r.pill);
         }
     }
 
