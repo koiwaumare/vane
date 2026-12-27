@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.20)
+
+- **Scrollable Collapsed Rail Tabs:** Removes the 6-tab limit in the collapsed hover rail with smooth scrolling across all open tabs, a micro scrollbar with an accent position tick for the active tab, and a pinned active-tab badge even when the hover drawer is closed.
+- **Maintained Active Tab & Clear Pointer:** Auto-scrolls to the active tab on switch in both the rail and expanded sidebar, displays a sticky clickable **Current** jump chip/banner (`▲`/`▼`) whenever you scroll away from the active tab, and highlights the active tab with a bold left accent bar + right-pointing `▸` pointer (plus per-pane bars on split pairs).
+
 ## Highlights (v1.6.19)
 
 - **Working Auto-PiP & Manual PiP on Stable WebView2:** Invokes `requestPictureInPicture()` with real Blink user activation (`ICoreWebView2::CallDevToolsProtocolMethod("Runtime.evaluate", { userGesture: true })`), enables `AutoPictureInPictureForVideoPlayback` + `mediaSession` handler, triggers Auto-PiP on both tab switching and opening new tabs, and keeps PiP source WebViews active offscreen (`-32000, -32000`) so PiP never aborts or freezes.

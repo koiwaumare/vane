@@ -161,6 +161,80 @@ struct TabDragState {
     pin_hover: bool,
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+enum ActiveTabScrollPos {
+    Visible,
+    Above,
+    Below,
+}
+
+/// Computes a clamped vertical scroll offset that centers `active_idx` inside a viewport of `view_h`.
+fn compute_rail_centered_scroll(
+    active_idx: usize,
+    item_stride: f32,
+    total_items: usize,
+    view_h: f32,
+) -> f32 {
+    let content_h = (total_items as f32) * item_stride;
+    let max_scroll = (content_h - view_h).max(0.0);
+    if max_scroll <= 0.0 || total_items == 0 {
+        return 0.0;
+    }
+    let item_center = (active_idx as f32) * item_stride + item_stride * 0.5;
+    (item_center - view_h * 0.5).clamp(0.0, max_scroll)
+}
+
+/// Classifies whether `active_idx` is Visible, Above, or Below `[scroll_y, scroll_y + view_h]`.
+fn classify_rail_active_visibility(
+    active_idx: usize,
+    item_h: f32,
+    item_stride: f32,
+    scroll_y: f32,
+    view_h: f32,
+) -> ActiveTabScrollPos {
+    let top = (active_idx as f32) * item_stride;
+    let bot = top + item_h;
+    if bot < scroll_y + 4.0 {
+        ActiveTabScrollPos::Above
+    } else if top > scroll_y + view_h - 4.0 {
+        ActiveTabScrollPos::Below
+    } else {
+        ActiveTabScrollPos::Visible
+    }
+}
+
+/// Draws a crisp filled right-pointing triangle (`▸`) indicating the active/current tab.
+fn draw_active_pointer_triangle(
+    painter: &egui::Painter,
+    tip_pos: egui::Pos2,
+    size: f32,
+    color: egui::Color32,
+) {
+    let half_h = size * 0.85;
+    let pts = vec![
+        egui::pos2(tip_pos.x - size, tip_pos.y - half_h),
+        tip_pos,
+        egui::pos2(tip_pos.x - size, tip_pos.y + half_h),
+    ];
+    painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
+}
+
+/// Draws a compact up (`▲`) or down (`▼`) arrow for sticky Active Tab jump controls.
+fn draw_scroll_arrow(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    up: bool,
+    color: egui::Color32,
+) {
+    let dir = if up { -1.0_f32 } else { 1.0_f32 };
+    let pts = vec![
+        egui::pos2(center.x - 3.6, center.y - dir * 1.8),
+        egui::pos2(center.x + 3.6, center.y - dir * 1.8),
+        egui::pos2(center.x, center.y + dir * 2.4),
+    ];
+    painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
+}
+
 struct VaneApp {
     app_root: PathBuf,
     state_path: PathBuf,
@@ -175,6 +249,11 @@ struct VaneApp {
     rail_tabs_hover: bool,
     rail_tabs_left_at: Option<Instant>,
     rail_more_open: bool,
+    rail_scroll_offset: f32,
+    last_scroll_focused_tab: u64,
+    force_scroll_to_active_rail: bool,
+    force_scroll_to_active_sidebar: bool,
+    sidebar_active_scroll_pos: ActiveTabScrollPos,
     grip_press_origin: Option<egui::Pos2>,
     grip_drag_triggered: bool,
     grip_last_click_at: Option<Instant>,
@@ -698,6 +777,11 @@ impl VaneApp {
             rail_tabs_hover: false,
             rail_tabs_left_at: None,
             rail_more_open: false,
+            rail_scroll_offset: 0.0,
+            last_scroll_focused_tab: 0,
+            force_scroll_to_active_rail: false,
+            force_scroll_to_active_sidebar: false,
+            sidebar_active_scroll_pos: ActiveTabScrollPos::Visible,
             grip_press_origin: None,
             grip_drag_triggered: false,
             grip_last_click_at: None,
@@ -6090,6 +6174,81 @@ impl eframe::App for VaneApp {
                             self.rail_tabs_hover,
                         );
                         let mut grip_top = rail_area.min.y;
+                        if rail_t <= 0.02 {
+                            // Resting collapsed rail: keep the active tab visibly pinned with a clear pointer!
+                            if let Some(active_tab) = self.state.tabs.iter().find(|t| t.id == focused_id) {
+                                ui.add_space(4.0);
+                                let (dr, _) = ui.allocate_exact_size(egui::vec2(20.0, 1.0), egui::Sense::hover());
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(dr.min.x, dr.center().y),
+                                        egui::pos2(dr.max.x, dr.center().y),
+                                    ],
+                                    egui::Stroke::new(1.0_f32, p.hairline),
+                                );
+                                ui.add_space(4.0);
+                                let (ab_rect, ab_resp) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::click());
+                                tab_zone_bottom = tab_zone_bottom.max(ab_rect.max.y);
+                                let ab_hov = ab_resp.hovered();
+                                let full_painter = ui.painter().with_clip_rect(egui::Rect::from_min_max(
+                                    egui::pos2(screen.min.x, ab_rect.min.y - 4.0),
+                                    egui::pos2(screen.min.x + 40.0, ab_rect.max.y + 4.0),
+                                ));
+                                paint_elevated_pill(
+                                    &full_painter,
+                                    ab_rect,
+                                    7.0,
+                                    p.accent_soft,
+                                    p.accent,
+                                    0.45,
+                                );
+                                full_painter.rect_stroke(
+                                    ab_rect,
+                                    7.0,
+                                    egui::Stroke::new(1.5_f32, p.accent),
+                                    egui::StrokeKind::Inside,
+                                );
+                                let bar_r = egui::Rect::from_center_size(
+                                    egui::pos2(screen.min.x + 2.4, ab_rect.center().y),
+                                    egui::vec2(3.5, 17.0),
+                                );
+                                full_painter.rect_filled(bar_r, 1.75, p.accent);
+                                draw_active_pointer_triangle(
+                                    &full_painter,
+                                    egui::pos2(screen.min.x + 39.2, ab_rect.center().y),
+                                    4.0,
+                                    p.accent,
+                                );
+                                paint_real_favicon(
+                                    &full_painter,
+                                    ab_rect.center(),
+                                    16.0,
+                                    &active_tab.url,
+                                    active_tab.is_private,
+                                    &self.favicon_textures,
+                                    &self.favicon_loader,
+                                    &mut self.favicon_requested,
+                                    p,
+                                );
+                                if ab_hov {
+                                    hover_sidebar_logo = true;
+                                    self.hover_preview = Some(HoverPreview {
+                                        title: active_tab.title.clone(),
+                                        subtitle: "Current tab · Hover to scroll all tabs".to_string(),
+                                        anchor_y: ab_rect.min.y,
+                                        badge: Some("Current"),
+                                        tab_id: Some(active_tab.id),
+                                        url: active_tab.url.clone(),
+                                    });
+                                }
+                                if ab_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked() {
+                                    self.rail_tabs_hover = true;
+                                    self.rail_tabs_left_at = None;
+                                    self.force_scroll_to_active_rail = true;
+                                }
+                                grip_top = ui.cursor().min.y;
+                            }
+                        }
                         if rail_t > 0.02 {
                             ui.add_space(4.0);
                             let (dr, _) = ui
@@ -6103,8 +6262,11 @@ impl eframe::App for VaneApp {
                             );
                             ui.add_space(4.0);
 
-                            let max_tabs_space = (lower_top - ui.cursor().min.y - 84.0).max(0.0);
-                            let max_rail_tabs = ((max_tabs_space / 31.0).floor() as usize).min(6);
+                            let item_h = 26.0_f32;
+                            let item_stride = 31.0_f32;
+                            let total_tabs = self.state.tabs.len();
+                            let active_idx_opt = self.state.tabs.iter().position(|t| t.id == focused_id);
+                            let max_tabs_space = (lower_top - ui.cursor().min.y - 96.0).max(56.0);
                             let mut rail_switch: Option<u64> = None;
                             let mut rail_close: Option<u64> = None;
                             let mut rail_new_tab = false;
@@ -6113,164 +6275,372 @@ impl eframe::App for VaneApp {
                                 .state
                                 .tabs
                                 .iter()
-                                .take(max_rail_tabs)
                                 .map(|t| (t.id, t.title.clone(), t.url.clone(), t.loading, t.is_private))
                                 .collect();
 
-                            for (tid, t_title, t_url, t_loading, t_private) in &rail_tabs {
-                                let tid = *tid;
-                                let is_active = tid == focused_id;
-                                let (t_rect, t_resp) = ui.allocate_exact_size(
-                                    egui::vec2(28.0, 26.0),
-                                    egui::Sense::click(),
-                                );
-                                tab_zone_bottom = tab_zone_bottom.max(t_rect.max.y);
-                                let slide_rect =
-                                    t_rect.translate(egui::vec2(0.0, (1.0 - rail_t) * -4.0));
-                                let mini_close_r = egui::Rect::from_center_size(
-                                    egui::pos2(slide_rect.max.x - 1.5, slide_rect.min.y + 1.5),
-                                    egui::vec2(12.0, 12.0),
-                                );
-                                let mc_resp = ui.interact(
-                                    mini_close_r,
-                                    ui.id().with(("rail_tab_close", tid)),
-                                    egui::Sense::click(),
-                                );
-                                let r_ht = motion::snappy_hover_t(
-                                    ctx,
-                                    t_resp.id.with("rail_tab_h"),
-                                    t_resp.hovered() || mc_resp.hovered() || is_active,
-                                );
-                                let fill = if is_active {
-                                    p.accent_soft
-                                } else {
-                                    lerp_color(p.surface, p.surface_hover, r_ht)
+                            // Reserve space for '+' New Tab button (31px) and optional sticky active chip (31px)
+                            let base_list_h = (max_tabs_space - 31.0).max(32.0);
+                            let pre_content_h = (total_tabs as f32) * item_stride;
+                            let mut pre_max_scroll = (pre_content_h - base_list_h).max(0.0);
+
+                            // Auto-center active tab when switching tabs or clicking jump chip
+                            if let Some(aidx) = active_idx_opt {
+                                if focused_id != self.last_scroll_focused_tab || self.force_scroll_to_active_rail {
+                                    self.rail_scroll_offset = compute_rail_centered_scroll(
+                                        aidx,
+                                        item_stride,
+                                        total_tabs,
+                                        base_list_h,
+                                    );
+                                    self.force_scroll_to_active_rail = false;
                                 }
-                                .gamma_multiply(rail_t);
-                                let border = if is_active {
-                                    p.accent
-                                } else {
-                                    lerp_color(p.border, p.accent.gamma_multiply(0.5), r_ht)
+                            }
+                            self.rail_scroll_offset = self.rail_scroll_offset.clamp(0.0, pre_max_scroll);
+
+                            let active_vis = active_idx_opt
+                                .map(|aidx| {
+                                    classify_rail_active_visibility(
+                                        aidx,
+                                        item_h,
+                                        item_stride,
+                                        self.rail_scroll_offset,
+                                        base_list_h,
+                                    )
+                                })
+                                .unwrap_or(ActiveTabScrollPos::Visible);
+                            let reserve_chip_h = if active_vis != ActiveTabScrollPos::Visible { 31.0 } else { 0.0 };
+                            let list_h = (base_list_h - reserve_chip_h).max(32.0);
+                            pre_max_scroll = (pre_content_h - list_h).max(0.0);
+                            self.rail_scroll_offset = self.rail_scroll_offset.clamp(0.0, pre_max_scroll);
+
+                            let list_top_start = ui.cursor().min.y;
+                            let full_zone_max_y = (list_top_start + list_h + reserve_chip_h + 36.0).min(lower_top);
+                            let scroll_hit_rect = egui::Rect::from_min_max(
+                                egui::pos2(screen.min.x, list_top_start - 4.0),
+                                egui::pos2(screen.min.x + 42.0, full_zone_max_y),
+                            );
+                            if hover_pos.is_some_and(|pos| scroll_hit_rect.contains(pos)) && pre_max_scroll > 0.5 {
+                                let scroll_dy = ctx.input(|i| i.smooth_scroll_delta.y);
+                                if scroll_dy.abs() > 0.1 {
+                                    self.rail_scroll_offset =
+                                        (self.rail_scroll_offset - scroll_dy).clamp(0.0, pre_max_scroll);
                                 }
-                                .gamma_multiply(rail_t);
+                            }
+                            let smooth_scroll = motion::smooth_value(
+                                ctx,
+                                egui::Id::new("rail_scroll_smooth"),
+                                self.rail_scroll_offset,
+                                0.14,
+                            )
+                            .clamp(0.0, pre_max_scroll);
+                            if (smooth_scroll - self.rail_scroll_offset).abs() > 0.3 {
+                                ctx.request_repaint();
+                            }
+
+                            let render_active_vis = active_idx_opt
+                                .map(|aidx| {
+                                    classify_rail_active_visibility(
+                                        aidx,
+                                        item_h,
+                                        item_stride,
+                                        smooth_scroll,
+                                        list_h,
+                                    )
+                                })
+                                .unwrap_or(ActiveTabScrollPos::Visible);
+
+                            let draw_sticky_rail_chip = |app: &mut VaneApp, ui: &mut egui::Ui, up: bool, active_info: &(u64, String, String, bool, bool)| -> bool {
+                                let (chip_r, chip_resp) = ui.allocate_exact_size(egui::vec2(28.0, item_h), egui::Sense::click());
+                                let full_cp = ui.painter().with_clip_rect(egui::Rect::from_min_max(
+                                    egui::pos2(screen.min.x, chip_r.min.y - 4.0),
+                                    egui::pos2(screen.min.x + 40.0, chip_r.max.y + 4.0),
+                                ));
+                                let ch = motion::snappy_hover_t(ctx, egui::Id::new(("rail_sticky_chip", up)), chip_resp.hovered());
                                 paint_elevated_pill(
-                                    ui.painter(),
-                                    slide_rect,
+                                    &full_cp,
+                                    chip_r,
                                     7.0,
-                                    fill,
-                                    border,
-                                    if is_active { rail_t * 0.45 } else { 0.0 },
+                                    lerp_color(p.accent_soft, p.surface_hover, ch * 0.25).gamma_multiply(rail_t),
+                                    p.accent.gamma_multiply(rail_t),
+                                    rail_t * 0.65,
                                 );
-                                if is_active {
-                                    ui.painter().rect_stroke(
-                                        slide_rect,
-                                        7.0,
-                                        egui::Stroke::new(1.5_f32, p.accent.gamma_multiply(rail_t)),
-                                        egui::StrokeKind::Inside,
-                                    );
-                                    let bar_r = egui::Rect::from_center_size(
-                                        egui::pos2(slide_rect.min.x - 4.2, slide_rect.center().y),
-                                        egui::vec2(3.0, 15.0),
-                                    );
-                                    ui.painter().rect_filled(
-                                        bar_r,
-                                        1.5,
-                                        p.accent.gamma_multiply(rail_t),
-                                    );
-                                }
-
-                                let is_real_loading = *t_loading
-                                    && !is_vane_url(t_url)
-                                    && !t_url.starts_with("chrome-extension://");
-                                if is_real_loading {
-                                    ui.painter().circle_filled(
-                                        slide_rect.center(),
-                                        3.0,
-                                        p.accent.gamma_multiply(rail_t),
-                                    );
-                                } else {
-                                    paint_real_favicon(
-                                        ui.painter(),
-                                        slide_rect.center(),
-                                        16.0,
-                                        t_url,
-                                        *t_private,
-                                        &self.favicon_textures,
-                                        &self.favicon_loader,
-                                        &mut self.favicon_requested,
-                                        p,
-                                    );
-                                }
-
-                                // Mini close 'x' button on top-right of active/hovered rail tab
-                                if is_active || t_resp.hovered() || mc_resp.hovered() {
-                                    ui.painter().circle_filled(
-                                        mini_close_r.center(),
-                                        5.8,
-                                        if mc_resp.hovered() {
-                                            p.close_hover
+                                full_cp.rect_stroke(
+                                    chip_r,
+                                    7.0,
+                                    egui::Stroke::new(1.5_f32, p.accent.gamma_multiply(rail_t)),
+                                    egui::StrokeKind::Inside,
+                                );
+                                paint_real_favicon(
+                                    &full_cp,
+                                    chip_r.center(),
+                                    14.0,
+                                    &active_info.2,
+                                    active_info.4,
+                                    &app.favicon_textures,
+                                    &app.favicon_loader,
+                                    &mut app.favicon_requested,
+                                    p,
+                                );
+                                let arrow_y = if up { chip_r.min.y + 3.0 } else { chip_r.max.y - 3.0 };
+                                full_cp.circle_filled(egui::pos2(chip_r.center().x, arrow_y), 5.0, p.accent.gamma_multiply(rail_t));
+                                draw_scroll_arrow(
+                                    &full_cp,
+                                    egui::pos2(chip_r.center().x, arrow_y),
+                                    up,
+                                    p.accent_on.gamma_multiply(rail_t),
+                                );
+                                let bar_r = egui::Rect::from_center_size(
+                                    egui::pos2(screen.min.x + 2.4, chip_r.center().y),
+                                    egui::vec2(3.5, 16.0),
+                                );
+                                full_cp.rect_filled(bar_r, 1.75, p.accent.gamma_multiply(rail_t));
+                                draw_active_pointer_triangle(
+                                    &full_cp,
+                                    egui::pos2(screen.min.x + 39.2, chip_r.center().y),
+                                    4.0,
+                                    p.accent.gamma_multiply(rail_t),
+                                );
+                                if chip_resp.hovered() {
+                                    app.hover_preview = Some(HoverPreview {
+                                        title: active_info.1.clone(),
+                                        subtitle: if up {
+                                            "Active Tab · Click to jump up".to_string()
                                         } else {
-                                            p.surface_elevated
+                                            "Active Tab · Click to jump down".to_string()
                                         },
-                                    );
-                                    ui.painter().circle_stroke(
-                                        mini_close_r.center(),
-                                        5.8,
-                                        egui::Stroke::new(0.9_f32, p.border),
-                                    );
-                                    draw_close_x(
-                                        ui.painter(),
-                                        mini_close_r.center(),
-                                        2.3,
-                                        if mc_resp.hovered() {
-                                            egui::Color32::WHITE
-                                        } else {
-                                            p.ink_muted
-                                        },
-                                    );
-                                }
-                                let t_resp = t_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                                if t_resp.hovered() && !mc_resp.hovered() {
-                                    self.hover_preview = Some(HoverPreview {
-                                        title: t_title.clone(),
-                                        subtitle: host_short(t_url),
-                                        anchor_y: slide_rect.min.y,
-                                        badge: if *t_private {
-                                            Some("Private")
-                                        } else if is_active {
-                                            Some("Active")
-                                        } else {
-                                            None
-                                        },
-                                        tab_id: Some(tid),
-                                        url: t_url.clone(),
+                                        anchor_y: chip_r.min.y,
+                                        badge: Some("Current"),
+                                        tab_id: Some(active_info.0),
+                                        url: active_info.2.clone(),
                                     });
                                 }
-                                if mc_resp
-                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                    .clicked()
-                                {
-                                    rail_close = Some(tid);
-                                } else if t_resp.secondary_clicked() {
-                                    // Unclipped floating action/context menu outside the 40px rail
-                                    let root_origin = ctx
-                                        .input(|i| i.viewport().inner_rect)
-                                        .map(|r| r.min)
-                                        .unwrap_or(egui::pos2(120.0, 80.0));
-                                    let pos = egui::pos2(
-                                        root_origin.x + 48.0,
-                                        root_origin.y + slide_rect.min.y,
+                                chip_resp.on_hover_cursor(egui::CursorIcon::PointingHand).clicked()
+                            };
+
+                            // Sticky top Active Tab chip when scrolled below the active tab
+                            if active_vis == ActiveTabScrollPos::Above {
+                                if let Some(aidx) = active_idx_opt {
+                                    if draw_sticky_rail_chip(self, ui, true, &rail_tabs[aidx]) {
+                                        self.force_scroll_to_active_rail = true;
+                                    }
+                                    ui.add_space(5.0);
+                                }
+                            } else if render_active_vis == ActiveTabScrollPos::Above && reserve_chip_h > 0.0 {
+                                ui.add_space(31.0);
+                            }
+
+                            // Scrollable clipped rail tab list spanning full 40px width so left bars & right ▸ pointers are never clipped
+                            let (list_slot_rect, _) = ui.allocate_exact_size(egui::vec2(28.0, list_h), egui::Sense::hover());
+                            let rail_list_rect = egui::Rect::from_min_max(
+                                egui::pos2(screen.min.x, list_slot_rect.min.y),
+                                egui::pos2(screen.min.x + 40.0, list_slot_rect.max.y),
+                            );
+                            tab_zone_bottom = tab_zone_bottom.max(rail_list_rect.max.y);
+
+                            let list_builder = egui::UiBuilder::new().max_rect(rail_list_rect);
+                            ui.scope_builder(list_builder, |ui| {
+                                ui.set_clip_rect(rail_list_rect);
+                                for (idx, (tid, t_title, t_url, t_loading, t_private)) in rail_tabs.iter().enumerate() {
+                                    let tid = *tid;
+                                    let is_active = tid == focused_id;
+                                    let y_top = rail_list_rect.min.y + (idx as f32) * item_stride - smooth_scroll;
+                                    if y_top + item_h < rail_list_rect.min.y - 4.0 || y_top > rail_list_rect.max.y + 4.0 {
+                                        continue;
+                                    }
+                                    let slide_rect = egui::Rect::from_min_size(
+                                        egui::pos2(list_slot_rect.min.x, y_top + (1.0 - rail_t) * -4.0),
+                                        egui::vec2(28.0, item_h),
                                     );
-                                    self.close_transient_overlays();
-                                    self.tab_action_menu = Some((tid, pos));
-                                    self.tab_action_opened_at = Some(Instant::now());
-                                    self.tab_action_was_focused = false;
-                                } else if t_resp.clicked() {
-                                    if tid != focused_id {
+                                    let t_resp = ui.interact(
+                                        slide_rect,
+                                        ui.id().with(("rail_tab_btn", tid)),
+                                        egui::Sense::click(),
+                                    );
+                                    let mini_close_r = egui::Rect::from_center_size(
+                                        egui::pos2(slide_rect.max.x - 1.5, slide_rect.min.y + 2.5),
+                                        egui::vec2(12.0, 12.0),
+                                    );
+                                    let mc_resp = ui.interact(
+                                        mini_close_r,
+                                        ui.id().with(("rail_tab_close", tid)),
+                                        egui::Sense::click(),
+                                    );
+                                    let r_ht = motion::snappy_hover_t(
+                                        ctx,
+                                        t_resp.id.with("rail_tab_h"),
+                                        t_resp.hovered() || mc_resp.hovered() || is_active,
+                                    );
+                                    let fill = if is_active {
+                                        p.accent_soft
+                                    } else {
+                                        lerp_color(p.surface, p.surface_hover, r_ht)
+                                    }
+                                    .gamma_multiply(rail_t);
+                                    let border = if is_active {
+                                        p.accent
+                                    } else {
+                                        lerp_color(p.border, p.accent.gamma_multiply(0.5), r_ht)
+                                    }
+                                    .gamma_multiply(rail_t);
+                                    paint_elevated_pill(
+                                        ui.painter(),
+                                        slide_rect,
+                                        7.0,
+                                        fill,
+                                        border,
+                                        if is_active { rail_t * 0.55 } else { 0.0 },
+                                    );
+                                    if is_active {
+                                        ui.painter().rect_stroke(
+                                            slide_rect,
+                                            7.0,
+                                            egui::Stroke::new(1.8_f32, p.accent.gamma_multiply(rail_t)),
+                                            egui::StrokeKind::Inside,
+                                        );
+                                        let bar_r = egui::Rect::from_center_size(
+                                            egui::pos2(rail_list_rect.min.x + 2.4, slide_rect.center().y),
+                                            egui::vec2(3.5, 18.0),
+                                        );
+                                        ui.painter().rect_filled(
+                                            bar_r,
+                                            1.75,
+                                            p.accent.gamma_multiply(rail_t),
+                                        );
+                                        draw_active_pointer_triangle(
+                                            ui.painter(),
+                                            egui::pos2(rail_list_rect.max.x - 0.8, slide_rect.center().y),
+                                            4.0,
+                                            p.accent.gamma_multiply(rail_t),
+                                        );
+                                    }
+
+                                    let is_real_loading = *t_loading
+                                        && !is_vane_url(t_url)
+                                        && !t_url.starts_with("chrome-extension://");
+                                    if is_real_loading {
+                                        ui.painter().circle_filled(
+                                            slide_rect.center(),
+                                            3.0,
+                                            p.accent.gamma_multiply(rail_t),
+                                        );
+                                    } else {
+                                        paint_real_favicon(
+                                            ui.painter(),
+                                            slide_rect.center(),
+                                            16.0,
+                                            t_url,
+                                            *t_private,
+                                            &self.favicon_textures,
+                                            &self.favicon_loader,
+                                            &mut self.favicon_requested,
+                                            p,
+                                        );
+                                    }
+
+                                    if is_active || t_resp.hovered() || mc_resp.hovered() {
+                                        ui.painter().circle_filled(
+                                            mini_close_r.center(),
+                                            5.6,
+                                            if mc_resp.hovered() {
+                                                p.close_hover
+                                            } else {
+                                                p.surface_elevated
+                                            },
+                                        );
+                                        ui.painter().circle_stroke(
+                                            mini_close_r.center(),
+                                            5.6,
+                                            egui::Stroke::new(0.9_f32, p.border),
+                                        );
+                                        draw_close_x(
+                                            ui.painter(),
+                                            mini_close_r.center(),
+                                            2.2,
+                                            if mc_resp.hovered() {
+                                                egui::Color32::WHITE
+                                            } else {
+                                                p.ink_muted
+                                            },
+                                        );
+                                    }
+                                    let t_resp = t_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                    if t_resp.hovered() && !mc_resp.hovered() {
+                                        self.hover_preview = Some(HoverPreview {
+                                            title: t_title.clone(),
+                                            subtitle: host_short(t_url),
+                                            anchor_y: slide_rect.min.y,
+                                            badge: if *t_private {
+                                                Some("Private")
+                                            } else if is_active {
+                                                Some("Current")
+                                            } else {
+                                                None
+                                            },
+                                            tab_id: Some(tid),
+                                            url: t_url.clone(),
+                                        });
+                                    }
+                                    if mc_resp
+                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                        .clicked()
+                                    {
+                                        rail_close = Some(tid);
+                                    } else if t_resp.secondary_clicked() {
+                                        let root_origin = ctx
+                                            .input(|i| i.viewport().inner_rect)
+                                            .map(|r| r.min)
+                                            .unwrap_or(egui::pos2(120.0, 80.0));
+                                        let pos = egui::pos2(
+                                            root_origin.x + 48.0,
+                                            root_origin.y + slide_rect.min.y.clamp(rail_list_rect.min.y, rail_list_rect.max.y - 26.0),
+                                        );
+                                        self.close_transient_overlays();
+                                        self.tab_action_menu = Some((tid, pos));
+                                        self.tab_action_opened_at = Some(Instant::now());
+                                        self.tab_action_was_focused = false;
+                                    } else if t_resp.clicked() && tid != focused_id {
                                         rail_switch = Some(tid);
                                     }
                                 }
+
+                                // Micro scroll track + bright accent tick marking where the active tab sits
+                                if pre_max_scroll > 1.0 && pre_content_h > 0.0 {
+                                    let track_x = rail_list_rect.max.x - 1.5;
+                                    let thumb_h = (list_h * (list_h / pre_content_h)).clamp(16.0, list_h);
+                                    let thumb_y = rail_list_rect.min.y
+                                        + (smooth_scroll / pre_max_scroll) * (list_h - thumb_h);
+                                    ui.painter().line_segment(
+                                        [
+                                            egui::pos2(track_x, thumb_y),
+                                            egui::pos2(track_x, thumb_y + thumb_h),
+                                        ],
+                                        egui::Stroke::new(2.0_f32, p.border.gamma_multiply(rail_t * 0.9)),
+                                    );
+                                    if let Some(aidx) = active_idx_opt {
+                                        let tick_frac = (aidx as f32 + 0.5) / total_tabs.max(1) as f32;
+                                        let tick_y = rail_list_rect.min.y + tick_frac * (list_h - 5.0);
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_min_size(
+                                                egui::pos2(track_x - 1.2, tick_y),
+                                                egui::vec2(2.8, 5.0),
+                                            ),
+                                            1.2,
+                                            p.accent.gamma_multiply(rail_t),
+                                        );
+                                    }
+                                }
+                            });
+
+                            // Sticky bottom Active Tab chip when scrolled above the active tab
+                            if active_vis == ActiveTabScrollPos::Below {
+                                ui.add_space(5.0);
+                                if let Some(aidx) = active_idx_opt {
+                                    if draw_sticky_rail_chip(self, ui, false, &rail_tabs[aidx]) {
+                                        self.force_scroll_to_active_rail = true;
+                                    }
+                                }
                             }
+                            ui.add_space(5.0);
 
                             // Quick '+' New Tab button directly below tabs in hover mode
                             let (plus_rect, plus_resp) = ui.allocate_exact_size(
@@ -6644,6 +7014,7 @@ impl eframe::App for VaneApp {
                             }
                         }
                     }
+                    self.last_scroll_focused_tab = focused_id;
                 });
         }
 
@@ -7978,16 +8349,89 @@ impl VaneApp {
         let mut remove_group_id: Option<u64> = None;
         let mut submit_group = false;
 
+        let active_banner_meta: Option<(String, String, bool)> = self
+            .state
+            .tabs
+            .iter()
+            .find(|t| t.id == focused_id)
+            .map(|t| (t.title.clone(), t.url.clone(), t.is_private));
+        let show_active_above = self.sidebar_active_scroll_pos == ActiveTabScrollPos::Above
+            && active_banner_meta.is_some();
+        let show_active_below = !show_active_above
+            && self.sidebar_active_scroll_pos == ActiveTabScrollPos::Below
+            && active_banner_meta.is_some();
+        let scroll_h = if show_active_above || show_active_below {
+            (middle_h - 32.0).max(40.0)
+        } else {
+            middle_h
+        };
+        let mut active_row_rect_seen: Option<egui::Rect> = None;
+        let mut scroll_clip_rect_seen: Option<egui::Rect> = None;
+        let should_scroll_to_active =
+            focused_id != self.last_scroll_focused_tab || self.force_scroll_to_active_sidebar;
+        let mut scrolled_active_this_frame = false;
+
         ui.allocate_ui_with_layout(
             egui::vec2(inner_w, middle_h),
             egui::Layout::top_down(egui::Align::LEFT),
             |ui| {
                 ui.set_max_height(middle_h);
+                if show_active_above {
+                    if let Some((ref at_title, ref at_url, at_priv)) = active_banner_meta {
+                        let (br, bresp) = ui.allocate_exact_size(egui::vec2(inner_w, 28.0), egui::Sense::click());
+                        let bh = motion::snappy_hover_t(ctx, egui::Id::new("sb_jump_above"), bresp.hovered());
+                        paint_elevated_pill(
+                            ui.painter(),
+                            br,
+                            9.0,
+                            lerp_color(p.accent_soft, p.surface_active, bh * 0.3),
+                            p.accent,
+                            0.35,
+                        );
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(egui::pos2(br.min.x + 3.5, br.center().y), egui::vec2(3.0, 15.0)),
+                            1.5,
+                            p.accent,
+                        );
+                        paint_real_favicon(
+                            ui.painter(),
+                            egui::pos2(br.min.x + 16.0, br.center().y),
+                            13.5,
+                            at_url,
+                            at_priv,
+                            &self.favicon_textures,
+                            &self.favicon_loader,
+                            &mut self.favicon_requested,
+                            p,
+                        );
+                        let mc = ((br.width() - 96.0) / 6.5).floor().max(5.0) as usize;
+                        ui.painter().text(
+                            egui::pos2(br.min.x + 28.0, br.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(at_title, mc),
+                            egui::FontId::proportional(11.6),
+                            p.ink,
+                        );
+                        ui.painter().text(
+                            egui::pos2(br.max.x - 22.0, br.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "Current",
+                            egui::FontId::proportional(9.8),
+                            p.accent,
+                        );
+                        draw_scroll_arrow(ui.painter(), egui::pos2(br.max.x - 11.0, br.center().y), true, p.accent);
+                        if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Jump to active tab above").clicked() {
+                            self.force_scroll_to_active_sidebar = true;
+                        }
+                        ui.add_space(4.0);
+                    }
+                }
                 egui::ScrollArea::vertical()
                     .id_salt("vane_sidebar_scroll")
-                    .max_height(middle_h)
+                    .max_height(scroll_h)
                     .auto_shrink([false, false])
                     .show(ui, |ui| {
+                scroll_clip_rect_seen = Some(ui.clip_rect());
                 ui.set_max_width(inner_w);
 
                 // Compact Folders header (always accessible via +)
@@ -8553,13 +8997,30 @@ impl VaneApp {
                                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                                     if focused_id == tid {
                                         ui.painter().rect_filled(left_r.shrink(2.5), 8.5, p.accent_soft);
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_center_size(egui::pos2(left_r.min.x + 3.0, left_r.center().y), egui::vec2(3.0, 18.0)),
+                                            1.5,
+                                            p.accent,
+                                        );
                                     } else if left_resp.hovered() {
                                         ui.painter().rect_filled(left_r.shrink(2.5), 8.5, p.surface_hover);
                                     }
                                     if focused_id == sec_id {
                                         ui.painter().rect_filled(right_r.shrink(2.5), 8.5, p.accent_soft);
+                                        ui.painter().rect_filled(
+                                            egui::Rect::from_center_size(egui::pos2(right_r.min.x + 3.0, right_r.center().y), egui::vec2(3.0, 18.0)),
+                                            1.5,
+                                            p.accent,
+                                        );
                                     } else if right_resp.hovered() {
                                         ui.painter().rect_filled(right_r.shrink(2.5), 8.5, p.surface_hover);
+                                    }
+                                    if focused_id == tid || focused_id == sec_id {
+                                        active_row_rect_seen = Some(pair_r);
+                                        if should_scroll_to_active {
+                                            ui.scroll_to_rect(pair_r, Some(egui::Align::Center));
+                                            scrolled_active_this_frame = true;
+                                        }
                                     }
                                     paint_real_favicon(
                                         ui.painter(),
@@ -8702,10 +9163,35 @@ impl VaneApp {
                             ui.painter(),
                             row_rect,
                             10.0,
-                            p.surface_active,
-                            p.border,
-                            0.35,
+                            lerp_color(p.surface_active, p.accent_soft, 0.48),
+                            lerp_color(p.border, p.accent, 0.58),
+                            0.45,
                         );
+                        ui.painter().rect_stroke(
+                            row_rect,
+                            10.0,
+                            egui::Stroke::new(1.25_f32, lerp_color(p.border, p.accent, 0.58)),
+                            egui::StrokeKind::Inside,
+                        );
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(
+                                egui::pos2(row_rect.min.x + 2.5, row_rect.center().y),
+                                egui::vec2(3.5, 18.0),
+                            ),
+                            1.75,
+                            p.accent,
+                        );
+                        draw_active_pointer_triangle(
+                            ui.painter(),
+                            egui::pos2(row_rect.min.x + 10.5, row_rect.center().y),
+                            3.6,
+                            p.accent,
+                        );
+                        active_row_rect_seen = Some(row_rect);
+                        if should_scroll_to_active {
+                            row_resp.scroll_to_me(Some(egui::Align::Center));
+                            scrolled_active_this_frame = true;
+                        }
                     } else if ht > 0.01 {
                         ui.painter().rect_filled(
                             row_rect,
@@ -8722,7 +9208,7 @@ impl VaneApp {
                     }
 
                     let alpha = if is_dragged { 0.42 } else { 1.0 };
-                    let mut text_x = row_rect.min.x + 11.0;
+                    let mut text_x = row_rect.min.x + if is_focused { 15.0 } else { 11.0 };
                     if *t_suspended {
                         ui.painter().text(
                             egui::pos2(text_x, row_rect.center().y),
@@ -9001,8 +9487,71 @@ impl VaneApp {
                     }
                 });
             });
+                if show_active_below {
+                    if let Some((ref at_title, ref at_url, at_priv)) = active_banner_meta {
+                        ui.add_space(4.0);
+                        let (br, bresp) = ui.allocate_exact_size(egui::vec2(inner_w, 28.0), egui::Sense::click());
+                        let bh = motion::snappy_hover_t(ctx, egui::Id::new("sb_jump_below"), bresp.hovered());
+                        paint_elevated_pill(
+                            ui.painter(),
+                            br,
+                            9.0,
+                            lerp_color(p.accent_soft, p.surface_active, bh * 0.3),
+                            p.accent,
+                            0.35,
+                        );
+                        ui.painter().rect_filled(
+                            egui::Rect::from_center_size(egui::pos2(br.min.x + 3.5, br.center().y), egui::vec2(3.0, 15.0)),
+                            1.5,
+                            p.accent,
+                        );
+                        paint_real_favicon(
+                            ui.painter(),
+                            egui::pos2(br.min.x + 16.0, br.center().y),
+                            13.5,
+                            at_url,
+                            at_priv,
+                            &self.favicon_textures,
+                            &self.favicon_loader,
+                            &mut self.favicon_requested,
+                            p,
+                        );
+                        let mc = ((br.width() - 96.0) / 6.5).floor().max(5.0) as usize;
+                        ui.painter().text(
+                            egui::pos2(br.min.x + 28.0, br.center().y),
+                            egui::Align2::LEFT_CENTER,
+                            truncate_chars(at_title, mc),
+                            egui::FontId::proportional(11.6),
+                            p.ink,
+                        );
+                        ui.painter().text(
+                            egui::pos2(br.max.x - 22.0, br.center().y),
+                            egui::Align2::RIGHT_CENTER,
+                            "Current",
+                            egui::FontId::proportional(9.8),
+                            p.accent,
+                        );
+                        draw_scroll_arrow(ui.painter(), egui::pos2(br.max.x - 11.0, br.center().y), false, p.accent);
+                        if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Jump to active tab below").clicked() {
+                            self.force_scroll_to_active_sidebar = true;
+                        }
+                    }
+                }
             },
         );
+        if scrolled_active_this_frame {
+            self.force_scroll_to_active_sidebar = false;
+        }
+        let next_scroll_pos = match (active_row_rect_seen, scroll_clip_rect_seen) {
+            (Some(r), Some(clip)) if r.max.y < clip.min.y + 4.0 => ActiveTabScrollPos::Above,
+            (Some(r), Some(clip)) if r.min.y > clip.max.y - 4.0 => ActiveTabScrollPos::Below,
+            _ => ActiveTabScrollPos::Visible,
+        };
+        if next_scroll_pos != self.sidebar_active_scroll_pos {
+            self.sidebar_active_scroll_pos = next_scroll_pos;
+            ctx.request_repaint();
+        }
+        self.last_scroll_focused_tab = focused_id;
 
         // Begin or update tab drag state for reorder / drag-to-split / drag-to-pin
         if let Some((tab_id, press_pos)) = drag_started {
@@ -14098,7 +14647,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.19 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.20 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -19878,4 +20427,35 @@ fn main() -> eframe::Result<()> {
             Ok(Box::new(app))
         }),
     )
+}
+
+#[cfg(test)]
+mod sidebar_scroll_tests {
+    use super::*;
+
+    #[test]
+    fn rail_scroll_centers_active_tab_and_clamps_bounds() {
+        assert_eq!(compute_rail_centered_scroll(0, 31.0, 12, 124.0), 0.0);
+        assert_eq!(compute_rail_centered_scroll(2, 31.0, 4, 200.0), 0.0);
+        let mid = compute_rail_centered_scroll(6, 31.0, 12, 124.0);
+        assert!((mid - 139.5).abs() < 0.01);
+        let end = compute_rail_centered_scroll(11, 31.0, 12, 124.0);
+        assert!((end - 248.0).abs() < 0.01);
+    }
+
+    #[test]
+    fn rail_active_visibility_classifies_above_visible_below() {
+        assert_eq!(
+            classify_rail_active_visibility(0, 26.0, 31.0, 100.0, 124.0),
+            ActiveTabScrollPos::Above
+        );
+        assert_eq!(
+            classify_rail_active_visibility(4, 26.0, 31.0, 100.0, 124.0),
+            ActiveTabScrollPos::Visible
+        );
+        assert_eq!(
+            classify_rail_active_visibility(9, 26.0, 31.0, 100.0, 124.0),
+            ActiveTabScrollPos::Below
+        );
+    }
 }
