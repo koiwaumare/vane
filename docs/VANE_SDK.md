@@ -2,6 +2,11 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.26` (`VaneSDK v0.5.0`)** resolves **Vane Veil `0x8007139F` framing crashes**, boosts engine & tab-switch performance, adds the **Homepage Glass, Opacity & Blur Studio**, unifies scrollbars/menus/notifications, adds real **Download Pause / Resume / Cancel**, and adds a release-mode performance benchmark suite:
+- Fixes **Vane Veil `HRESULT 0x8007139F`** via `should_enable_webview_extensions()` (never enabling extensions on private or internal WebViews) and wraps/clips `render_pane` error cards cleanly.
+- Eliminates per-`open_tab` extension filesystem I/O, caches `RuntimeProcessStats` / `VEngineStatus` across `build_internal_data_for()`, switches `sync_panes_smart()` to a two-pass show-first / hide-second transition, and throttles thumbnail captures to `15s`.
+- Adds **Homepage Glass, Opacity & Blur Studio** (animated split-line comparison canvas + 6 live sliders + presets), fixes `.nt-dropdown` readability floor (`>= 90%` opacity + blur), unifies floating `6px` rounded scrollbars across native egui & `vane://` pages, adds WebView2 `ICoreWebView2DownloadOperation` **Pause / Resume / Cancel**, upgrades top notice & Settings feedback banners to iOS/macOS style, and aligns popup/menu metrics (Acoustics `412px`, dynamic Extensions height, Context Menu `296px`).
+
 **`v1.6.25` (`VaneSDK v0.5.0`)** fixes **Vane Veil** Google/website loading, removes unnecessary spoofing, and eliminates false auto-recovery reloads & frame lag:
 - Stops `VaneEngine::open_tab` from calling `clear_all_browsing_data()` mid-navigation on shared `context_private` (clearing only when the last Veil tab closes) and removes conflicting `--proxy-server`/`--lang` WebView2 browser-arg overrides.
 - Removes `build_veil_spoof_js` and private-mode `Accept-Language`/Google rewrite spoofing across WebView2 and CEF OSR, removes the spoofing/region/proxy cards from the Veil homepage, and defaults **Vane Veil** search cleanly to **Google**.

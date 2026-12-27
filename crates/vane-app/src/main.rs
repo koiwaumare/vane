@@ -406,6 +406,9 @@ struct VaneApp {
     pip_tab_id: Option<u64>,
     pip_size: egui::Vec2,
     settings_feedback: Option<(String, Instant)>,
+    cached_proc_stats: (Instant, vane_engine::RuntimeProcessStats),
+    cached_vengine_status: Option<(VEngineBackend, vane_engine::VEngineStatus)>,
+    preview_split_ratio: f32,
     last_ai_panel_url: String,
     ai_island_hover_at: Option<Instant>,
     pending_lens_post_html: Option<String>,
@@ -950,6 +953,9 @@ impl VaneApp {
             pip_tab_id: None,
             pip_size: egui::vec2(416.0, 234.0),
             settings_feedback: None,
+            cached_proc_stats: (Instant::now() - Duration::from_secs(60), vane_engine::RuntimeProcessStats::default()),
+            cached_vengine_status: None,
+            preview_split_ratio: 0.50,
             last_ai_panel_url: GEMINI_URL.to_string(),
             ai_island_hover_at: None,
             pending_lens_post_html: None,
@@ -2182,6 +2188,7 @@ impl VaneApp {
         self.last_ram_poll = Instant::now();
         let stats = collect_runtime_process_stats();
         let total_child = stats.child_ram_mb.max(0.0);
+        self.cached_proc_stats = (Instant::now(), stats);
         let active_ids: Vec<(u64, f32)> = self
             .state
             .tabs
@@ -2596,12 +2603,20 @@ impl VaneApp {
         }
         let suspended_count = self.state.tabs.iter().filter(|t| t.suspended).count();
 
-        let proc_stats = collect_runtime_process_stats();
-        let ve_status = detect_vengine_status(
-            &self.app_root,
-            self.state.engine_backend,
-            &self.webview2_version,
-        );
+        let proc_stats = if self.cached_proc_stats.1.main_pid > 0 {
+            self.cached_proc_stats.1.clone()
+        } else {
+            collect_runtime_process_stats()
+        };
+        let ve_status = if let Some((b, ref cached)) = self.cached_vengine_status {
+            if b == self.state.engine_backend {
+                cached.clone()
+            } else {
+                detect_vengine_status(&self.app_root, self.state.engine_backend, &self.webview2_version)
+            }
+        } else {
+            detect_vengine_status(&self.app_root, self.state.engine_backend, &self.webview2_version)
+        };
         let news_items = self
             .news_items
             .iter()
@@ -2724,6 +2739,12 @@ impl VaneApp {
             },
             notes_json: serde_json::to_string(&self.notes_store).unwrap_or_default(),
             newtab_card_style: self.state.newtab_card_style.clone(),
+            nt_search_opacity: self.state.nt_search_opacity,
+            nt_search_blur: self.state.nt_search_blur,
+            nt_card_opacity: self.state.nt_card_opacity,
+            nt_card_blur: self.state.nt_card_blur,
+            nt_news_opacity: self.state.nt_news_opacity,
+            nt_news_blur: self.state.nt_news_blur,
             vengine_render_mode: self.state.vengine_render_mode.label().to_string(),
             native_tab_count: self.native_tab_count(),
             veil_search_engine_id: self.state.veil_search_engine.id().to_string(),
@@ -4618,6 +4639,34 @@ impl VaneApp {
                         self.persist();
                     }
                 }
+                EngineEvent::DownloadStateChanged {
+                    id,
+                    status,
+                    received_bytes,
+                    total_bytes,
+                } => {
+                    if let Some(item) = self.state.downloads.iter_mut().find(|d| d.id == id) {
+                        item.status = status;
+                        if received_bytes > 0 {
+                            item.received_bytes = received_bytes;
+                        }
+                        if total_bytes > 0 {
+                            item.total_bytes = total_bytes;
+                        }
+                        if matches!(
+                            status,
+                            DownloadStatus::Completed | DownloadStatus::Canceled | DownloadStatus::Failed
+                        ) {
+                            if received_bytes > 0 {
+                                item.size_bytes = received_bytes;
+                            }
+                            self.download_toast = Some((id, Instant::now()));
+                            self.refresh_open_internal_tabs();
+                            self.persist();
+                        }
+                    }
+                    ctx.request_repaint();
+                }
                 EngineEvent::DownloadCompleted { url, path, success } => {
                     let mut toast_id = None;
                     let found_idx = self
@@ -4625,14 +4674,14 @@ impl VaneApp {
                         .downloads
                         .iter()
                         .position(|d| {
-                            d.status == DownloadStatus::InProgress
+                            matches!(d.status, DownloadStatus::InProgress | DownloadStatus::Paused)
                                 && path.as_deref().is_some_and(|p| !p.is_empty() && d.path == p)
                         })
                         .or_else(|| {
                             self.state
                                 .downloads
                                 .iter()
-                                .position(|d| d.url == url && d.status == DownloadStatus::InProgress)
+                                .position(|d| d.url == url && matches!(d.status, DownloadStatus::InProgress | DownloadStatus::Paused))
                         });
                     if let Some(idx) = found_idx {
                         let item = &mut self.state.downloads[idx];
@@ -5819,7 +5868,8 @@ impl eframe::App for VaneApp {
         }
         self.audio_live_level = (self.audio_live_level * 0.92).max(0.0);
         if self.state.enable_tab_previews
-            && self.last_thumb_capture_at.elapsed() >= Duration::from_secs(6)
+            && self.last_thumb_capture_at.elapsed() >= Duration::from_secs(15)
+            && self.tab_focused_since.elapsed() >= Duration::from_secs(3)
             && is_vane_process_foreground()
             && !is_minimized
             && !self.top_bar_open
@@ -5829,6 +5879,7 @@ impl eframe::App for VaneApp {
             && self.tab_action_menu.is_none()
             && !self.acoustics_popover_open
             && self.context_menu.is_none()
+            && !self.tab_index(self.focused_tab_id()).is_some_and(|i| self.state.tabs[i].loading)
         {
             self.last_thumb_capture_at = Instant::now();
             let aid = self.focused_tab_id();
@@ -10624,7 +10675,7 @@ impl VaneApp {
                 close_pop = true;
             }
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(12)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(8)))
                 .show(pop_ctx, |ui| {
                     ui.spacing_mut().item_spacing.y = 2.0;
 
@@ -10643,7 +10694,7 @@ impl VaneApp {
                                     6.0,
                                     swatch_color(*accent, dark),
                                 );
-                                if *accent == self.state.accent {
+                                if *accent == self.state.accent && self.state.custom_accent_hex.is_empty() {
                                     ui.painter().circle_stroke(
                                         sr.center(),
                                         7.5,
@@ -10681,7 +10732,7 @@ impl VaneApp {
                             pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                         }
                         if ht > 0.01 {
-                            ui.painter().rect_filled(r, 6.0, p.surface_hover.gamma_multiply(ht));
+                            ui.painter().rect_filled(r, 8.0, p.surface_hover.gamma_multiply(ht));
                         }
                         let ic = egui::pos2(r.min.x + 15.0, r.center().y);
                         let col = lerp_color(p.ink_muted, p.accent, ht);
@@ -11234,6 +11285,7 @@ impl VaneApp {
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane History", dark, border_rgb);
+            theme::apply_unified_scroll_style(pop_ctx, p);
             let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
             if focused {
                 self.popover_was_focused = true;
@@ -11485,8 +11537,6 @@ impl VaneApp {
         let mut open_full = false;
         let mut open_folder = false;
         let mut clear_dl = false;
-        let mut open_file_path: Option<String> = None;
-        let mut reveal_file_path: Option<String> = None;
         let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
@@ -11496,6 +11546,12 @@ impl VaneApp {
         let in_grace = self
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
+
+        let mut open_file_path: Option<String> = None;
+        let mut reveal_file_path: Option<String> = None;
+        let mut pause_dl_id: Option<u64> = None;
+        let mut resume_dl_id: Option<u64> = None;
+        let mut cancel_dl_id: Option<u64> = None;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_downloads_popover");
         let builder = popups::make_popup_viewport_builder(
@@ -11507,6 +11563,7 @@ impl VaneApp {
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Downloads", dark, border_rgb);
+            theme::apply_unified_scroll_style(pop_ctx, p);
             let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
             if focused {
                 self.popover_was_focused = true;
@@ -11604,7 +11661,8 @@ impl VaneApp {
                                     );
                                     let status_col = match d.status {
                                         DownloadStatus::Completed => p.shield_green,
-                                        DownloadStatus::Failed => p.error,
+                                        DownloadStatus::Failed | DownloadStatus::Canceled => p.error,
+                                        DownloadStatus::Paused => p.warning,
                                         DownloadStatus::InProgress => p.accent,
                                     };
                                     draw_download_icon(
@@ -11615,11 +11673,11 @@ impl VaneApp {
                                     ui.painter().text(
                                         egui::pos2(r.min.x + 36.0, r.center().y - 7.5),
                                         egui::Align2::LEFT_CENTER,
-                                        truncate_chars(&d.filename, 26),
+                                        truncate_chars(&d.filename, 22),
                                         egui::FontId::proportional(12.0),
                                         p.ink,
                                     );
-                                    let sz = if d.status == DownloadStatus::InProgress && d.received_bytes > 0 {
+                                    let sz = if matches!(d.status, DownloadStatus::InProgress | DownloadStatus::Paused) && d.received_bytes > 0 {
                                         format_bytes(d.received_bytes)
                                     } else {
                                         format_bytes(d.size_bytes)
@@ -11634,19 +11692,48 @@ impl VaneApp {
                                             host_short(&d.url)
                                         )
                                     };
-                                    if d.status == DownloadStatus::InProgress {
+                                    if matches!(d.status, DownloadStatus::InProgress | DownloadStatus::Paused) {
                                         let tr = egui::Rect::from_min_size(egui::pos2(r.min.x + 36.0, r.max.y - 6.0), egui::vec2((r.width() - 102.0).max(50.0), 3.0));
                                         ui.painter().rect_filled(tr, 1.5, p.border);
                                         let frac = if d.total_bytes > 0 { (d.received_bytes as f32 / d.total_bytes as f32).clamp(0.08, 0.98) } else { 0.42 };
-                                        ui.painter().rect_filled(egui::Rect::from_min_size(tr.min, egui::vec2(tr.width() * frac, tr.height())), 1.5, p.accent);
+                                        ui.painter().rect_filled(egui::Rect::from_min_size(tr.min, egui::vec2(tr.width() * frac, tr.height())), 1.5, if d.status == DownloadStatus::Paused { p.warning } else { p.accent });
+                                        // Pause/Resume + Cancel quick icons on active/paused rows
+                                        let pr_btn = egui::Rect::from_center_size(egui::pos2(r.max.x - 42.0, r.center().y), egui::vec2(22.0, 22.0));
+                                        let pr_resp = ui.interact(pr_btn, ui.id().with(("dl_pop_pr", d.id)), egui::Sense::click());
+                                        if pr_resp.hovered() {
+                                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            ui.painter().rect_filled(pr_btn, 6.0, p.surface_active);
+                                        }
+                                        if d.status == DownloadStatus::Paused {
+                                            draw_play_icon(ui.painter(), pr_btn.center(), p.accent);
+                                            if pr_resp.on_hover_text("Resume download").clicked() {
+                                                resume_dl_id = Some(d.id);
+                                            }
+                                        } else {
+                                            draw_pause_icon(ui.painter(), pr_btn.center(), p.ink_muted);
+                                            if pr_resp.on_hover_text("Pause download").clicked() {
+                                                pause_dl_id = Some(d.id);
+                                            }
+                                        }
+                                        let cx_btn = egui::Rect::from_center_size(egui::pos2(r.max.x - 16.0, r.center().y), egui::vec2(22.0, 22.0));
+                                        let cx_resp = ui.interact(cx_btn, ui.id().with(("dl_pop_cx", d.id)), egui::Sense::click());
+                                        if cx_resp.hovered() {
+                                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            ui.painter().rect_filled(cx_btn, 6.0, p.error.gamma_multiply(0.16));
+                                        }
+                                        draw_close_x(ui.painter(), cx_btn.center(), 3.0, if cx_resp.hovered() { p.error } else { p.ink_muted });
+                                        if cx_resp.on_hover_text("Cancel download").clicked() {
+                                            cancel_dl_id = Some(d.id);
+                                        }
                                     }
                                     ui.painter().text(
                                         egui::pos2(r.min.x + 36.0, r.center().y + 7.5),
                                         egui::Align2::LEFT_CENTER,
-                                        truncate_chars(&sub, 34),
+                                        truncate_chars(&sub, 30),
                                         egui::FontId::proportional(11.0),
                                         p.ink_muted,
                                     );
+                                    if !matches!(d.status, DownloadStatus::InProgress | DownloadStatus::Paused) {
                                     if let Some(fr) = folder_resp {
                                         ui.painter().rect_filled(
                                             folder_r,
@@ -11673,6 +11760,7 @@ impl VaneApp {
                                         if fr.on_hover_text("Show in folder").clicked() {
                                             reveal_file_path = Some(d.path.clone());
                                         }
+                                    }
                                     }
                                     if is_done
                                         && resp
@@ -11706,6 +11794,30 @@ impl VaneApp {
                 });
         });
 
+        if let Some(id) = pause_dl_id {
+            if self.engine.pause_download(id) {
+                if let Some(d) = self.state.downloads.iter_mut().find(|x| x.id == id) {
+                    d.status = DownloadStatus::Paused;
+                }
+                self.persist();
+            }
+        }
+        if let Some(id) = resume_dl_id {
+            if self.engine.resume_download(id) {
+                if let Some(d) = self.state.downloads.iter_mut().find(|x| x.id == id) {
+                    d.status = DownloadStatus::InProgress;
+                }
+                self.persist();
+            }
+        }
+        if let Some(id) = cancel_dl_id {
+            let _ = self.engine.cancel_download(id);
+            if let Some(d) = self.state.downloads.iter_mut().find(|x| x.id == id) {
+                d.status = DownloadStatus::Canceled;
+            }
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
         if let Some(path) = open_file_path {
             open_downloaded_file(&path);
         }
@@ -11748,12 +11860,6 @@ impl VaneApp {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
             .unwrap_or(820.0);
-        let pop_w = 372.0_f32;
-        let pop_h = 444.0_f32;
-        let pop_x = (root_origin.x + if sidebar_visible { sidebar_w + 14.0 } else { 48.0 }).round();
-        let pop_y = (root_origin.y + root_h - pop_h - 46.0)
-            .max(root_origin.y + 32.0)
-            .round();
 
         let mut close_pop = false;
         let mut manage_in_tab = false;
@@ -11798,6 +11904,14 @@ impl VaneApp {
             .collect();
         ordered.sort_by(|a, b| b.1.cmp(&a.1));
         let active_count = self.extensions.iter().filter(|e| e.enabled).count();
+        let banner_h = (if !self.ext_progress_state.is_empty() { 48.0 } else { 0.0 })
+            + (if self.extensions_dirty { 38.0 } else { 0.0 });
+        let pop_w = 372.0_f32;
+        let pop_h = (156.0 + (ordered.len().clamp(1, 5) as f32) * 58.0 + banner_h).clamp(248.0, 444.0);
+        let pop_x = (root_origin.x + if sidebar_visible { sidebar_w + 14.0 } else { 48.0 }).round();
+        let pop_y = (root_origin.y + root_h - pop_h - 46.0)
+            .max(root_origin.y + 32.0)
+            .round();
 
         let vp_id = egui::ViewportId::from_hash_of("vane_plugins_popover");
         let builder = popups::make_popup_viewport_builder(
@@ -11809,6 +11923,7 @@ impl VaneApp {
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Extensions", dark, border_rgb);
+            theme::apply_unified_scroll_style(pop_ctx, p);
             let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
             if focused {
                 self.popover_was_focused = true;
@@ -12047,7 +12162,7 @@ impl VaneApp {
                                                 toggle_ext_id = Some(ext.id.clone());
                                             }
                                             let pin_lbl = if is_pinned { "Unpin" } else { "Pin" };
-                                            if widgets::vane_chip_button(ui, pop_ctx, pin_lbl, is_pinned, p).clicked() {
+                                            if widgets::vane_chip_button(ui, pop_ctx, pin_lbl, is_pinned && ext.enabled, p).clicked() {
                                                 pin_ext_id = Some(ext.id.clone());
                                             }
                                             if is_ubol && widgets::vane_chip_button(ui, pop_ctx, "Dash", false, p).clicked() {
@@ -12269,6 +12384,7 @@ impl VaneApp {
                 &self.state.custom_handle_hex,
                 self.state.window_surface_style,
             );
+            theme::apply_unified_scroll_style(win_ctx, p);
             win_ctx.style_mut(|st| {
                 st.spacing.item_spacing = egui::vec2(8.0, 6.0);
                 st.spacing.button_padding = egui::vec2(12.0, 5.0);
@@ -12325,24 +12441,7 @@ impl VaneApp {
                             },
                         );
 
-                        // Live Settings feedback pill (auto-fades after 4s)
-                        if let Some((ref msg, at)) = self.settings_feedback {
-                            if at.elapsed() < Duration::from_secs(4) {
-                                let pill_w = ((msg.chars().count() as f32) * 6.0 + 28.0).clamp(110.0, 260.0);
-                                let (fr, _) = ui.allocate_exact_size(egui::vec2(pill_w, 24.0), egui::Sense::hover());
-                                ui.painter().rect_filled(fr, 12.0, p.accent_soft);
-                                ui.painter().text(
-                                    fr.center(),
-                                    egui::Align2::CENTER_CENTER,
-                                    truncate_chars(&format!("✓ {msg}"), 38),
-                                    egui::FontId::proportional(11.0),
-                                    p.accent,
-                                );
-                                win_ctx.request_repaint_after(Duration::from_millis(250));
-                            }
-                        }
-
-                        // Draggable spacer
+                        // Draggable spacer (feedback toast now floats cleanly over the content pane)
                         let drag_w = (ui.available_width() - 134.0).max(16.0);
                         let (_, drag_r) =
                             ui.allocate_exact_size(egui::vec2(drag_w, 30.0), egui::Sense::drag());
@@ -12438,7 +12537,7 @@ impl VaneApp {
                             .fill(sf_card_bg)
                             .stroke(egui::Stroke::new(1.0_f32, sf_card_border))
                             .corner_radius(egui::CornerRadius::same(12))
-                            .inner_margin(egui::Margin::symmetric(16, 13))
+                            .inner_margin(egui::Margin::same(16))
                             .show(ui, |ui| {
                                 ui.set_width(ui.available_width());
                                 body(ui);
@@ -12488,19 +12587,21 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("On Startup").strong());
                                     ui.add_space(8.0);
-                                    ui.horizontal(|ui| {
-                                        for mode in [StartupMode::RestoreSession, StartupMode::NewTab] {
-                                            if ui
-                                                .selectable_label(
-                                                    self.state.startup_mode == mode,
-                                                    mode.label(),
-                                                )
-                                                .clicked()
-                                            {
-                                                set_startup = Some(mode);
-                                            }
-                                        }
-                                    });
+                                    let cur_st = if self.state.startup_mode == StartupMode::RestoreSession { 0 } else { 1 };
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_startup_mode"),
+                                        &["Restore previous tabs", "Open New Tab page"],
+                                        cur_st,
+                                        p,
+                                    ) {
+                                        set_startup = Some(if pick == 0 {
+                                            StartupMode::RestoreSession
+                                        } else {
+                                            StartupMode::NewTab
+                                        });
+                                    }
                                 });
                                 card(ui, &mut |ui| {
                                     ui.label(egui::RichText::new("New Tab Page").strong());
@@ -12528,21 +12629,25 @@ impl VaneApp {
                                     );
                                     ui.add_space(8.0);
                                     ui.horizontal(|ui| {
-                                        for mode in NewsFeedMode::ALL {
-                                            if ui
-                                                .selectable_label(
-                                                    self.state.news_feed_mode == mode,
-                                                    mode.label(),
-                                                )
-                                                .clicked()
-                                            {
-                                                self.state.news_feed_mode = mode;
-                                                if mode != NewsFeedMode::Off && self.news_items.is_empty() {
-                                                    self.news_fetcher.request_refresh();
-                                                }
-                                                self.refresh_open_internal_tabs();
-                                                self.persist();
+                                        let cur_nf = NewsFeedMode::ALL
+                                            .iter()
+                                            .position(|m| *m == self.state.news_feed_mode)
+                                            .unwrap_or(1);
+                                        if let Some(pick) = widgets::apple_segmented(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("seg_news_mode"),
+                                            &["Off", "Partial", "Full"],
+                                            cur_nf,
+                                            p,
+                                        ) {
+                                            let mode = NewsFeedMode::ALL[pick];
+                                            self.state.news_feed_mode = mode;
+                                            if mode != NewsFeedMode::Off && self.news_items.is_empty() {
+                                                self.news_fetcher.request_refresh();
                                             }
+                                            self.refresh_open_internal_tabs();
+                                            self.persist();
                                         }
                                         if widgets::vane_chip_button(ui, win_ctx, "Refresh", false, p).clicked() {
                                             self.news_fetcher.request_refresh();
@@ -12871,6 +12976,167 @@ impl VaneApp {
                                             _ => "off",
                                         }
                                         .to_string();
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    ui.label(egui::RichText::new("Homepage Glass, Opacity & Blur Studio").strong());
+                                    ui.label(
+                                        egui::RichText::new("Drag the vertical line to compare Solid Reference against your Live Glass settings.")
+                                            .size(12.0)
+                                            .color(p.ink_muted),
+                                    );
+                                    ui.add_space(10.0);
+
+                                    // Interactive animated comparison preview canvas
+                                    let pw = ui.available_width().max(260.0);
+                                    let ph = 176.0_f32;
+                                    let (pr, presp) = ui.allocate_exact_size(egui::vec2(pw, ph), egui::Sense::click_and_drag());
+                                    if presp.hovered() || presp.dragged() {
+                                        win_ctx.set_cursor_icon(egui::CursorIcon::ResizeHorizontal);
+                                    }
+                                    if presp.dragged() || presp.clicked() {
+                                        if let Some(pos) = presp.interact_pointer_pos() {
+                                            self.preview_split_ratio = ((pos.x - pr.min.x) / pr.width().max(1.0)).clamp(0.12, 0.88);
+                                        }
+                                    }
+                                    let t_anim = if self.state.reduce_motion {
+                                        0.0_f32
+                                    } else {
+                                        win_ctx.request_repaint_after(Duration::from_millis(50));
+                                        win_ctx.input(|i| i.time as f32)
+                                    };
+                                    let painter = ui.painter_at(pr);
+                                    painter.rect_filled(pr, 12.0, egui::Color32::from_rgb(0x1E, 0x29, 0x3B));
+                                    // Scenic animated backdrop strips (sky -> horizon -> warm dusk)
+                                    let bands = [
+                                        (0.0_f32, 0.42_f32, egui::Color32::from_rgb(0x2F, 0x4E, 0x7A)),
+                                        (0.42, 0.72, egui::Color32::from_rgb(0x88, 0x7B, 0x9E)),
+                                        (0.72, 1.0, egui::Color32::from_rgb(0xD9, 0x8F, 0x5E)),
+                                    ];
+                                    for (y0, y1, col) in bands {
+                                        painter.rect_filled(
+                                            egui::Rect::from_min_max(
+                                                egui::pos2(pr.min.x, pr.min.y + ph * y0),
+                                                egui::pos2(pr.max.x, pr.min.y + ph * y1),
+                                            ),
+                                            0.0,
+                                            col,
+                                        );
+                                    }
+                                    // Drifting luminous bokeh circles so blur differences are unmistakably clear
+                                    for (i, (bx, by, br, col)) in [
+                                        (0.18_f32, 0.34_f32, 34.0_f32, egui::Color32::from_rgba_unmultiplied(0xFF, 0xE2, 0xB8, 72)),
+                                        (0.55, 0.62, 42.0, egui::Color32::from_rgba_unmultiplied(0x60, 0xA5, 0xFA, 66)),
+                                        (0.80, 0.28, 30.0, egui::Color32::from_rgba_unmultiplied(0xF9, 0xA8, 0xD4, 70)),
+                                    ].iter().enumerate() {
+                                        let dx = (t_anim * 0.5 + i as f32 * 2.1).sin() * 14.0;
+                                        let dy = (t_anim * 0.35 + i as f32 * 1.4).cos() * 8.0;
+                                        painter.circle_filled(
+                                            egui::pos2(pr.min.x + pw * bx + dx, pr.min.y + ph * by + dy),
+                                            *br,
+                                            *col,
+                                        );
+                                    }
+                                    // Draw miniature Favorites circles behind dropdown so readability bleed-through is obvious
+                                    let split_x = pr.min.x + pw * self.preview_split_ratio;
+                                    let draw_mini_ui = |cp: &egui::Painter, s_a: u8, c_a: u8, n_a: u8, s_blur: u8, is_live: bool| {
+                                        let base = if dark { (0x1C, 0x1C, 0x22) } else { (0xFF, 0xFF, 0xFF) };
+                                        let txt = if dark { egui::Color32::from_rgb(0xF5, 0xF5, 0xF7) } else { egui::Color32::from_rgb(0x1D, 0x1D, 0x1F) };
+                                        let sub_txt = if dark { egui::Color32::from_rgb(0xA4, 0xAD, 0xC0) } else { egui::Color32::from_rgb(0x4E, 0x56, 0x66) };
+                                        let sb = egui::Rect::from_center_size(egui::pos2(pr.center().x, pr.min.y + 34.0), egui::vec2((pw - 72.0).max(160.0), 28.0));
+                                        let dd = egui::Rect::from_min_size(egui::pos2(sb.min.x, sb.max.y + 6.0), egui::vec2(sb.width(), 52.0));
+                                        let card_r = egui::Rect::from_min_size(egui::pos2(sb.min.x, dd.max.y + 8.0), egui::vec2((sb.width() - 8.0) * 0.56, 44.0));
+                                        let news_r = egui::Rect::from_min_size(egui::pos2(card_r.max.x + 8.0, dd.max.y + 8.0), egui::vec2((sb.width() - 8.0) * 0.44, 44.0));
+                                        // Mini fav dots peeking beneath dropdown
+                                        for fx in [0.22_f32, 0.36, 0.50, 0.64] {
+                                            cp.circle_filled(egui::pos2(pr.min.x + pw * fx, dd.min.y + 20.0), 11.0, egui::Color32::from_rgba_unmultiplied(0xEF, 0x44, 0x44, 150));
+                                        }
+                                        let sa_byte = ((s_a as f32 / 100.0) * 255.0).round() as u8;
+                                        let dd_a = s_a.max(90);
+                                        let da_byte = ((dd_a as f32 / 100.0) * 255.0).round() as u8;
+                                        let ca_byte = ((c_a as f32 / 100.0) * 255.0).round() as u8;
+                                        let na_byte = ((n_a as f32 / 100.0) * 255.0).round() as u8;
+                                        cp.rect_filled(sb, 14.0, egui::Color32::from_rgba_unmultiplied(base.0, base.1, base.2, sa_byte));
+                                        cp.text(egui::pos2(sb.min.x + 14.0, sb.center().y), egui::Align2::LEFT_CENTER, "Search or enter website", egui::FontId::proportional(11.0), sub_txt);
+                                        cp.circle_filled(egui::pos2(sb.max.x - 14.0, sb.center().y), 9.0, p.accent);
+                                        cp.rect_filled(dd, 10.0, egui::Color32::from_rgba_unmultiplied(base.0, base.1, base.2, da_byte));
+                                        cp.text(egui::pos2(dd.min.x + 12.0, dd.min.y + 15.0), egui::Align2::LEFT_CENTER, "YouTube · youtube.com", egui::FontId::proportional(11.0), txt);
+                                        cp.text(egui::pos2(dd.min.x + 12.0, dd.min.y + 35.0), egui::Align2::LEFT_CENTER, "Google · google.com", egui::FontId::proportional(11.0), sub_txt);
+                                        cp.rect_filled(card_r, 10.0, egui::Color32::from_rgba_unmultiplied(base.0, base.1, base.2, ca_byte));
+                                        cp.text(egui::pos2(card_r.min.x + 10.0, card_r.center().y), egui::Align2::LEFT_CENTER, "Privacy Report", egui::FontId::proportional(11.0), txt);
+                                        cp.rect_filled(news_r, 10.0, egui::Color32::from_rgba_unmultiplied(base.0, base.1, base.2, na_byte));
+                                        cp.text(egui::pos2(news_r.min.x + 10.0, news_r.center().y), egui::Align2::LEFT_CENTER, "Media Insights", egui::FontId::proportional(11.0), txt);
+                                        if is_live && s_blur > 0 {
+                                            cp.rect_stroke(dd, 10.0, egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(0xFF, 0xFF, 0xFF, 90)), egui::StrokeKind::Inside);
+                                        }
+                                    };
+                                    let left_clip = egui::Rect::from_min_max(pr.min, egui::pos2(split_x, pr.max.y));
+                                    let right_clip = egui::Rect::from_min_max(egui::pos2(split_x, pr.min.y), pr.max);
+                                    draw_mini_ui(&ui.painter_at(left_clip), 100, 100, 100, 0, false);
+                                    draw_mini_ui(&ui.painter_at(right_clip), self.state.nt_search_opacity, self.state.nt_card_opacity, self.state.nt_news_opacity, self.state.nt_search_blur, true);
+                                    // Comparison divider line + handle + labels
+                                    painter.line_segment(
+                                        [egui::pos2(split_x, pr.min.y), egui::pos2(split_x, pr.max.y)],
+                                        egui::Stroke::new(2.0_f32, egui::Color32::WHITE),
+                                    );
+                                    painter.circle_filled(egui::pos2(split_x, pr.center().y), 10.0, egui::Color32::WHITE);
+                                    painter.circle_stroke(egui::pos2(split_x, pr.center().y), 10.0, egui::Stroke::new(1.5_f32, p.accent));
+                                    painter.text(egui::pos2(pr.min.x + 10.0, pr.max.y - 11.0), egui::Align2::LEFT_CENTER, "Solid 100%", egui::FontId::proportional(11.0), egui::Color32::WHITE);
+                                    painter.text(egui::pos2(pr.max.x - 10.0, pr.max.y - 11.0), egui::Align2::RIGHT_CENTER, format!("Live Glass · {}px blur", self.state.nt_search_blur), egui::FontId::proportional(11.0), egui::Color32::WHITE);
+                                    painter.rect_stroke(pr, 12.0, egui::Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+
+                                    ui.add_space(12.0);
+                                    let mut glass_changed = false;
+                                    let slider_w = (ui.available_width() * 0.46).max(120.0);
+                                    let draw_glass_pair = |ui: &mut egui::Ui, label: &str, id_key: &str, op: &mut u8, op_min: f32, blur: &mut u8, chg: &mut bool| {
+                                        ui.label(egui::RichText::new(label).size(12.0).strong().color(p.ink));
+                                        ui.add_space(4.0);
+                                        ui.horizontal(|ui| {
+                                            ui.vertical(|ui| {
+                                                ui.label(egui::RichText::new(format!("Opacity: {}%", *op)).size(11.0).color(p.ink_muted));
+                                                let mut v = *op as f32;
+                                                if widgets::apple_slider(ui, win_ctx, egui::Id::new((id_key, "op")), &mut v, op_min..=100.0, slider_w, p) {
+                                                    *op = v.round().clamp(op_min, 100.0) as u8;
+                                                    *chg = true;
+                                                }
+                                            });
+                                            ui.add_space(16.0);
+                                            ui.vertical(|ui| {
+                                                ui.label(egui::RichText::new(format!("Blur: {} px", *blur)).size(11.0).color(p.ink_muted));
+                                                let mut b = *blur as f32;
+                                                if widgets::apple_slider(ui, win_ctx, egui::Id::new((id_key, "bl")), &mut b, 0.0..=40.0, slider_w, p) {
+                                                    *blur = b.round().clamp(0.0, 40.0) as u8;
+                                                    *chg = true;
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                    };
+                                    draw_glass_pair(ui, "Search Bar & Suggestions", "nt_gl_search", &mut self.state.nt_search_opacity, 50.0, &mut self.state.nt_search_blur, &mut glass_changed);
+                                    draw_glass_pair(ui, "Homepage Cards & Privacy Report", "nt_gl_card", &mut self.state.nt_card_opacity, 35.0, &mut self.state.nt_card_blur, &mut glass_changed);
+                                    draw_glass_pair(ui, "Media Insights & News Cards", "nt_gl_news", &mut self.state.nt_news_opacity, 35.0, &mut self.state.nt_news_blur, &mut glass_changed);
+                                    ui.horizontal_wrapped(|ui| {
+                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                        for (lbl, vals) in [
+                                            ("Crisp Readable", (94u8, 24u8, 86u8, 20u8, 90u8, 18u8)),
+                                            ("Balanced Glass", (90, 24, 78, 24, 82, 20)),
+                                            ("Airy Frosted", (82, 30, 62, 28, 68, 24)),
+                                            ("Reset", (94, 24, 84, 20, 88, 18)),
+                                        ] {
+                                            if widgets::vane_chip_button(ui, win_ctx, lbl, false, p).clicked() {
+                                                self.state.nt_search_opacity = vals.0;
+                                                self.state.nt_search_blur = vals.1;
+                                                self.state.nt_card_opacity = vals.2;
+                                                self.state.nt_card_blur = vals.3;
+                                                self.state.nt_news_opacity = vals.4;
+                                                self.state.nt_news_blur = vals.5;
+                                                glass_changed = true;
+                                            }
+                                        }
+                                    });
+                                    if glass_changed {
                                         self.refresh_open_internal_tabs();
                                         self.persist();
                                     }
@@ -14521,7 +14787,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.25 · Made by koiwaumare",
+                                            "Version 1.6.26 · Made by koiwaumare",
                                             egui::FontId::proportional(11.0),
                                             p.accent,
                                         );
@@ -14562,7 +14828,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.25 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.26 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -14611,6 +14877,112 @@ impl VaneApp {
                             }
                         });
                     });
+
+                    // Floating macOS/iOS Settings feedback toast anchored top-center over content pane
+                    let mut clear_feedback = false;
+                    if let Some((fb_msg, fb_at)) = self.settings_feedback.clone() {
+                        let age = fb_at.elapsed().as_secs_f32();
+                        const SHOW_SECS: f32 = 4.5;
+                        const FADE_START: f32 = 3.9;
+                        if age >= SHOW_SECS {
+                            clear_feedback = true;
+                        } else {
+                            let alpha = if age > FADE_START {
+                                ((SHOW_SECS - age) / (SHOW_SECS - FADE_START)).clamp(0.0, 1.0)
+                            } else {
+                                (age / 0.14).clamp(0.0, 1.0)
+                            };
+                            let slide_y = (1.0 - (age / 0.18).clamp(0.0, 1.0)) * -10.0;
+                            let content_rect = ui.max_rect();
+                            let max_toast_w = (content_rect.width() - 48.0).clamp(240.0, 440.0);
+                            let font = egui::FontId::proportional(12.5);
+                            let galley = ui.painter().layout(
+                                fb_msg.clone(),
+                                font.clone(),
+                                p.ink.gamma_multiply(alpha),
+                                max_toast_w - 78.0,
+                            );
+                            let tw = (galley.size().x + 78.0).clamp(210.0, max_toast_w);
+                            let th = (galley.size().y + 20.0).max(40.0);
+                            let anchor = egui::pos2(
+                                (content_rect.center().x - tw * 0.5).round(),
+                                (content_rect.min.y + 12.0 + slide_y).round(),
+                            );
+                            let trect = egui::Rect::from_min_size(anchor, egui::vec2(tw, th));
+                            let layer = egui::LayerId::new(
+                                egui::Order::Foreground,
+                                egui::Id::new("settings_feedback_toast"),
+                            );
+                            let painter = win_ctx.layer_painter(layer);
+                            let bg = if dark {
+                                p.surface_elevated
+                            } else {
+                                p.canvas
+                            }
+                            .gamma_multiply(alpha);
+                            let border = p.border.gamma_multiply(alpha);
+                            let shadow = egui::Color32::from_black_alpha((if dark { 76.0 } else { 24.0 } * alpha) as u8);
+                            painter.rect_filled(trect.translate(egui::vec2(0.0, 4.0)), 12.0, shadow);
+                            painter.rect_filled(trect, 12.0, bg);
+                            painter.rect_stroke(trect, 12.0, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+
+                            // Drawn vector checkmark badge (no missing-glyph box)
+                            let badge_c = egui::pos2(trect.min.x + 22.0, trect.center().y);
+                            let ok_col = egui::Color32::from_rgb(0x22, 0xA0, 0x5B).gamma_multiply(alpha);
+                            painter.circle_filled(badge_c, 11.0, ok_col.gamma_multiply(0.18));
+                            let ck = [
+                                badge_c + egui::vec2(-4.6, 0.2),
+                                badge_c + egui::vec2(-1.4, 3.6),
+                                badge_c + egui::vec2(4.8, -3.2),
+                            ];
+                            painter.line_segment([ck[0], ck[1]], egui::Stroke::new(1.8_f32, ok_col));
+                            painter.line_segment([ck[1], ck[2]], egui::Stroke::new(1.8_f32, ok_col));
+
+                            painter.galley(
+                                egui::pos2(trect.min.x + 42.0, trect.center().y - galley.size().y * 0.5),
+                                galley,
+                                p.ink.gamma_multiply(alpha),
+                            );
+
+                            let x_rect = egui::Rect::from_center_size(
+                                egui::pos2(trect.max.x - 18.0, trect.center().y),
+                                egui::vec2(22.0, 22.0),
+                            );
+                            let x_resp = ui.interact(
+                                x_rect,
+                                egui::Id::new("settings_fb_close"),
+                                egui::Sense::click(),
+                            );
+                            if x_resp.hovered() {
+                                painter.circle_filled(
+                                    x_rect.center(),
+                                    10.0,
+                                    p.surface_hover.gamma_multiply(alpha),
+                                );
+                                win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            draw_close_x(
+                                &painter,
+                                x_rect.center(),
+                                4.0,
+                                p.ink_muted.gamma_multiply(alpha),
+                            );
+                            if x_resp.clicked() {
+                                clear_feedback = true;
+                            }
+                            // Subtle bottom timeout progress hairline
+                            let remain = (1.0 - age / SHOW_SECS).clamp(0.0, 1.0);
+                            let bar = egui::Rect::from_min_size(
+                                egui::pos2(trect.min.x + 12.0, trect.max.y - 3.5),
+                                egui::vec2((trect.width() - 24.0) * remain, 2.0),
+                            );
+                            painter.rect_filled(bar, 1.0, ok_col.gamma_multiply(0.75));
+                            win_ctx.request_repaint_after(Duration::from_millis(33));
+                        }
+                    }
+                    if clear_feedback {
+                        self.settings_feedback = None;
+                    }
                 });
         });
 
@@ -16048,8 +16420,10 @@ impl VaneApp {
             return;
         };
         if let Some(error_msg) = self.state.tabs[idx].error.clone() {
+            ui.painter().rect_filled(egui_rect, 0.0, p.canvas);
             let builder = egui::UiBuilder::new().max_rect(egui_rect);
             ui.scope_builder(builder, |ui| {
+                ui.set_clip_rect(egui_rect);
                 egui::Frame::new()
                     .fill(p.canvas)
                     .inner_margin(egui::Margin::same(28))
@@ -16061,7 +16435,18 @@ impl VaneApp {
                                 .color(p.ink),
                         );
                         ui.add_space(8.0);
-                        ui.label(egui::RichText::new(error_msg).color(p.error));
+                        egui::ScrollArea::vertical()
+                            .max_height((egui_rect.height() - 140.0).max(60.0))
+                            .show(ui, |ui| {
+                                ui.add(
+                                    egui::Label::new(
+                                        egui::RichText::new(error_msg)
+                                            .size(12.0)
+                                            .color(p.error),
+                                    )
+                                    .wrap(),
+                                );
+                            });
                         ui.add_space(16.0);
                         let btn_ctx = ui.ctx().clone();
                         ui.horizontal(|ui| {
@@ -16445,13 +16830,13 @@ impl VaneApp {
             actions.push(Some(("print", "Print...".to_string(), "Ctrl+P")));
             actions.push(Some(("view_source", "View page source".to_string(), "Ctrl+U")));
         }
-        actions.push(Some(("inspect", "Inspect (vEngine DevTools)".to_string(), "F12")));
+        actions.push(Some(("inspect", "Inspect Element".to_string(), "F12")));
 
         let mut height = 16.0_f32;
         for a in &actions {
             height += if a.is_some() { 30.0 } else { 11.0 };
         }
-        let pop_w = 276.0_f32;
+        let pop_w = 296.0_f32;
         let pop_h = height.round();
         let root_rect = ctx
             .input(|i| i.viewport().inner_rect)
@@ -17726,10 +18111,13 @@ impl VaneApp {
             .state
             .downloads
             .iter()
-            .filter(|d| d.status == DownloadStatus::InProgress)
+            .filter(|d| matches!(d.status, DownloadStatus::InProgress | DownloadStatus::Paused))
             .cloned()
             .collect();
-        let active_count = rows.len();
+        let active_count = rows
+            .iter()
+            .filter(|d| d.status == DownloadStatus::InProgress)
+            .count();
         let mut toast_changed_at = Instant::now();
         if let Some((tid, changed_at)) = self.download_toast {
             toast_changed_at = changed_at;
@@ -17745,8 +18133,8 @@ impl VaneApp {
         let extra_more = rows.len().saturating_sub(3);
         rows.truncate(3);
 
-        let card_w = 342.0_f32;
-        let row_h = 46.0_f32;
+        let card_w = 368.0_f32;
+        let row_h = 54.0_f32;
         let hdr_h = 30.0_f32;
         let foot_h = if extra_more > 0 { 22.0 } else { 8.0 };
         let card_h = hdr_h + (rows.len() as f32) * row_h + foot_h;
@@ -17761,7 +18149,6 @@ impl VaneApp {
         let pop_x = (root_origin.x + vp_rect.max.x - card_w - 14.0).round();
         let pop_y = (root_origin.y + vp_rect.max.y - card_h - 14.0 + (1.0 - enter_t) * 10.0).round();
         let dark = self.dark_mode();
-        // Calm neutral hairline border (macOS/Safari aesthetic — never loud green/blue neon frame)
         let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
 
         let mut hovered_toast = false;
@@ -17769,6 +18156,9 @@ impl VaneApp {
         let mut open_history = false;
         let mut open_path: Option<String> = None;
         let mut reveal_path: Option<String> = None;
+        let mut pause_dl_id: Option<u64> = None;
+        let mut resume_dl_id: Option<u64> = None;
+        let mut cancel_dl_id: Option<u64> = None;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_download_toast");
         let builder = popups::make_popup_viewport_builder(
@@ -17844,17 +18234,24 @@ impl VaneApp {
                         let ic_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 15.0, r.center().y), egui::vec2(28.0, 28.0));
                         let ic_col = match entry.status {
                             DownloadStatus::Completed => p.shield_green,
-                            DownloadStatus::Failed => p.error,
+                            DownloadStatus::Failed | DownloadStatus::Canceled => p.error,
+                            DownloadStatus::Paused => p.warning,
                             DownloadStatus::InProgress => p.accent,
                         };
                         ui.painter().rect_filled(ic_r, 8.0, ic_col.gamma_multiply(0.12));
                         draw_download_icon(ui.painter(), ic_r.center(), ic_col);
 
                         let text_left = r.min.x + 38.0;
-                        let right_pad = if entry.status == DownloadStatus::Completed && !entry.path.is_empty() { 76.0 } else { 8.0 };
+                        let right_pad = if matches!(entry.status, DownloadStatus::InProgress | DownloadStatus::Paused) {
+                            64.0
+                        } else if entry.status == DownloadStatus::Completed && !entry.path.is_empty() {
+                            76.0
+                        } else {
+                            8.0
+                        };
                         let max_c = ((r.width() - 38.0 - right_pad) / 6.3).floor().max(12.0) as usize;
                         ui.painter().text(
-                            egui::pos2(text_left, r.min.y + 13.0),
+                            egui::pos2(text_left, r.min.y + 14.0),
                             egui::Align2::LEFT_CENTER,
                             truncate_chars(&entry.filename, max_c),
                             egui::FontId::proportional(12.0),
@@ -17871,6 +18268,11 @@ impl VaneApp {
                                     "Starting...".to_string()
                                 }
                             }
+                            DownloadStatus::Paused => {
+                                let rx = format_bytes(entry.received_bytes);
+                                if !rx.is_empty() { format!("Paused · {rx}") } else { "Paused".to_string() }
+                            }
+                            DownloadStatus::Canceled => "Canceled".to_string(),
                             DownloadStatus::Failed => "Failed".to_string(),
                             DownloadStatus::Completed => {
                                 let sz = format_bytes(entry.size_bytes);
@@ -17878,29 +18280,66 @@ impl VaneApp {
                             }
                         };
                         ui.painter().text(
-                            egui::pos2(text_left, r.min.y + 27.5),
+                            egui::pos2(text_left, r.min.y + 29.0),
                             egui::Align2::LEFT_CENTER,
                             sub,
                             egui::FontId::proportional(11.0),
                             p.ink_muted,
                         );
 
-                        if entry.status == DownloadStatus::InProgress {
+                        if matches!(entry.status, DownloadStatus::InProgress | DownloadStatus::Paused) {
                             let tr = egui::Rect::from_min_size(
-                                egui::pos2(text_left, r.max.y - 5.0),
-                                egui::vec2((r.width() - 44.0).max(50.0), 2.8),
+                                egui::pos2(text_left, r.max.y - 6.0),
+                                egui::vec2((r.width() - 38.0 - 64.0).max(50.0), 3.0),
                             );
                             ui.painter().rect_filled(tr, 1.5, p.border);
                             let frac = if entry.total_bytes > 0 {
                                 (entry.received_bytes as f32 / entry.total_bytes as f32).clamp(0.08, 0.98)
+                            } else if entry.status == DownloadStatus::Paused {
+                                0.35
                             } else {
                                 0.35 + ((pop_ctx.input(|i| i.time) as f32 * 0.7).sin().abs() * 0.35)
                             };
                             ui.painter().rect_filled(
-                                egui::Rect::from_min_size(tr.min, egui::vec2(tr.width() * frac, 2.8)),
+                                egui::Rect::from_min_size(tr.min, egui::vec2(tr.width() * frac, 3.0)),
                                 1.5,
-                                p.accent,
+                                if entry.status == DownloadStatus::Paused { p.warning } else { p.accent },
                             );
+
+                            let pr_r = egui::Rect::from_center_size(
+                                egui::pos2(r.max.x - 40.0, r.center().y - 2.0),
+                                egui::vec2(24.0, 24.0),
+                            );
+                            let pr_resp = ui.interact(pr_r, ui.id().with(("dl_t_pr", entry.id)), egui::Sense::click());
+                            if pr_resp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                ui.painter().rect_filled(pr_r, 8.0, p.surface_hover);
+                            }
+                            if entry.status == DownloadStatus::Paused {
+                                draw_play_icon(ui.painter(), pr_r.center(), p.accent);
+                                if pr_resp.on_hover_text("Resume download").clicked() {
+                                    resume_dl_id = Some(entry.id);
+                                }
+                            } else {
+                                draw_pause_icon(ui.painter(), pr_r.center(), if pr_resp.hovered() { p.ink } else { p.ink_muted });
+                                if pr_resp.on_hover_text("Pause download").clicked() {
+                                    pause_dl_id = Some(entry.id);
+                                }
+                            }
+
+                            let cx_r = egui::Rect::from_center_size(
+                                egui::pos2(r.max.x - 14.0, r.center().y - 2.0),
+                                egui::vec2(24.0, 24.0),
+                            );
+                            let cx_resp = ui.interact(cx_r, ui.id().with(("dl_t_cx", entry.id)), egui::Sense::click());
+                            if cx_resp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                ui.painter().rect_filled(cx_r, 8.0, p.error.gamma_multiply(0.16));
+                            }
+                            draw_close_x(ui.painter(), cx_r.center(), 3.0, if cx_resp.hovered() { p.error } else { p.ink_muted });
+                            if cx_resp.on_hover_text("Cancel download").clicked() {
+                                cancel_dl_id = Some(entry.id);
+                            }
                         } else if entry.status == DownloadStatus::Completed && !entry.path.is_empty() {
                             let open_r = egui::Rect::from_center_size(
                                 egui::pos2(r.max.x - 52.0, r.center().y),
@@ -17938,7 +18377,28 @@ impl VaneApp {
                 });
         });
 
-        if open_history {
+        if let Some(id) = pause_dl_id {
+            if self.engine.pause_download(id) {
+                if let Some(d) = self.state.downloads.iter_mut().find(|x| x.id == id) {
+                    d.status = DownloadStatus::Paused;
+                }
+                self.persist();
+            }
+        } else if let Some(id) = resume_dl_id {
+            if self.engine.resume_download(id) {
+                if let Some(d) = self.state.downloads.iter_mut().find(|x| x.id == id) {
+                    d.status = DownloadStatus::InProgress;
+                }
+                self.persist();
+            }
+        } else if let Some(id) = cancel_dl_id {
+            let _ = self.engine.cancel_download(id);
+            if let Some(d) = self.state.downloads.iter_mut().find(|x| x.id == id) {
+                d.status = DownloadStatus::Canceled;
+            }
+            self.refresh_open_internal_tabs();
+            self.persist();
+        } else if open_history {
             self.download_toast = None;
             self.open_or_focus_internal_tab("vane://downloads", frame);
         } else if let Some(path) = open_path {
@@ -18068,22 +18528,22 @@ impl VaneApp {
             .map(|r| r.min)
             .unwrap_or(egui::pos2(120.0, 80.0));
         let vp_rect = self.last_viewport_logical_rect;
-        let is_long = msg.chars().count() > 46;
+        let is_long = msg.chars().count() > 52;
         let expanded = is_long && self.notice_expanded;
-        let est_w = if expanded {
-            372.0_f32
+        let est_w = 372.0_f32;
+        let lines = ((msg.chars().count() as f32 / 44.0).ceil() as f32).clamp(1.0, if expanded { 5.0 } else { 2.0 });
+        let pop_h = (42.0 + lines * 16.0).round();
+        let enter_t = motion::spring_t(ctx, egui::Id::new("notice_enter_anim"), true, 0.22);
+        let timeout = if is_err {
+            Duration::from_secs(6)
         } else {
-            ((msg.chars().count() as f32) * 6.8 + 86.0)
-                .clamp(240.0, 392.0)
-                .round()
+            Duration::from_millis(4500)
         };
-        let extra_lines = if expanded { ((msg.chars().count() as f32 / 46.0).ceil() as f32).clamp(2.0, 5.0) } else { 1.0 };
-        let pop_h = if expanded { (28.0 + extra_lines * 16.0).round() } else { 42.0_f32 };
-        let enter_t = motion::spring_t(ctx, egui::Id::new("notice_enter_anim"), true, 0.20);
-        let pop_x = (root_origin.x + vp_rect.max.x - est_w - 14.0).round();
-        let pop_y = (root_origin.y + vp_rect.min.y + 12.0 - (1.0 - enter_t) * 10.0).round();
+        let elapsed_frac = (shown_at.elapsed().as_secs_f32() / timeout.as_secs_f32()).clamp(0.0, 1.0);
+        let pop_x = (root_origin.x + vp_rect.max.x - est_w - 16.0).round();
+        let pop_y = (root_origin.y + vp_rect.min.y + 12.0 - (1.0 - enter_t) * 14.0).round();
         let accent_col = if is_err { p.error } else { p.accent };
-        let border_rgb = [accent_col.r(), accent_col.g(), accent_col.b()];
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
         let dark = self.dark_mode();
         let mut hovered = false;
         let mut dismiss = false;
@@ -18101,61 +18561,81 @@ impl VaneApp {
             configure_child_popup_frame(frame, "Vane Notice", dark, border_rgb);
             hovered = pop_ctx.input(|i| i.pointer.hover_pos().is_some());
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::symmetric(12, 9)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::symmetric(14, 12)))
                 .show(pop_ctx, |ui| {
                     ui.horizontal(|ui| {
-                        let (ir, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
-                        ui.painter().circle_filled(ir.center(), 9.0, accent_col.gamma_multiply(0.16));
-                        ui.painter().circle_filled(ir.center(), 3.6, accent_col);
-                        let text_w = (ui.available_width() - if is_long { 48.0 } else { 24.0 }).max(90.0);
-                        if expanded {
-                            ui.add_sized(
-                                [text_w, pop_h - 20.0],
-                                egui::Label::new(egui::RichText::new(&msg).size(12.0).color(p.ink)).wrap(),
+                        let (ir, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+                        ui.painter().rect_filled(ir, 8.0, accent_col.gamma_multiply(0.14));
+                        ui.painter().circle_filled(ir.center(), 5.0, accent_col);
+                        ui.add_space(4.0);
+                        ui.vertical(|ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.horizontal(|ui| {
+                                ui.label(
+                                    egui::RichText::new(if is_err { "Action Required" } else { "Vane" })
+                                        .size(12.0)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.label(egui::RichText::new("now").size(11.0).color(p.ink_muted));
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let (xr, xresp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+                                    if xresp.hovered() {
+                                        pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                        ui.painter().rect_filled(xr, 6.0, p.surface_hover);
+                                    }
+                                    draw_close_x(ui.painter(), xr.center(), 3.0, if xresp.hovered() { p.ink } else { p.ink_muted });
+                                    if xresp.clicked() {
+                                        dismiss = true;
+                                    }
+                                    if is_long {
+                                        let (fr, fresp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
+                                        if fresp.hovered() {
+                                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                            ui.painter().rect_filled(fr, 6.0, p.surface_hover);
+                                        }
+                                        draw_animated_chevron(ui.painter(), fr.center(), if expanded { 1.0 } else { 0.0 }, p.ink_muted);
+                                        if fresp.on_hover_text(if expanded { "Collapse" } else { "Expand details" }).clicked() {
+                                            toggle_fold = true;
+                                        }
+                                    }
+                                });
+                            });
+                            let body_text = if expanded || !is_long {
+                                msg.clone()
+                            } else {
+                                truncate_chars(&msg, 92)
+                            };
+                            ui.add(
+                                egui::Label::new(
+                                    egui::RichText::new(body_text).size(12.0).color(p.ink_muted),
+                                )
+                                .wrap(),
                             );
-                        } else {
-                            let max_c = (text_w / 6.3).floor().max(12.0) as usize;
-                            ui.label(egui::RichText::new(truncate_chars(&msg, max_c)).size(12.0).color(p.ink));
-                        }
-                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            let (xr, xresp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-                            if xresp.hovered() {
-                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                ui.painter().rect_filled(xr, 8.0, p.surface_hover);
-                            }
-                            draw_close_x(ui.painter(), xr.center(), 3.0, if xresp.hovered() { p.ink } else { p.ink_muted });
-                            if xresp.clicked() {
-                                dismiss = true;
-                            }
-                            if is_long {
-                                let (fr, fresp) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::click());
-                                if fresp.hovered() {
-                                    pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                    ui.painter().rect_filled(fr, 8.0, p.surface_hover);
-                                }
-                                draw_animated_chevron(ui.painter(), fr.center(), if expanded { 1.0 } else { 0.0 }, p.ink_muted);
-                                if fresp.on_hover_text(if expanded { "Collapse" } else { "Expand details" }).clicked() {
-                                    toggle_fold = true;
-                                }
-                            }
                         });
                     });
+                    // Subtle iOS/macOS remaining-time indicator bar
+                    let bar_y = pop_ctx.screen_rect().max.y - 2.0;
+                    let bar_w = pop_ctx.screen_rect().width();
+                    ui.painter().rect_filled(
+                        egui::Rect::from_min_size(
+                            egui::pos2(0.0, bar_y),
+                            egui::vec2(bar_w * (1.0 - elapsed_frac), 2.0),
+                        ),
+                        1.0,
+                        accent_col.gamma_multiply(0.45),
+                    );
                 });
         });
         if toggle_fold {
             self.notice_expanded = !self.notice_expanded;
         }
 
-        let timeout = if is_err {
-            Duration::from_secs(6)
-        } else {
-            Duration::from_millis(4200)
-        };
         if dismiss || (!hovered && shown_at.elapsed() >= timeout) {
             self.notice = None;
             self.notice_shown_at = None;
         } else {
-            ctx.request_repaint_after(Duration::from_millis(400));
+            ctx.request_repaint_after(Duration::from_millis(if hovered { 300 } else { 66 }));
         }
     }
 
@@ -19218,7 +19698,7 @@ impl VaneApp {
             .map(|r| r.min)
             .unwrap_or(egui::pos2(120.0, 80.0));
         let pop_w = 324.0_f32;
-        let pop_h = 360.0_f32;
+        let pop_h = 412.0_f32;
         let root_h = ctx
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
@@ -19260,11 +19740,25 @@ impl VaneApp {
                 .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(16)))
                 .show(pop_ctx, |ui| {
                     ui.horizontal(|ui| {
-                        let (ir, _) = ui.allocate_exact_size(egui::vec2(20.0, 20.0), egui::Sense::hover());
+                        let (ir, _) = ui.allocate_exact_size(egui::vec2(22.0, 22.0), egui::Sense::hover());
                         draw_acoustics_icon(ui.painter(), ir.center(), 14.0, p.accent);
-                        ui.label(egui::RichText::new("Vane Acoustics").size(13.0).strong().color(p.ink));
+                        ui.label(egui::RichText::new("Vane Acoustics").size(15.0).strong().color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            if widgets::vane_chip_button(ui, pop_ctx, "×", false, p).clicked() {
+                            let (cr, cresp) = ui.allocate_exact_size(
+                                egui::vec2(24.0, 24.0),
+                                egui::Sense::click(),
+                            );
+                            if cresp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                ui.painter().rect_filled(cr, 6.0, p.surface_hover);
+                            }
+                            draw_close_x(
+                                ui.painter(),
+                                cr.center(),
+                                3.6,
+                                if cresp.hovered() { p.ink } else { p.ink_muted },
+                            );
+                            if cresp.clicked() {
                                 close_pop = true;
                             }
                         });

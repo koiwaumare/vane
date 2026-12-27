@@ -2,6 +2,13 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.26)
+
+- **Vane Veil Fix (`0x8007139F`):** Isolated private Veil tabs from WebView2 extension flags via `should_enable_webview_extensions()` and framed/clipped `render_pane` error cards cleanly.
+- **Smoother Tab Switching & Engine Performance:** Two-pass show-first/hide-second `sync_panes_smart()`, cached extension counts (zero per-`open_tab` disk I/O), cached process/engine stats, and throttled `15s` thumbnail captures.
+- **Homepage Glass, Opacity & Blur Studio:** Live animated split-line preview in **Settings → Appearance** with independent opacity & blur sliders for Search/Dropdown, Cards/Privacy, and Media Insights, plus readable `.nt-dropdown` backing (`>= 90%` opacity).
+- **Download Pause / Resume / Cancel & Polished Notifications:** Real WebView2 `ICoreWebView2DownloadOperation` controls in Download Toast & Downloads popover, iOS/macOS-style top notification card with timeout bar, floating Settings banner (no missing `✓` glyph), unified floating `6px` scrollbars across native & web UI, and tightened Acoustics/Extensions/Context Menu/More spacing.
+
 ## Highlights (v1.6.25)
 
 - **Clean Vane Veil & Google Search:** Removed unnecessary region, timezone, geolocation, and proxy spoofing from **Vane Veil** (both UI and runtime), fixed private WebView2 mid-navigation browsing-data wipes so Google and all websites load reliably, and defaulted Veil search to **Google**.

@@ -109,6 +109,12 @@ pub struct InternalPageData {
     pub top_blocked_domains: Vec<(String, u64)>,
     pub notes_json: String,
     pub newtab_card_style: String,
+    pub nt_search_opacity: u8,
+    pub nt_search_blur: u8,
+    pub nt_card_opacity: u8,
+    pub nt_card_blur: u8,
+    pub nt_news_opacity: u8,
+    pub nt_news_blur: u8,
     pub vengine_render_mode: String,
     pub native_tab_count: usize,
     pub veil_search_engine_id: String,
@@ -245,8 +251,20 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
     let shield_green = if data.dark_mode { "#3DCF91" } else { "#158052" };
     let warn_col = if data.dark_mode { "#F5B342" } else { "#B46905" };
     let err_col = if data.dark_mode { "#F46A72" } else { "#C82836" };
+    let search_alpha = (data.nt_search_opacity.clamp(50, 100) as f32) / 100.0;
+    let dropdown_alpha = (data.nt_search_opacity.clamp(90, 100) as f32) / 100.0;
+    let card_alpha = (data.nt_card_opacity.clamp(35, 100) as f32) / 100.0;
+    let news_alpha = (data.nt_news_opacity.clamp(35, 100) as f32) / 100.0;
+    let base_rgb = if data.dark_mode { "28, 28, 34" } else { "255, 255, 255" };
+    let search_bg_css = format!("rgba({base_rgb}, {search_alpha:.2})");
+    let dropdown_bg_css = format!("rgba({base_rgb}, {dropdown_alpha:.2})");
+    let card_bg_css = format!("rgba({base_rgb}, {card_alpha:.2})");
+    let news_bg_css = format!("rgba({base_rgb}, {news_alpha:.2})");
+    let search_blur_css = format!("blur({}px) saturate(180%)", data.nt_search_blur.min(40));
+    let card_blur_css = format!("blur({}px) saturate(170%)", data.nt_card_blur.min(40));
+    let news_blur_css = format!("blur({}px) saturate(165%)", data.nt_news_blur.min(40));
     let vars = format!(
-        "--frame:{};--canvas:{};--surface:{};--border:{};--ink:{};--muted:{};--accent:{};--accent-soft:{};--accent-on:{};--green:{};--warn:{};--err:{};",
+        "--frame:{};--canvas:{};--surface:{};--border:{};--ink:{};--muted:{};--accent:{};--accent-soft:{};--accent-on:{};--green:{};--warn:{};--err:{};--nt-search-bg:{};--nt-dropdown-bg:{};--nt-search-blur:{};--nt-card-bg:{};--nt-card-blur:{};--nt-news-bg:{};--nt-news-blur:{};",
         data.frame_bg_hex,
         data.canvas_hex,
         data.surface_hex,
@@ -258,7 +276,14 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
         accent_on,
         shield_green,
         warn_col,
-        err_col
+        err_col,
+        search_bg_css,
+        dropdown_bg_css,
+        search_blur_css,
+        card_bg_css,
+        card_blur_css,
+        news_bg_css,
+        news_blur_css,
     );
     let theme_attr = if data.dark_mode { "dark" } else { "light" };
     format!(
@@ -272,10 +297,11 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
 :root {{ {vars} }}
 * {{ box-sizing: border-box; }}
 ::selection {{ background: var(--accent-soft); color: var(--ink); }}
-::-webkit-scrollbar {{ width: 9px; height: 9px; }}
+::-webkit-scrollbar {{ width: 6px; height: 6px; }}
 ::-webkit-scrollbar-track {{ background: transparent; }}
-::-webkit-scrollbar-thumb {{ background: var(--border); border-radius: 999px; border: 2px solid transparent; background-clip: content-box; }}
-::-webkit-scrollbar-thumb:hover {{ background: var(--muted); border: 2px solid transparent; background-clip: content-box; }}
+::-webkit-scrollbar-thumb {{ background: var(--border); border-radius: 999px; }}
+::-webkit-scrollbar-thumb:hover {{ background: var(--muted); }}
+::-webkit-scrollbar-thumb:active {{ background: var(--accent); }}
 html, body {{
   margin: 0;
   padding: 0;
@@ -547,13 +573,21 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 }}
 .newtab-wrap.has-wp .news-card,
 .newtab-wrap.card-glass .news-card,
-.newtab-wrap.card-translucent .news-card,
+.newtab-wrap.card-translucent .news-card {{
+  background: var(--nt-news-bg, var(--nt-tile));
+  -webkit-backdrop-filter: var(--nt-news-blur, var(--nt-blur, none));
+  backdrop-filter: var(--nt-news-blur, var(--nt-blur, none));
+  box-shadow: var(--nt-shadow, none);
+}}
 .newtab-wrap.card-glass .recent-list,
 .newtab-wrap.card-translucent .recent-list,
 .newtab-wrap.card-glass .privacy-card,
-.newtab-wrap.card-translucent .privacy-card {{
-  -webkit-backdrop-filter: var(--nt-blur, none);
-  backdrop-filter: var(--nt-blur, none);
+.newtab-wrap.card-translucent .privacy-card,
+.newtab-wrap.card-glass .fav-squircle,
+.newtab-wrap.card-translucent .fav-squircle {{
+  background: var(--nt-card-bg, var(--nt-tile));
+  -webkit-backdrop-filter: var(--nt-card-blur, var(--nt-blur, none));
+  backdrop-filter: var(--nt-card-blur, var(--nt-blur, none));
   box-shadow: var(--nt-shadow, none);
 }}
 .newtab-inner {{
@@ -592,10 +626,12 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   top: calc(100% + 8px);
   left: 0;
   right: 0;
-  background: var(--nt-tile);
+  background: var(--nt-dropdown-bg, var(--nt-tile));
+  -webkit-backdrop-filter: var(--nt-search-blur, blur(24px));
+  backdrop-filter: var(--nt-search-blur, blur(24px));
   border: 1px solid var(--nt-line);
   border-radius: 16px;
-  box-shadow: 0 18px 42px rgba(10, 14, 24, 0.18);
+  box-shadow: 0 18px 42px rgba(10, 14, 24, 0.22);
   padding: 6px;
   display: none;
   flex-direction: column;
@@ -673,10 +709,13 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   display: flex;
   align-items: center;
   gap: 10px;
-  background: var(--nt-tile);
+  background: var(--nt-search-bg, var(--nt-tile));
+  -webkit-backdrop-filter: var(--nt-search-blur, blur(24px));
+  backdrop-filter: var(--nt-search-blur, blur(24px));
   border: 1px solid var(--nt-line);
   border-radius: 9999px;
   padding: 5px 7px 5px 18px;
+  box-shadow: 0 10px 28px rgba(10, 14, 24, 0.10);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }}
 .search-form:focus-within {{
@@ -6988,10 +7027,15 @@ pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, 
 }
 
 #[cfg(test)]
+pub(crate) fn tests_sample_data() -> InternalPageData {
+    tests::sample_data()
+}
+
+#[cfg(test)]
 mod tests {
     use super::*;
 
-    fn sample_data() -> InternalPageData {
+    pub(super) fn sample_data() -> InternalPageData {
         InternalPageData {
             dark_mode: false,
             accent_name: "Cloud".to_string(),
@@ -7118,6 +7162,12 @@ mod tests {
             top_blocked_domains: vec![("doubleclick.net".to_string(), 8), ("googlesyndication.com".to_string(), 4)],
             notes_json: String::new(),
             newtab_card_style: "glass".to_string(),
+            nt_search_opacity: 94,
+            nt_search_blur: 24,
+            nt_card_opacity: 84,
+            nt_card_blur: 20,
+            nt_news_opacity: 88,
+            nt_news_blur: 18,
             vengine_render_mode: "Hybrid Migration".to_string(),
             native_tab_count: 0,
             veil_search_engine_id: "startpage".to_string(),

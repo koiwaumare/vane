@@ -165,6 +165,12 @@ pub enum EngineEvent {
     NavigateRequested { tab_id: u64, input: String },
     Command { tab_id: u64, command: String },
     DownloadStarted { id: u64, url: String, filename: String, path: String },
+    DownloadStateChanged {
+        id: u64,
+        status: vane_core::DownloadStatus,
+        received_bytes: u64,
+        total_bytes: u64,
+    },
     DownloadCompleted { url: String, path: Option<String>, success: bool },
     TrackerBlocked { tab_id: u64, rule: String },
     PopupBlocked { tab_id: u64, rule: String },
@@ -2195,12 +2201,162 @@ pub fn apply_window_surface_style<W: HasWindowHandle>(
     let _ = (parent, style, dark_mode, accent_rgb);
 }
 
+/// Returns true only when WebView2 extensions may safely be enabled for a tab's `WebContext`.
+/// Never enables extensions on private (`Vane Veil`) or internal (`vane://`) WebViews so
+/// `profiles/webview2/private` never hits `HRESULT 0x8007139F` environment-option mismatch.
+pub(crate) fn should_enable_webview_extensions(
+    is_private: bool,
+    is_internal: bool,
+    enabled_count: usize,
+) -> bool {
+    !is_private && !is_internal && enabled_count > 0
+}
+
+#[cfg(target_os = "windows")]
+#[derive(Clone)]
+struct SendDownloadOp(
+    webview2_com::Microsoft::Web::WebView2::Win32::ICoreWebView2DownloadOperation,
+);
+
+// WebView2 COM download operations are created and invoked strictly on the main UI thread.
+#[cfg(target_os = "windows")]
+unsafe impl Send for SendDownloadOp {}
+#[cfg(target_os = "windows")]
+unsafe impl Sync for SendDownloadOp {}
+
+#[cfg(target_os = "windows")]
+fn attach_download_operation_observer(
+    view: &WebView,
+    active_ops: Arc<Mutex<HashMap<u64, SendDownloadOp>>>,
+    pending_ids_by_url: Arc<Mutex<HashMap<String, u64>>>,
+    next_id: Arc<AtomicU64>,
+    tx: Sender<EngineEvent>,
+    repaint: Arc<dyn Fn() + Send + Sync>,
+) {
+    use webview2_com::Microsoft::Web::WebView2::Win32::{
+        ICoreWebView2_4, COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED,
+        COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED, COREWEBVIEW2_DOWNLOAD_STATE,
+        COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED, COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED,
+        COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS,
+    };
+    use webview2_com::{
+        take_pwstr, BytesReceivedChangedEventHandler, DownloadStartingEventHandler,
+        StateChangedEventHandler,
+    };
+    use windows_core::{Interface, PWSTR};
+
+    unsafe {
+        let core = view.webview();
+        let Ok(wv4) = core.cast::<ICoreWebView2_4>() else {
+            return;
+        };
+        let mut token: i64 = 0;
+        let handler = DownloadStartingEventHandler::create(Box::new(move |_, args| {
+            let Some(args) = args else {
+                return Ok(());
+            };
+            let op = args.DownloadOperation()?;
+            let mut uri_ptr = PWSTR::null();
+            let uri = if op.Uri(&mut uri_ptr).is_ok() {
+                take_pwstr(uri_ptr)
+            } else {
+                String::new()
+            };
+            let dl_id = pending_ids_by_url
+                .lock()
+                .ok()
+                .and_then(|mut m| m.remove(&uri))
+                .unwrap_or_else(|| next_id.load(Ordering::Relaxed).saturating_sub(1).max(1));
+            if let Ok(mut ops) = active_ops.lock() {
+                ops.insert(dl_id, SendDownloadOp(op.clone()));
+            }
+
+            let op_bytes = op.clone();
+            let tx_bytes = tx.clone();
+            let rp_bytes = repaint.clone();
+            let mut tok_b: i64 = 0;
+            let _ = op.add_BytesReceivedChanged(
+                &BytesReceivedChangedEventHandler::create(Box::new(move |_, _| {
+                    let mut rx: i64 = 0;
+                    let mut tot: i64 = 0;
+                    let _ = op_bytes.BytesReceived(&mut rx);
+                    let _ = op_bytes.TotalBytesToReceive(&mut tot);
+                    let _ = tx_bytes.send(EngineEvent::DownloadStateChanged {
+                        id: dl_id,
+                        status: vane_core::DownloadStatus::InProgress,
+                        received_bytes: rx.max(0) as u64,
+                        total_bytes: tot.max(0) as u64,
+                    });
+                    rp_bytes();
+                    Ok(())
+                })),
+                &mut tok_b,
+            );
+
+            let op_state = op.clone();
+            let tx_state = tx.clone();
+            let rp_state = repaint.clone();
+            let ops_cleanup = active_ops.clone();
+            let mut tok_s: i64 = 0;
+            let _ = op.add_StateChanged(
+                &StateChangedEventHandler::create(Box::new(move |_, _| {
+                    let mut st = COREWEBVIEW2_DOWNLOAD_STATE(0);
+                    let _ = op_state.State(&mut st);
+                    let mut rx: i64 = 0;
+                    let mut tot: i64 = 0;
+                    let _ = op_state.BytesReceived(&mut rx);
+                    let _ = op_state.TotalBytesToReceive(&mut tot);
+                    let status = if st == COREWEBVIEW2_DOWNLOAD_STATE_COMPLETED {
+                        if let Ok(mut ops) = ops_cleanup.lock() {
+                            ops.remove(&dl_id);
+                        }
+                        vane_core::DownloadStatus::Completed
+                    } else if st == COREWEBVIEW2_DOWNLOAD_STATE_INTERRUPTED {
+                        let mut reason = COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED;
+                        let _ = op_state.InterruptReason(&mut reason);
+                        if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_PAUSED {
+                            vane_core::DownloadStatus::Paused
+                        } else if reason == COREWEBVIEW2_DOWNLOAD_INTERRUPT_REASON_USER_CANCELED {
+                            if let Ok(mut ops) = ops_cleanup.lock() {
+                                ops.remove(&dl_id);
+                            }
+                            vane_core::DownloadStatus::Canceled
+                        } else {
+                            if let Ok(mut ops) = ops_cleanup.lock() {
+                                ops.remove(&dl_id);
+                            }
+                            vane_core::DownloadStatus::Failed
+                        }
+                    } else if st == COREWEBVIEW2_DOWNLOAD_STATE_IN_PROGRESS {
+                        vane_core::DownloadStatus::InProgress
+                    } else {
+                        vane_core::DownloadStatus::InProgress
+                    };
+                    let _ = tx_state.send(EngineEvent::DownloadStateChanged {
+                        id: dl_id,
+                        status,
+                        received_bytes: rx.max(0) as u64,
+                        total_bytes: tot.max(0) as u64,
+                    });
+                    rp_state();
+                    Ok(())
+                })),
+                &mut tok_s,
+            );
+            Ok(())
+        }));
+        let _ = wv4.add_DownloadStarting(&handler, &mut token);
+    }
+}
+
 pub struct VaneEngine {
     context_with_ext: WebContext,
     context_plain: WebContext,
     context_private: WebContext,
     staging_dir: PathBuf,
     active_staging_dir: PathBuf,
+    enabled_ext_count: usize,
+    extensions_synced: bool,
     cdp_port: u16,
     cdp_port_plain: u16,
     devtools_hwnd: Option<isize>,
@@ -2213,6 +2369,9 @@ pub struct VaneEngine {
     download_dir: Arc<Mutex<PathBuf>>,
     ask_download_location: Arc<AtomicBool>,
     next_download_id: Arc<AtomicU64>,
+    pending_dl_ids_by_url: Arc<Mutex<HashMap<String, u64>>>,
+    #[cfg(target_os = "windows")]
+    active_downloads: Arc<Mutex<HashMap<u64, SendDownloadOp>>>,
     chromium_args: String,
     enable_drm: bool,
     views: HashMap<u64, WebView>,
@@ -2422,6 +2581,8 @@ impl VaneEngine {
             context_private: WebContext::new(Some(data_dir.join("private"))),
             active_staging_dir: staging_dir.clone(),
             staging_dir,
+            enabled_ext_count: 0,
+            extensions_synced: false,
             cdp_port,
             cdp_port_plain,
             devtools_hwnd: None,
@@ -2434,6 +2595,9 @@ impl VaneEngine {
             download_dir: Arc::new(Mutex::new(PathBuf::new())),
             ask_download_location: Arc::new(AtomicBool::new(false)),
             next_download_id: Arc::new(AtomicU64::new(1)),
+            pending_dl_ids_by_url: Arc::new(Mutex::new(HashMap::new())),
+            #[cfg(target_os = "windows")]
+            active_downloads: Arc::new(Mutex::new(HashMap::new())),
             chromium_args,
             enable_drm,
             views: HashMap::new(),
@@ -2454,8 +2618,10 @@ impl VaneEngine {
 
     pub fn sync_extensions(&mut self, extensions: &[LoadedExtension]) {
         match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
-            Ok((gen_dir, _)) => {
+            Ok((gen_dir, count)) => {
                 self.active_staging_dir = gen_dir;
+                self.enabled_ext_count = count;
+                self.extensions_synced = true;
             }
             Err(err) => {
                 let _ = self.tx.send(EngineEvent::Notice {
@@ -2464,6 +2630,68 @@ impl VaneEngine {
                 });
                 (self.repaint)();
             }
+        }
+    }
+
+    pub fn pause_download(&mut self, id: u64) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(ops) = self.active_downloads.lock() {
+                if let Some(op) = ops.get(&id) {
+                    unsafe {
+                        if op.0.Pause().is_ok() {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
+    pub fn resume_download(&mut self, id: u64) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            if let Ok(ops) = self.active_downloads.lock() {
+                if let Some(op) = ops.get(&id) {
+                    unsafe {
+                        if op.0.Resume().is_ok() {
+                            return true;
+                        }
+                    }
+                }
+            }
+            false
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = id;
+            false
+        }
+    }
+
+    pub fn cancel_download(&mut self, id: u64) -> bool {
+        #[cfg(target_os = "windows")]
+        {
+            let removed = self.active_downloads.lock().ok().and_then(|mut ops| ops.remove(&id));
+            if let Some(op) = removed {
+                unsafe {
+                    if op.0.Cancel().is_ok() {
+                        return true;
+                    }
+                }
+            }
+            false
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = id;
+            false
         }
     }
 
@@ -2476,6 +2704,7 @@ impl VaneEngine {
     pub fn invalidate_extension_contexts(&mut self) {
         let stamp_path = self.staging_dir.with_extension("stamp");
         let _ = fs::remove_file(&stamp_path);
+        self.extensions_synced = false;
         for (_, kind) in self.view_context_kind.iter_mut() {
             if *kind != 2 {
                 *kind = 99;
@@ -2520,18 +2749,24 @@ impl VaneEngine {
     ) -> Result<(), String> {
         ensure_parent_clips_children(parent);
 
-        let enabled_count =
+        if !self.extensions_synced {
             match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
                 Ok((gen_dir, count)) => {
                     self.active_staging_dir = gen_dir;
-                    count
+                    self.enabled_ext_count = count;
+                    self.extensions_synced = true;
                 }
-                Err(_) => 0,
-            };
+                Err(_) => {
+                    self.enabled_ext_count = 0;
+                    self.extensions_synced = true;
+                }
+            }
+        }
+        let enabled_count = self.enabled_ext_count;
         let is_internal = is_vane_url(url) || url == "about:blank";
-        // Isolate internal vane:// pages onto context_plain so extension-injected
-        // contexts never interfere with NavigateToString -> Navigate transitions.
-        let use_ext = !is_internal && enabled_count > 0;
+        // Isolate internal vane:// and private Vane Veil tabs from extension WebContext
+        // so profiles/webview2/private never hits HRESULT 0x8007139F option mismatch.
+        let use_ext = should_enable_webview_extensions(is_private, is_internal, enabled_count);
         let ctx_kind: u8 = if is_private {
             2
         } else if use_ext {
@@ -2553,6 +2788,7 @@ impl VaneEngine {
         let dl_dir_ref = self.download_dir.clone();
         let dl_ask_ref = self.ask_download_location.clone();
         let dl_id_ref = self.next_download_id.clone();
+        let pending_dl_map = self.pending_dl_ids_by_url.clone();
         let pip_active_ref = self.pip_active_tabs.clone();
         let tx_dl_done = self.tx.clone();
         let rp_dl_done = self.repaint.clone();
@@ -2661,6 +2897,9 @@ impl VaneEngine {
                     *dest_path = configured_dir.join(&filename);
                 }
                 let id = dl_id_ref.fetch_add(1, Ordering::Relaxed);
+                if let Ok(mut map) = pending_dl_map.lock() {
+                    map.insert(dl_url.clone(), id);
+                }
                 let _ = tx_dl_start.send(EngineEvent::DownloadStarted {
                     id,
                     url: dl_url,
@@ -2983,6 +3222,16 @@ impl VaneEngine {
             .build_as_child(parent)
             .map_err(|e| format!("vEngine (vRender) failed to start: {e}"))?;
 
+        #[cfg(target_os = "windows")]
+        attach_download_operation_observer(
+            &webview,
+            self.active_downloads.clone(),
+            self.pending_dl_ids_by_url.clone(),
+            self.next_download_id.clone(),
+            self.tx.clone(),
+            self.repaint.clone(),
+        );
+
         if (zoom - 1.0).abs() > 0.01 {
             let _ = webview.zoom(zoom);
         }
@@ -3086,12 +3335,16 @@ impl VaneEngine {
         zoom: f64,
         is_private: bool,
     ) -> Result<(), String> {
-        let enabled_count = extensions.iter().filter(|e| e.enabled && e.path.exists()).count();
+        let enabled_count = if self.extensions_synced {
+            self.enabled_ext_count
+        } else {
+            extensions.iter().filter(|e| e.enabled && e.path.exists()).count()
+        };
         let target_internal = is_vane_url(url) || url == "about:blank";
         let was_internal = self.internal_tabs.contains(&tab_id);
         let desired_kind: u8 = if is_private {
             2
-        } else if !target_internal && enabled_count > 0 {
+        } else if should_enable_webview_extensions(is_private, target_internal, enabled_count) {
             1
         } else {
             0
@@ -3954,16 +4207,18 @@ impl VaneEngine {
             width: 320,
             height: 180,
         };
+        // Two-pass zero-flicker pane sync: show & size visible/PiP tabs FIRST,
+        // then hide inactive tabs SECOND so switching tabs never flashes blank frame_bg.
         for (&id, view) in &self.views {
             if let Some((_, rect)) = visible_panes.iter().find(|(pid, _)| *pid == id) {
                 let became_visible = self.last_visible.get(&id).copied() != Some(true);
+                let rect_changed = self.last_rects.get(&id).copied() != Some(*rect);
                 if became_visible {
                     let _ = view.set_visible(true);
                     #[cfg(target_os = "windows")]
                     let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
                     self.last_visible.insert(id, true);
                 }
-                let rect_changed = self.last_rects.get(&id).copied() != Some(*rect);
                 if rect_changed || became_visible {
                     #[cfg(target_os = "windows")]
                     {
@@ -3995,7 +4250,13 @@ impl VaneEngine {
                     }
                     self.last_rects.insert(id, offscreen);
                 }
-            } else if self.last_visible.get(&id).copied() != Some(false) {
+            }
+        }
+        for (&id, view) in &self.views {
+            let is_vis = visible_panes.iter().any(|(pid, _)| *pid == id)
+                || pip_active_snapshot.contains(&id)
+                || self.pip_grace_until.contains_key(&id);
+            if !is_vis && self.last_visible.get(&id).copied() != Some(false) {
                 let _ = view.set_visible(false);
                 #[cfg(target_os = "windows")]
                 {
@@ -4238,6 +4499,81 @@ mod tests {
         assert!(MEDIA_BRIDGE_JS.contains("autoPictureInPicture"));
         assert!(MEDIA_BRIDGE_JS.contains("enterpictureinpicture"));
         assert!(MEDIA_BRIDGE_JS.contains("__vaneMediaEnterPip"));
+    }
+
+    #[test]
+    fn private_webview_never_enables_extension_env_option() {
+        assert!(!should_enable_webview_extensions(true, false, 4));
+        assert!(!should_enable_webview_extensions(true, true, 4));
+        assert!(!should_enable_webview_extensions(false, true, 4));
+        assert!(!should_enable_webview_extensions(false, false, 0));
+        assert!(should_enable_webview_extensions(false, false, 1));
+    }
+
+    #[test]
+    fn benchmark_vane_performance() {
+        use std::time::Instant;
+
+        // 1. Win32 process snapshot cost (ToolHelp32 + WorkingSet scan)
+        let t_proc = Instant::now();
+        let mut last_stats = RuntimeProcessStats::default();
+        for _ in 0..5 {
+            last_stats = collect_runtime_process_stats();
+        }
+        let proc_avg_ms = t_proc.elapsed().as_secs_f64() * 1000.0 / 5.0;
+
+        // 2. Internal vane:// HTML generation cost across all 9 pages
+        let data = internal_pages::tests_sample_data();
+        let pages = [
+            "vane://newtab",
+            "vane://history",
+            "vane://downloads",
+            "vane://extensions",
+            "vane://settings",
+            "vane://inspector",
+            "vane://shield",
+            "vane://pdf",
+            "vane://notes",
+        ];
+        let mut total_kb = 0.0_f64;
+        let t_pages = Instant::now();
+        for url in pages {
+            let (_, html) = build_internal_page_html(url, &data);
+            total_kb += html.len() as f64 / 1024.0;
+        }
+        let pages_us = t_pages.elapsed().as_secs_f64() * 1_000_000.0;
+
+        // 3. VaneShieldEngine trie/filter throughput (10,000 checks)
+        let mut shield = VaneShieldEngine::new();
+        shield.rebuild_from_config(
+            true,
+            2,
+            &std::collections::BTreeMap::new(),
+            &[],
+            &[],
+            &std::collections::BTreeMap::new(),
+        );
+        let urls = [
+            "https://doubleclick.net/ad.js",
+            "https://www.youtube.com/api/stats/ads?foo=1",
+            "https://www.google.com/search?q=rust",
+            "https://github.com/rust-lang/rust",
+        ];
+        let t_shield = Instant::now();
+        let mut blocked = 0usize;
+        for i in 0..10_000usize {
+            let u = urls[i & 3];
+            if shield.evaluate_request(u, "https://www.youtube.com/").is_some() {
+                blocked += 1;
+            }
+        }
+        let shield_ns = t_shield.elapsed().as_nanos() as f64 / 10_000.0;
+        assert!(blocked > 0);
+
+        println!(
+            "BENCH process_stats_avg_ms={proc_avg_ms:.2} main_ram_mb={:.1} internal_9pages_us={pages_us:.0} internal_total_kb={total_kb:.1} shield_ns_per_lookup={shield_ns:.1}",
+            last_stats.main_ram_mb
+        );
     }
 
     #[test]

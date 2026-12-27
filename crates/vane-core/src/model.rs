@@ -65,6 +65,30 @@ fn default_newtab_card_style() -> String {
     "glass".to_string()
 }
 
+fn default_nt_search_opacity() -> u8 {
+    94
+}
+
+fn default_nt_search_blur() -> u8 {
+    24
+}
+
+fn default_nt_card_opacity() -> u8 {
+    84
+}
+
+fn default_nt_card_blur() -> u8 {
+    20
+}
+
+fn default_nt_news_opacity() -> u8 {
+    88
+}
+
+fn default_nt_news_blur() -> u8 {
+    18
+}
+
 /// Automatic rule-based tab grouping rule (e.g. "Media" -> youtube.com, spotify.com).
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct AutoGroupRule {
@@ -795,7 +819,9 @@ impl StartupMode {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
 pub enum DownloadStatus {
     InProgress,
+    Paused,
     Completed,
+    Canceled,
     Failed,
 }
 
@@ -803,7 +829,9 @@ impl DownloadStatus {
     pub fn label(self) -> &'static str {
         match self {
             DownloadStatus::InProgress => "Downloading",
+            DownloadStatus::Paused => "Paused",
             DownloadStatus::Completed => "Completed",
+            DownloadStatus::Canceled => "Canceled",
             DownloadStatus::Failed => "Failed",
         }
     }
@@ -1344,6 +1372,18 @@ pub struct AppStateSnapshot {
     pub ext_blocked_sites: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default = "default_newtab_card_style")]
     pub newtab_card_style: String,
+    #[serde(default = "default_nt_search_opacity")]
+    pub nt_search_opacity: u8,
+    #[serde(default = "default_nt_search_blur")]
+    pub nt_search_blur: u8,
+    #[serde(default = "default_nt_card_opacity")]
+    pub nt_card_opacity: u8,
+    #[serde(default = "default_nt_card_blur")]
+    pub nt_card_blur: u8,
+    #[serde(default = "default_nt_news_opacity")]
+    pub nt_news_opacity: u8,
+    #[serde(default = "default_nt_news_blur")]
+    pub nt_news_blur: u8,
     #[serde(default)]
     pub vengine_render_mode: VEngineRenderMode,
     #[serde(default)]
@@ -1477,6 +1517,12 @@ impl Default for AppStateSnapshot {
             shield_cosmetic_rules: std::collections::BTreeMap::new(),
             ext_blocked_sites: std::collections::BTreeMap::new(),
             newtab_card_style: default_newtab_card_style(),
+            nt_search_opacity: default_nt_search_opacity(),
+            nt_search_blur: default_nt_search_blur(),
+            nt_card_opacity: default_nt_card_opacity(),
+            nt_card_blur: default_nt_card_blur(),
+            nt_news_opacity: default_nt_news_opacity(),
+            nt_news_blur: default_nt_news_blur(),
             vengine_render_mode: VEngineRenderMode::default(),
             velements_density: VElementsDensity::default(),
             reduce_motion: false,
@@ -1720,9 +1766,30 @@ mod tests {
         let obj = val.as_object_mut().unwrap();
         obj.remove("vengine_render_mode");
         obj.remove("velements_density");
+        for k in [
+            "nt_search_opacity",
+            "nt_search_blur",
+            "nt_card_opacity",
+            "nt_card_blur",
+            "nt_news_opacity",
+            "nt_news_blur",
+        ] {
+            obj.remove(k);
+        }
         let parsed: AppStateSnapshot = serde_json::from_value(val).unwrap();
         assert_eq!(parsed.vengine_render_mode, VEngineRenderMode::HybridMigration);
         assert_eq!(parsed.velements_density, VElementsDensity::Auto);
+        assert_eq!(parsed.nt_search_opacity, 94);
+        assert_eq!(parsed.nt_search_blur, 24);
+        assert_eq!(parsed.nt_card_opacity, 84);
+        assert_eq!(parsed.nt_card_blur, 20);
+        assert_eq!(parsed.nt_news_opacity, 88);
+        assert_eq!(parsed.nt_news_blur, 18);
+        for st in [DownloadStatus::InProgress, DownloadStatus::Paused, DownloadStatus::Completed, DownloadStatus::Canceled, DownloadStatus::Failed] {
+            let s = serde_json::to_string(&st).unwrap();
+            assert_eq!(serde_json::from_str::<DownloadStatus>(&s).unwrap(), st);
+            assert!(!st.label().is_empty());
+        }
     }
 
     #[test]
