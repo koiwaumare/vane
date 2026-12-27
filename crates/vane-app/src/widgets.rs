@@ -7,9 +7,9 @@ use crate::theme::{self, lerp_color};
 use eframe::egui::{self, Color32, Response, Sense, Stroke, Ui, Vec2};
 
 pub fn apple_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Palette) -> Response {
-    let font = egui::FontId::proportional(12.2);
+    let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
-    let size = Vec2::new((text_w + 26.0).max(64.0), 28.0);
+    let size = Vec2::new((text_w + 28.0).max(64.0), 32.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -35,9 +35,9 @@ pub fn apple_primary_button(
     label: &str,
     p: theme::Palette,
 ) -> Response {
-    let font = egui::FontId::proportional(12.2);
+    let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.accent_on).size().x;
-    let size = Vec2::new((text_w + 26.0).max(68.0), 28.0);
+    let size = Vec2::new((text_w + 28.0).max(72.0), 32.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -74,21 +74,21 @@ pub fn apple_segmented(
     } else {
         Color32::WHITE
     };
-    let font = egui::FontId::proportional(11.8);
+    let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let mut widths = Vec::with_capacity(options.len());
-    let mut total_w = 6.0_f32;
+    let mut total_w = 8.0_f32;
     for &opt in options {
-        let w = (ui.painter().layout_no_wrap(opt.to_string(), font.clone(), p.ink).size().x + 20.0).max(46.0);
+        let w = (ui.painter().layout_no_wrap(opt.to_string(), font.clone(), p.ink).size().x + 24.0).max(48.0);
         widths.push(w);
         total_w += w;
     }
-    let (track_r, _) = ui.allocate_exact_size(Vec2::new(total_w, 28.0), Sense::hover());
+    let (track_r, _) = ui.allocate_exact_size(Vec2::new(total_w, 32.0), Sense::hover());
     ui.painter().rect_filled(track_r, 8.0, track_bg);
 
     let mut picked = None;
-    let mut x = track_r.min.x + 3.0;
+    let mut x = track_r.min.x + 4.0;
     for (i, &opt) in options.iter().enumerate() {
-        let sr = egui::Rect::from_min_size(egui::pos2(x, track_r.min.y + 3.0), Vec2::new(widths[i], 22.0));
+        let sr = egui::Rect::from_min_size(egui::pos2(x, track_r.min.y + 4.0), Vec2::new(widths[i], 24.0));
         let sresp = ui.interact(sr, id.with(("seg", i)), Sense::click());
         if sresp.hovered() {
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -126,17 +126,17 @@ pub fn apple_segmented(
 
 /// Clean uppercase section label for grouping rows inside Settings sidebar.
 pub fn settings_group_header(ui: &mut Ui, label: &str, p: theme::Palette) {
-    ui.add_space(6.0);
+    ui.add_space(crate::velements::GRID_2);
     ui.horizontal(|ui| {
-        ui.add_space(10.0);
+        ui.add_space(crate::velements::GRID_3);
         ui.label(
             egui::RichText::new(label)
-                .size(9.8)
+                .size(crate::velements::VTypeScale::default().caption)
                 .strong()
-                .color(p.ink_muted.gamma_multiply(0.85)),
+                .color(p.ink_muted.gamma_multiply(0.9)),
         );
     });
-    ui.add_space(2.0);
+    ui.add_space(crate::velements::GRID_1);
 }
 
 /// Clean macOS System Settings sidebar row with colorful rounded-square squircle
@@ -240,9 +240,9 @@ pub fn vane_accent_pill_button(
     primary: bool,
     p: theme::Palette,
 ) -> Response {
-    let font = egui::FontId::proportional(12.0);
+    let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
-    let size = Vec2::new((tw + 26.0).max(70.0), 30.0);
+    let size = Vec2::new((tw + 28.0).max(72.0), 32.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -276,9 +276,9 @@ pub fn vane_chip_button(
     selected: bool,
     p: theme::Palette,
 ) -> Response {
-    let font = egui::FontId::proportional(11.2);
+    let font = egui::FontId::proportional(11.5);
     let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
-    let size = Vec2::new((tw + 20.0).max(28.0), 26.0);
+    let size = Vec2::new((tw + 24.0).max(32.0), 28.0);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
@@ -391,10 +391,10 @@ pub fn audio_mode_chip(
     p: theme::Palette,
 ) -> Response {
     let label = if compact { mode.short_label() } else { mode.label() };
-    let font = egui::FontId::proportional(if compact { 10.8 } else { 11.6 });
+    let font = egui::FontId::proportional(if compact { 11.0 } else { 12.0 });
     let tw = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
-    let h = if compact { 26.0 } else { 28.0 };
-    let size = Vec2::new((tw + 38.0).max(58.0), h);
+    let h = if compact { 28.0 } else { 32.0 };
+    let size = Vec2::new((tw + 40.0).max(64.0), h);
     let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);

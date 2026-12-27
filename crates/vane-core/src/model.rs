@@ -1352,6 +1352,8 @@ pub struct AppStateSnapshot {
     #[serde(default)]
     pub velements_density: VElementsDensity,
     #[serde(default)]
+    pub reduce_motion: bool,
+    #[serde(default)]
     pub veil_search_engine: VeilSearchEngine,
     #[serde(default = "default_veil_custom_search")]
     pub veil_custom_search_url: String,
@@ -1480,6 +1482,7 @@ impl Default for AppStateSnapshot {
             newtab_card_style: default_newtab_card_style(),
             vengine_render_mode: VEngineRenderMode::default(),
             velements_density: VElementsDensity::default(),
+            reduce_motion: false,
             veil_search_engine: VeilSearchEngine::default(),
             veil_custom_search_url: default_veil_custom_search(),
             veil_region: VeilRegion::default(),

@@ -8,6 +8,36 @@
 use eframe::egui::Vec2;
 use vane_core::VElementsDensity;
 
+/// 4pt / 8pt spatial grid tokens for consistent breathing room across Vane UI.
+pub const GRID_1: f32 = 4.0;
+pub const GRID_2: f32 = 8.0;
+pub const GRID_3: f32 = 12.0;
+pub const GRID_4: f32 = 16.0;
+#[allow(dead_code)]
+pub const GRID_5: f32 = 24.0;
+
+/// Strict monotonic typographic hierarchy (readable floor: 11px caption).
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct VTypeScale {
+    pub title: f32,
+    pub heading: f32,
+    pub body: f32,
+    pub label: f32,
+    pub caption: f32,
+}
+
+impl Default for VTypeScale {
+    fn default() -> Self {
+        Self {
+            title: 20.0,
+            heading: 15.0,
+            body: 13.0,
+            label: 12.0,
+            caption: 11.0,
+        }
+    }
+}
+
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct VElementsTokens {
     pub resolved_density: VElementsDensity,
@@ -18,6 +48,7 @@ pub struct VElementsTokens {
     pub dock_row_h: f32,
     pub card_pad: i8,
     pub corner_radius: f32,
+    pub type_scale: VTypeScale,
 }
 
 #[derive(Debug, Clone, Copy, PartialEq)]
@@ -47,33 +78,36 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
     match resolved_density {
         VElementsDensity::Compact => VElementsTokens {
             resolved_density,
-            tab_row_h: 27.0,
-            acoustics_bar_h: 24.0,
-            media_card_h: 78.0,
+            tab_row_h: 32.0,
+            acoustics_bar_h: 28.0,
+            media_card_h: 80.0,
             dl_pill_h: 40.0,
-            dock_row_h: 30.0,
+            dock_row_h: 32.0,
             card_pad: 12,
-            corner_radius: 9.0,
+            corner_radius: 8.0,
+            type_scale: VTypeScale::default(),
         },
         VElementsDensity::Spacious => VElementsTokens {
             resolved_density,
-            tab_row_h: 33.0,
-            acoustics_bar_h: 28.0,
-            media_card_h: 92.0,
+            tab_row_h: 40.0,
+            acoustics_bar_h: 36.0,
+            media_card_h: 96.0,
             dl_pill_h: 48.0,
-            dock_row_h: 34.0,
-            card_pad: 18,
+            dock_row_h: 36.0,
+            card_pad: 20,
             corner_radius: 12.0,
+            type_scale: VTypeScale::default(),
         },
         _ => VElementsTokens {
             resolved_density: VElementsDensity::Balanced,
-            tab_row_h: 30.0,
-            acoustics_bar_h: 26.0,
-            media_card_h: 86.0,
+            tab_row_h: 36.0,
+            acoustics_bar_h: 32.0,
+            media_card_h: 88.0,
             dl_pill_h: 44.0,
-            dock_row_h: 32.0,
-            card_pad: 15,
-            corner_radius: 10.0,
+            dock_row_h: 36.0,
+            card_pad: 16,
+            corner_radius: 12.0,
+            type_scale: VTypeScale::default(),
         },
     }
 }
@@ -137,7 +171,29 @@ mod tests {
 
         let forced = resolve_tokens(Vec2::new(1600.0, 980.0), VElementsDensity::Compact);
         assert_eq!(forced.resolved_density, VElementsDensity::Compact);
-        assert!((forced.acoustics_bar_h - 24.0).abs() < f32::EPSILON);
+        assert!((forced.acoustics_bar_h - 28.0).abs() < f32::EPSILON);
+    }
+
+    #[test]
+    fn tokens_align_to_4pt_grid_and_type_scale_is_monotonic() {
+        let on_grid = |v: f32| (v % GRID_1).abs() < 0.001;
+        for density in [
+            VElementsDensity::Compact,
+            VElementsDensity::Balanced,
+            VElementsDensity::Spacious,
+        ] {
+            let t = resolve_tokens(Vec2::new(1280.0, 760.0), density);
+            assert!(on_grid(t.tab_row_h));
+            assert!(on_grid(t.acoustics_bar_h));
+            assert!(on_grid(t.media_card_h));
+            assert!(on_grid(t.dl_pill_h));
+            assert!(on_grid(t.dock_row_h));
+            assert!(on_grid(t.card_pad as f32));
+            assert!(on_grid(t.corner_radius));
+            let s = t.type_scale;
+            assert!(s.caption >= 11.0);
+            assert!(s.caption < s.label && s.label < s.body && s.body < s.heading && s.heading < s.title);
+        }
     }
 
     #[test]

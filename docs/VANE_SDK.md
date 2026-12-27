@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.21` (`VaneSDK v0.5.0`)** fixes collapsed-rail tab/`+` overlap, removes sidebar divider lines, enforces a 4pt/8pt spatial grid & monotonic type scale (`VTypeScale`), adds `Motion: Smooth | None` (`reduce_motion`) with critically damped springs, upgrades hover preview readability & title stripping, and includes a full **Fallow + Rust/Clippy codebase health audit**.
+
 **`v1.6.20` (`VaneSDK v0.5.0`)** upgrades sidebar & collapsed rail tab navigation:
 - **Scrollable Collapsed Hover Rail:** Removes the 6-tab cap with smooth mouse-wheel scrolling across all open tabs, a micro scrollbar with an accent active-tab position tick, and a resting active-tab badge when collapsed.
 - **Maintained Active Tab & Clear Pointer:** Both the collapsed rail and expanded sidebar now auto-scroll to center the active tab on switch, keep a pinned jump chip/banner (`▲` / `▼`) visible when scrolling away from the active tab, and render a bold left accent bar + right-pointing `▸` active tab pointer (plus focused-pane accent bars on split-screen pairs).

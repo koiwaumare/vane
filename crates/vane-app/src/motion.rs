@@ -5,6 +5,18 @@
 //! snapping, zero flicker, and minimal idle CPU usage.
 
 use eframe::egui;
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static REDUCE_MOTION: AtomicBool = AtomicBool::new(false);
+
+/// Enables or disables reduced-motion mode globally (snaps transitions instantly when true).
+pub fn set_reduce_motion(reduced: bool) {
+    REDUCE_MOTION.store(reduced, Ordering::Relaxed);
+}
+
+pub fn is_reduce_motion() -> bool {
+    REDUCE_MOTION.load(Ordering::Relaxed)
+}
 
 /// Tuned harmonic spring presets (`stiffness`, `damping`).
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -21,11 +33,12 @@ pub enum VMotionPreset {
 
 impl VMotionPreset {
     pub fn params(self) -> (f32, f32) {
+        // Critically damped (damping >= 2*sqrt(stiffness)): zero bounce, zero overshoot, calm settle.
         match self {
-            VMotionPreset::Snappy => (420.0, 32.0),
-            VMotionPreset::Fluid => (280.0, 28.0),
-            VMotionPreset::Sweet => (340.0, 24.0),
-            VMotionPreset::Silky => (200.0, 26.0),
+            VMotionPreset::Snappy => (400.0, 40.0),
+            VMotionPreset::Fluid => (289.0, 34.0),
+            VMotionPreset::Sweet => (324.0, 36.0),
+            VMotionPreset::Silky => (225.0, 30.0),
         }
     }
 }
@@ -72,6 +85,10 @@ impl VMotionSpring {
 /// Drives a continuous `f32` value via a `vMotion` spring, preserving momentum
 /// on mid-flight target changes and scheduling repaints only while moving.
 pub fn spring_float(ctx: &egui::Context, id: egui::Id, target: f32, preset: VMotionPreset) -> f32 {
+    if is_reduce_motion() {
+        ctx.data_mut(|d| d.insert_temp(id, VMotionSpring::new(target)));
+        return target;
+    }
     let dt = ctx.input(|i| i.stable_dt).clamp(0.001, 0.033);
     let (val, moving) = ctx.data_mut(|d| {
         let mut s = d
@@ -231,5 +248,17 @@ mod tests {
         // Should decelerate smoothly instead of snapping position straight to 0
         assert!(s.pos > 0.05);
         assert!(s.vel < prev_vel);
+    }
+
+    #[test]
+    fn reduce_motion_snaps_without_oscillation() {
+        let prev = is_reduce_motion();
+        set_reduce_motion(true);
+        let ctx = egui::Context::default();
+        let val = spring_float(&ctx, egui::Id::new("rm_test"), 1.0, VMotionPreset::Sweet);
+        assert!((val - 1.0).abs() < f32::EPSILON);
+        let val2 = spring_float(&ctx, egui::Id::new("rm_test"), 0.0, VMotionPreset::Fluid);
+        assert!(val2.abs() < f32::EPSILON);
+        set_reduce_motion(prev);
     }
 }

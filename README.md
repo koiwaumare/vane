@@ -2,6 +2,13 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.21)
+
+- **Zero-Overlap Collapsed Rail:** Fixes the `+` New Tab button overlapping Tab 1 by switching the scrollable rail list to `ui.new_child(...)` and hugging actual tab count when fewer tabs fit without scrolling.
+- **Clean Lineless Sidebar & 8pt Spatial Grid:** Removes all horizontal separator lines and edge bars from both sidebar and rail, snaps row heights, radii, and button padding to a 4pt/8pt grid (`VTypeScale`: `11/12/13/15/20px`), strips `(110) ` unread prefixes, and uses calm dot/ring active indicators.
+- **Critically Damped Motion + Reduced Motion Setting:** Eliminates spring bounce (`ζ >= 1.0`) and adds **Settings → Appearance → Motion (`Smooth | None`)**.
+- **Upgraded Hover Preview:** Always shows favicon, strips unread title badges, prevents title/badge collision, and upgrades readability on a `280×216` 8pt-grid card.
+
 ## Highlights (v1.6.20)
 
 - **Scrollable Collapsed Rail Tabs:** Removes the 6-tab limit in the collapsed hover rail with smooth scrolling across all open tabs, a micro scrollbar with an accent position tick for the active tab, and a pinned active-tab badge even when the hover drawer is closed.

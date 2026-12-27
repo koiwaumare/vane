@@ -203,22 +203,6 @@ fn classify_rail_active_visibility(
     }
 }
 
-/// Draws a crisp filled right-pointing triangle (`▸`) indicating the active/current tab.
-fn draw_active_pointer_triangle(
-    painter: &egui::Painter,
-    tip_pos: egui::Pos2,
-    size: f32,
-    color: egui::Color32,
-) {
-    let half_h = size * 0.85;
-    let pts = vec![
-        egui::pos2(tip_pos.x - size, tip_pos.y - half_h),
-        tip_pos,
-        egui::pos2(tip_pos.x - size, tip_pos.y + half_h),
-    ];
-    painter.add(egui::Shape::convex_polygon(pts, color, egui::Stroke::NONE));
-}
-
 /// Draws a compact up (`▲`) or down (`▼`) arrow for sticky Active Tab jump controls.
 fn draw_scroll_arrow(
     painter: &egui::Painter,
@@ -760,6 +744,7 @@ impl VaneApp {
             webview2_runtime_version().unwrap_or_else(|e| format!("Unavailable ({e})"));
 
         theme::apply_with_custom(&cc.egui_ctx, state.theme, state.accent, &state.custom_accent_hex);
+        motion::set_reduce_motion(state.reduce_motion);
         let applied_theme = Some((state.theme, state.accent));
         let download_dir_input = state.download_dir.clone();
 
@@ -6175,54 +6160,30 @@ impl eframe::App for VaneApp {
                         );
                         let mut grip_top = rail_area.min.y;
                         if rail_t <= 0.02 {
-                            // Resting collapsed rail: keep the active tab visibly pinned with a clear pointer!
+                            // Resting collapsed rail: clean active tab badge (zero divider lines, zero overlap).
                             if let Some(active_tab) = self.state.tabs.iter().find(|t| t.id == focused_id) {
-                                ui.add_space(4.0);
-                                let (dr, _) = ui.allocate_exact_size(egui::vec2(20.0, 1.0), egui::Sense::hover());
-                                ui.painter().line_segment(
-                                    [
-                                        egui::pos2(dr.min.x, dr.center().y),
-                                        egui::pos2(dr.max.x, dr.center().y),
-                                    ],
-                                    egui::Stroke::new(1.0_f32, p.hairline),
-                                );
-                                ui.add_space(4.0);
-                                let (ab_rect, ab_resp) = ui.allocate_exact_size(egui::vec2(28.0, 26.0), egui::Sense::click());
+                                ui.add_space(velements::GRID_2);
+                                let (ab_rect, ab_resp) = ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
                                 tab_zone_bottom = tab_zone_bottom.max(ab_rect.max.y);
                                 let ab_hov = ab_resp.hovered();
-                                let full_painter = ui.painter().with_clip_rect(egui::Rect::from_min_max(
-                                    egui::pos2(screen.min.x, ab_rect.min.y - 4.0),
-                                    egui::pos2(screen.min.x + 40.0, ab_rect.max.y + 4.0),
-                                ));
                                 paint_elevated_pill(
-                                    &full_painter,
+                                    ui.painter(),
                                     ab_rect,
-                                    7.0,
+                                    8.0,
                                     p.accent_soft,
                                     p.accent,
-                                    0.45,
+                                    0.35,
                                 );
-                                full_painter.rect_stroke(
+                                ui.painter().rect_stroke(
                                     ab_rect,
-                                    7.0,
+                                    8.0,
                                     egui::Stroke::new(1.5_f32, p.accent),
                                     egui::StrokeKind::Inside,
                                 );
-                                let bar_r = egui::Rect::from_center_size(
-                                    egui::pos2(screen.min.x + 2.4, ab_rect.center().y),
-                                    egui::vec2(3.5, 17.0),
-                                );
-                                full_painter.rect_filled(bar_r, 1.75, p.accent);
-                                draw_active_pointer_triangle(
-                                    &full_painter,
-                                    egui::pos2(screen.min.x + 39.2, ab_rect.center().y),
-                                    4.0,
-                                    p.accent,
-                                );
                                 paint_real_favicon(
-                                    &full_painter,
-                                    ab_rect.center(),
-                                    16.0,
+                                    ui.painter(),
+                                    egui::pos2(ab_rect.center().x, ab_rect.center().y - 1.5),
+                                    15.0,
                                     &active_tab.url,
                                     active_tab.is_private,
                                     &self.favicon_textures,
@@ -6230,10 +6191,15 @@ impl eframe::App for VaneApp {
                                     &mut self.favicon_requested,
                                     p,
                                 );
+                                ui.painter().circle_filled(
+                                    egui::pos2(ab_rect.center().x, ab_rect.max.y - 3.5),
+                                    2.0,
+                                    p.accent,
+                                );
                                 if ab_hov {
                                     hover_sidebar_logo = true;
                                     self.hover_preview = Some(HoverPreview {
-                                        title: active_tab.title.clone(),
+                                        title: strip_title_badge(&active_tab.title),
                                         subtitle: "Current tab · Hover to scroll all tabs".to_string(),
                                         anchor_y: ab_rect.min.y,
                                         badge: Some("Current"),
@@ -6250,23 +6216,13 @@ impl eframe::App for VaneApp {
                             }
                         }
                         if rail_t > 0.02 {
-                            ui.add_space(4.0);
-                            let (dr, _) = ui
-                                .allocate_exact_size(egui::vec2(20.0, 1.0), egui::Sense::hover());
-                            ui.painter().line_segment(
-                                [
-                                    egui::pos2(dr.min.x, dr.center().y),
-                                    egui::pos2(dr.max.x, dr.center().y),
-                                ],
-                                egui::Stroke::new(1.0_f32, p.hairline.gamma_multiply(rail_t)),
-                            );
-                            ui.add_space(4.0);
+                            ui.add_space(velements::GRID_2);
 
-                            let item_h = 26.0_f32;
-                            let item_stride = 31.0_f32;
+                            let item_h = 28.0_f32;
+                            let item_stride = 36.0_f32;
                             let total_tabs = self.state.tabs.len();
                             let active_idx_opt = self.state.tabs.iter().position(|t| t.id == focused_id);
-                            let max_tabs_space = (lower_top - ui.cursor().min.y - 96.0).max(56.0);
+                            let max_tabs_space = (lower_top - ui.cursor().min.y - 88.0).max(64.0);
                             let mut rail_switch: Option<u64> = None;
                             let mut rail_close: Option<u64> = None;
                             let mut rail_new_tab = false;
@@ -6278,10 +6234,10 @@ impl eframe::App for VaneApp {
                                 .map(|t| (t.id, t.title.clone(), t.url.clone(), t.loading, t.is_private))
                                 .collect();
 
-                            // Reserve space for '+' New Tab button (31px) and optional sticky active chip (31px)
-                            let base_list_h = (max_tabs_space - 31.0).max(32.0);
+                            // Reserve 36px for '+' button; hug actual tab height when all tabs fit.
+                            let avail_list_h = (max_tabs_space - 36.0).max(item_h);
                             let pre_content_h = (total_tabs as f32) * item_stride;
-                            let mut pre_max_scroll = (pre_content_h - base_list_h).max(0.0);
+                            let mut pre_max_scroll = (pre_content_h - avail_list_h).max(0.0);
 
                             // Auto-center active tab when switching tabs or clicking jump chip
                             if let Some(aidx) = active_idx_opt {
@@ -6290,7 +6246,7 @@ impl eframe::App for VaneApp {
                                         aidx,
                                         item_stride,
                                         total_tabs,
-                                        base_list_h,
+                                        avail_list_h,
                                     );
                                     self.force_scroll_to_active_rail = false;
                                 }
@@ -6304,17 +6260,19 @@ impl eframe::App for VaneApp {
                                         item_h,
                                         item_stride,
                                         self.rail_scroll_offset,
-                                        base_list_h,
+                                        avail_list_h,
                                     )
                                 })
                                 .unwrap_or(ActiveTabScrollPos::Visible);
-                            let reserve_chip_h = if active_vis != ActiveTabScrollPos::Visible { 31.0 } else { 0.0 };
-                            let list_h = (base_list_h - reserve_chip_h).max(32.0);
+                            let reserve_chip_h = if active_vis != ActiveTabScrollPos::Visible { 36.0 } else { 0.0 };
+                            let list_h = pre_content_h
+                                .min((avail_list_h - reserve_chip_h).max(item_h))
+                                .max(item_h);
                             pre_max_scroll = (pre_content_h - list_h).max(0.0);
                             self.rail_scroll_offset = self.rail_scroll_offset.clamp(0.0, pre_max_scroll);
 
                             let list_top_start = ui.cursor().min.y;
-                            let full_zone_max_y = (list_top_start + list_h + reserve_chip_h + 36.0).min(lower_top);
+                            let full_zone_max_y = (list_top_start + list_h + reserve_chip_h + 40.0).min(lower_top);
                             let scroll_hit_rect = egui::Rect::from_min_max(
                                 egui::pos2(screen.min.x, list_top_start - 4.0),
                                 egui::pos2(screen.min.x + 42.0, full_zone_max_y),
@@ -6351,27 +6309,23 @@ impl eframe::App for VaneApp {
 
                             let draw_sticky_rail_chip = |app: &mut VaneApp, ui: &mut egui::Ui, up: bool, active_info: &(u64, String, String, bool, bool)| -> bool {
                                 let (chip_r, chip_resp) = ui.allocate_exact_size(egui::vec2(28.0, item_h), egui::Sense::click());
-                                let full_cp = ui.painter().with_clip_rect(egui::Rect::from_min_max(
-                                    egui::pos2(screen.min.x, chip_r.min.y - 4.0),
-                                    egui::pos2(screen.min.x + 40.0, chip_r.max.y + 4.0),
-                                ));
                                 let ch = motion::snappy_hover_t(ctx, egui::Id::new(("rail_sticky_chip", up)), chip_resp.hovered());
                                 paint_elevated_pill(
-                                    &full_cp,
+                                    ui.painter(),
                                     chip_r,
-                                    7.0,
+                                    8.0,
                                     lerp_color(p.accent_soft, p.surface_hover, ch * 0.25).gamma_multiply(rail_t),
                                     p.accent.gamma_multiply(rail_t),
-                                    rail_t * 0.65,
+                                    rail_t * 0.5,
                                 );
-                                full_cp.rect_stroke(
+                                ui.painter().rect_stroke(
                                     chip_r,
-                                    7.0,
+                                    8.0,
                                     egui::Stroke::new(1.5_f32, p.accent.gamma_multiply(rail_t)),
                                     egui::StrokeKind::Inside,
                                 );
                                 paint_real_favicon(
-                                    &full_cp,
+                                    ui.painter(),
                                     chip_r.center(),
                                     14.0,
                                     &active_info.2,
@@ -6382,27 +6336,16 @@ impl eframe::App for VaneApp {
                                     p,
                                 );
                                 let arrow_y = if up { chip_r.min.y + 3.0 } else { chip_r.max.y - 3.0 };
-                                full_cp.circle_filled(egui::pos2(chip_r.center().x, arrow_y), 5.0, p.accent.gamma_multiply(rail_t));
+                                ui.painter().circle_filled(egui::pos2(chip_r.center().x, arrow_y), 5.0, p.accent.gamma_multiply(rail_t));
                                 draw_scroll_arrow(
-                                    &full_cp,
+                                    ui.painter(),
                                     egui::pos2(chip_r.center().x, arrow_y),
                                     up,
                                     p.accent_on.gamma_multiply(rail_t),
                                 );
-                                let bar_r = egui::Rect::from_center_size(
-                                    egui::pos2(screen.min.x + 2.4, chip_r.center().y),
-                                    egui::vec2(3.5, 16.0),
-                                );
-                                full_cp.rect_filled(bar_r, 1.75, p.accent.gamma_multiply(rail_t));
-                                draw_active_pointer_triangle(
-                                    &full_cp,
-                                    egui::pos2(screen.min.x + 39.2, chip_r.center().y),
-                                    4.0,
-                                    p.accent.gamma_multiply(rail_t),
-                                );
                                 if chip_resp.hovered() {
                                     app.hover_preview = Some(HoverPreview {
-                                        title: active_info.1.clone(),
+                                        title: strip_title_badge(&active_info.1),
                                         subtitle: if up {
                                             "Active Tab · Click to jump up".to_string()
                                         } else {
@@ -6423,13 +6366,14 @@ impl eframe::App for VaneApp {
                                     if draw_sticky_rail_chip(self, ui, true, &rail_tabs[aidx]) {
                                         self.force_scroll_to_active_rail = true;
                                     }
-                                    ui.add_space(5.0);
+                                    ui.add_space(velements::GRID_2);
                                 }
                             } else if render_active_vis == ActiveTabScrollPos::Above && reserve_chip_h > 0.0 {
-                                ui.add_space(31.0);
+                                ui.add_space(36.0);
                             }
 
-                            // Scrollable clipped rail tab list spanning full 40px width so left bars & right ▸ pointers are never clipped
+                            // Use `ui.new_child` so the parent vertical cursor advances cleanly past `list_slot_rect`
+                            // and the '+' New Tab button NEVER overlaps Tab 1!
                             let (list_slot_rect, _) = ui.allocate_exact_size(egui::vec2(28.0, list_h), egui::Sense::hover());
                             let rail_list_rect = egui::Rect::from_min_max(
                                 egui::pos2(screen.min.x, list_slot_rect.min.y),
@@ -6437,219 +6381,214 @@ impl eframe::App for VaneApp {
                             );
                             tab_zone_bottom = tab_zone_bottom.max(rail_list_rect.max.y);
 
-                            let list_builder = egui::UiBuilder::new().max_rect(rail_list_rect);
-                            ui.scope_builder(list_builder, |ui| {
-                                ui.set_clip_rect(rail_list_rect);
-                                for (idx, (tid, t_title, t_url, t_loading, t_private)) in rail_tabs.iter().enumerate() {
-                                    let tid = *tid;
-                                    let is_active = tid == focused_id;
-                                    let y_top = rail_list_rect.min.y + (idx as f32) * item_stride - smooth_scroll;
-                                    if y_top + item_h < rail_list_rect.min.y - 4.0 || y_top > rail_list_rect.max.y + 4.0 {
-                                        continue;
-                                    }
-                                    let slide_rect = egui::Rect::from_min_size(
-                                        egui::pos2(list_slot_rect.min.x, y_top + (1.0 - rail_t) * -4.0),
-                                        egui::vec2(28.0, item_h),
-                                    );
-                                    let t_resp = ui.interact(
+                            let mut list_ui = ui.new_child(
+                                egui::UiBuilder::new()
+                                    .max_rect(rail_list_rect)
+                                    .layout(egui::Layout::top_down(egui::Align::Center)),
+                            );
+                            list_ui.set_clip_rect(rail_list_rect);
+                            for (idx, (tid, t_title, t_url, t_loading, t_private)) in rail_tabs.iter().enumerate() {
+                                let tid = *tid;
+                                let is_active = tid == focused_id;
+                                let y_top = rail_list_rect.min.y + (idx as f32) * item_stride - smooth_scroll;
+                                if y_top + item_h < rail_list_rect.min.y - 4.0 || y_top > rail_list_rect.max.y + 4.0 {
+                                    continue;
+                                }
+                                let slide_rect = egui::Rect::from_min_size(
+                                    egui::pos2(list_slot_rect.min.x, y_top),
+                                    egui::vec2(28.0, item_h),
+                                );
+                                let t_resp = list_ui.interact(
+                                    slide_rect,
+                                    list_ui.id().with(("rail_tab_btn", tid)),
+                                    egui::Sense::click(),
+                                );
+                                let mini_close_r = egui::Rect::from_center_size(
+                                    egui::pos2(slide_rect.max.x - 1.5, slide_rect.min.y + 2.5),
+                                    egui::vec2(12.0, 12.0),
+                                );
+                                let mc_resp = list_ui.interact(
+                                    mini_close_r,
+                                    list_ui.id().with(("rail_tab_close", tid)),
+                                    egui::Sense::click(),
+                                );
+                                let r_ht = motion::snappy_hover_t(
+                                    ctx,
+                                    t_resp.id.with("rail_tab_h"),
+                                    t_resp.hovered() || mc_resp.hovered() || is_active,
+                                );
+                                let fill = if is_active {
+                                    p.accent_soft
+                                } else {
+                                    lerp_color(p.surface, p.surface_hover, r_ht)
+                                }
+                                .gamma_multiply(rail_t);
+                                let border = if is_active {
+                                    p.accent
+                                } else {
+                                    lerp_color(p.border, p.accent.gamma_multiply(0.5), r_ht)
+                                }
+                                .gamma_multiply(rail_t);
+                                paint_elevated_pill(
+                                    list_ui.painter(),
+                                    slide_rect,
+                                    8.0,
+                                    fill,
+                                    border,
+                                    if is_active { rail_t * 0.4 } else { 0.0 },
+                                );
+                                if is_active {
+                                    list_ui.painter().rect_stroke(
                                         slide_rect,
-                                        ui.id().with(("rail_tab_btn", tid)),
-                                        egui::Sense::click(),
+                                        8.0,
+                                        egui::Stroke::new(1.6_f32, p.accent.gamma_multiply(rail_t)),
+                                        egui::StrokeKind::Inside,
                                     );
-                                    let mini_close_r = egui::Rect::from_center_size(
-                                        egui::pos2(slide_rect.max.x - 1.5, slide_rect.min.y + 2.5),
-                                        egui::vec2(12.0, 12.0),
+                                    list_ui.painter().circle_filled(
+                                        egui::pos2(slide_rect.center().x, slide_rect.max.y - 3.5),
+                                        2.0,
+                                        p.accent.gamma_multiply(rail_t),
                                     );
-                                    let mc_resp = ui.interact(
-                                        mini_close_r,
-                                        ui.id().with(("rail_tab_close", tid)),
-                                        egui::Sense::click(),
-                                    );
-                                    let r_ht = motion::snappy_hover_t(
-                                        ctx,
-                                        t_resp.id.with("rail_tab_h"),
-                                        t_resp.hovered() || mc_resp.hovered() || is_active,
-                                    );
-                                    let fill = if is_active {
-                                        p.accent_soft
-                                    } else {
-                                        lerp_color(p.surface, p.surface_hover, r_ht)
-                                    }
-                                    .gamma_multiply(rail_t);
-                                    let border = if is_active {
-                                        p.accent
-                                    } else {
-                                        lerp_color(p.border, p.accent.gamma_multiply(0.5), r_ht)
-                                    }
-                                    .gamma_multiply(rail_t);
-                                    paint_elevated_pill(
-                                        ui.painter(),
-                                        slide_rect,
-                                        7.0,
-                                        fill,
-                                        border,
-                                        if is_active { rail_t * 0.55 } else { 0.0 },
-                                    );
-                                    if is_active {
-                                        ui.painter().rect_stroke(
-                                            slide_rect,
-                                            7.0,
-                                            egui::Stroke::new(1.8_f32, p.accent.gamma_multiply(rail_t)),
-                                            egui::StrokeKind::Inside,
-                                        );
-                                        let bar_r = egui::Rect::from_center_size(
-                                            egui::pos2(rail_list_rect.min.x + 2.4, slide_rect.center().y),
-                                            egui::vec2(3.5, 18.0),
-                                        );
-                                        ui.painter().rect_filled(
-                                            bar_r,
-                                            1.75,
-                                            p.accent.gamma_multiply(rail_t),
-                                        );
-                                        draw_active_pointer_triangle(
-                                            ui.painter(),
-                                            egui::pos2(rail_list_rect.max.x - 0.8, slide_rect.center().y),
-                                            4.0,
-                                            p.accent.gamma_multiply(rail_t),
-                                        );
-                                    }
-
-                                    let is_real_loading = *t_loading
-                                        && !is_vane_url(t_url)
-                                        && !t_url.starts_with("chrome-extension://");
-                                    if is_real_loading {
-                                        ui.painter().circle_filled(
-                                            slide_rect.center(),
-                                            3.0,
-                                            p.accent.gamma_multiply(rail_t),
-                                        );
-                                    } else {
-                                        paint_real_favicon(
-                                            ui.painter(),
-                                            slide_rect.center(),
-                                            16.0,
-                                            t_url,
-                                            *t_private,
-                                            &self.favicon_textures,
-                                            &self.favicon_loader,
-                                            &mut self.favicon_requested,
-                                            p,
-                                        );
-                                    }
-
-                                    if is_active || t_resp.hovered() || mc_resp.hovered() {
-                                        ui.painter().circle_filled(
-                                            mini_close_r.center(),
-                                            5.6,
-                                            if mc_resp.hovered() {
-                                                p.close_hover
-                                            } else {
-                                                p.surface_elevated
-                                            },
-                                        );
-                                        ui.painter().circle_stroke(
-                                            mini_close_r.center(),
-                                            5.6,
-                                            egui::Stroke::new(0.9_f32, p.border),
-                                        );
-                                        draw_close_x(
-                                            ui.painter(),
-                                            mini_close_r.center(),
-                                            2.2,
-                                            if mc_resp.hovered() {
-                                                egui::Color32::WHITE
-                                            } else {
-                                                p.ink_muted
-                                            },
-                                        );
-                                    }
-                                    let t_resp = t_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-                                    if t_resp.hovered() && !mc_resp.hovered() {
-                                        self.hover_preview = Some(HoverPreview {
-                                            title: t_title.clone(),
-                                            subtitle: host_short(t_url),
-                                            anchor_y: slide_rect.min.y,
-                                            badge: if *t_private {
-                                                Some("Private")
-                                            } else if is_active {
-                                                Some("Current")
-                                            } else {
-                                                None
-                                            },
-                                            tab_id: Some(tid),
-                                            url: t_url.clone(),
-                                        });
-                                    }
-                                    if mc_resp
-                                        .on_hover_cursor(egui::CursorIcon::PointingHand)
-                                        .clicked()
-                                    {
-                                        rail_close = Some(tid);
-                                    } else if t_resp.secondary_clicked() {
-                                        let root_origin = ctx
-                                            .input(|i| i.viewport().inner_rect)
-                                            .map(|r| r.min)
-                                            .unwrap_or(egui::pos2(120.0, 80.0));
-                                        let pos = egui::pos2(
-                                            root_origin.x + 48.0,
-                                            root_origin.y + slide_rect.min.y.clamp(rail_list_rect.min.y, rail_list_rect.max.y - 26.0),
-                                        );
-                                        self.close_transient_overlays();
-                                        self.tab_action_menu = Some((tid, pos));
-                                        self.tab_action_opened_at = Some(Instant::now());
-                                        self.tab_action_was_focused = false;
-                                    } else if t_resp.clicked() && tid != focused_id {
-                                        rail_switch = Some(tid);
-                                    }
                                 }
 
-                                // Micro scroll track + bright accent tick marking where the active tab sits
-                                if pre_max_scroll > 1.0 && pre_content_h > 0.0 {
-                                    let track_x = rail_list_rect.max.x - 1.5;
-                                    let thumb_h = (list_h * (list_h / pre_content_h)).clamp(16.0, list_h);
-                                    let thumb_y = rail_list_rect.min.y
-                                        + (smooth_scroll / pre_max_scroll) * (list_h - thumb_h);
-                                    ui.painter().line_segment(
-                                        [
-                                            egui::pos2(track_x, thumb_y),
-                                            egui::pos2(track_x, thumb_y + thumb_h),
-                                        ],
-                                        egui::Stroke::new(2.0_f32, p.border.gamma_multiply(rail_t * 0.9)),
+                                let is_real_loading = *t_loading
+                                    && !is_vane_url(t_url)
+                                    && !t_url.starts_with("chrome-extension://");
+                                let icon_center = if is_active {
+                                    egui::pos2(slide_rect.center().x, slide_rect.center().y - 1.5)
+                                } else {
+                                    slide_rect.center()
+                                };
+                                if is_real_loading {
+                                    list_ui.painter().circle_filled(
+                                        icon_center,
+                                        3.0,
+                                        p.accent.gamma_multiply(rail_t),
                                     );
-                                    if let Some(aidx) = active_idx_opt {
-                                        let tick_frac = (aidx as f32 + 0.5) / total_tabs.max(1) as f32;
-                                        let tick_y = rail_list_rect.min.y + tick_frac * (list_h - 5.0);
-                                        ui.painter().rect_filled(
-                                            egui::Rect::from_min_size(
-                                                egui::pos2(track_x - 1.2, tick_y),
-                                                egui::vec2(2.8, 5.0),
-                                            ),
-                                            1.2,
-                                            p.accent.gamma_multiply(rail_t),
-                                        );
-                                    }
+                                } else {
+                                    paint_real_favicon(
+                                        list_ui.painter(),
+                                        icon_center,
+                                        15.0,
+                                        t_url,
+                                        *t_private,
+                                        &self.favicon_textures,
+                                        &self.favicon_loader,
+                                        &mut self.favicon_requested,
+                                        p,
+                                    );
                                 }
-                            });
+
+                                if is_active || t_resp.hovered() || mc_resp.hovered() {
+                                    list_ui.painter().circle_filled(
+                                        mini_close_r.center(),
+                                        5.6,
+                                        if mc_resp.hovered() {
+                                            p.close_hover
+                                        } else {
+                                            p.surface_elevated
+                                        },
+                                    );
+                                    list_ui.painter().circle_stroke(
+                                        mini_close_r.center(),
+                                        5.6,
+                                        egui::Stroke::new(0.9_f32, p.border),
+                                    );
+                                    draw_close_x(
+                                        list_ui.painter(),
+                                        mini_close_r.center(),
+                                        2.2,
+                                        if mc_resp.hovered() {
+                                            egui::Color32::WHITE
+                                        } else {
+                                            p.ink_muted
+                                        },
+                                    );
+                                }
+                                let t_resp = t_resp.on_hover_cursor(egui::CursorIcon::PointingHand);
+                                if t_resp.hovered() && !mc_resp.hovered() {
+                                    self.hover_preview = Some(HoverPreview {
+                                        title: strip_title_badge(t_title),
+                                        subtitle: host_short(t_url),
+                                        anchor_y: slide_rect.min.y,
+                                        badge: if *t_private {
+                                            Some("Private")
+                                        } else if is_active {
+                                            Some("Current")
+                                        } else {
+                                            None
+                                        },
+                                        tab_id: Some(tid),
+                                        url: t_url.clone(),
+                                    });
+                                }
+                                if mc_resp
+                                    .on_hover_cursor(egui::CursorIcon::PointingHand)
+                                    .clicked()
+                                {
+                                    rail_close = Some(tid);
+                                } else if t_resp.secondary_clicked() {
+                                    let root_origin = ctx
+                                        .input(|i| i.viewport().inner_rect)
+                                        .map(|r| r.min)
+                                        .unwrap_or(egui::pos2(120.0, 80.0));
+                                    let pos = egui::pos2(
+                                        root_origin.x + 48.0,
+                                        root_origin.y + slide_rect.min.y.clamp(rail_list_rect.min.y, rail_list_rect.max.y - 28.0),
+                                    );
+                                    self.close_transient_overlays();
+                                    self.tab_action_menu = Some((tid, pos));
+                                    self.tab_action_opened_at = Some(Instant::now());
+                                    self.tab_action_was_focused = false;
+                                } else if t_resp.clicked() && tid != focused_id {
+                                    rail_switch = Some(tid);
+                                }
+                            }
+
+                            // Subtle scroll thumb + active-tab accent position tick when scrollable
+                            if pre_max_scroll > 1.0 && pre_content_h > 0.0 {
+                                let track_x = rail_list_rect.max.x - 1.5;
+                                let thumb_h = (list_h * (list_h / pre_content_h)).clamp(16.0, list_h);
+                                let thumb_y = rail_list_rect.min.y
+                                    + (smooth_scroll / pre_max_scroll) * (list_h - thumb_h);
+                                list_ui.painter().line_segment(
+                                    [
+                                        egui::pos2(track_x, thumb_y),
+                                        egui::pos2(track_x, thumb_y + thumb_h),
+                                    ],
+                                    egui::Stroke::new(2.0_f32, p.border.gamma_multiply(rail_t * 0.9)),
+                                );
+                                if let Some(aidx) = active_idx_opt {
+                                    let tick_frac = (aidx as f32 + 0.5) / total_tabs.max(1) as f32;
+                                    let tick_y = rail_list_rect.min.y + tick_frac * (list_h - 5.0);
+                                    list_ui.painter().rect_filled(
+                                        egui::Rect::from_min_size(
+                                            egui::pos2(track_x - 1.2, tick_y),
+                                            egui::vec2(2.8, 5.0),
+                                        ),
+                                        1.2,
+                                        p.accent.gamma_multiply(rail_t),
+                                    );
+                                }
+                            }
 
                             // Sticky bottom Active Tab chip when scrolled above the active tab
                             if active_vis == ActiveTabScrollPos::Below {
-                                ui.add_space(5.0);
+                                ui.add_space(velements::GRID_2);
                                 if let Some(aidx) = active_idx_opt {
                                     if draw_sticky_rail_chip(self, ui, false, &rail_tabs[aidx]) {
                                         self.force_scroll_to_active_rail = true;
                                     }
                                 }
                             }
-                            ui.add_space(5.0);
+                            ui.add_space(velements::GRID_2);
 
-                            // Quick '+' New Tab button directly below tabs in hover mode
+                            // Quick '+' New Tab button strictly below the last tab (zero overlap)
                             let (plus_rect, plus_resp) = ui.allocate_exact_size(
-                                egui::vec2(28.0, 26.0),
+                                egui::vec2(28.0, 28.0),
                                 egui::Sense::click(),
                             );
                             tab_zone_bottom = tab_zone_bottom.max(plus_rect.max.y);
-                            let plus_slide =
-                                plus_rect.translate(egui::vec2(0.0, (1.0 - rail_t) * -4.0));
                             let plus_hov = motion::snappy_hover_t(
                                 ctx,
                                 plus_resp.id.with("rail_plus_hov"),
@@ -6657,14 +6596,14 @@ impl eframe::App for VaneApp {
                             );
                             if plus_hov > 0.01 {
                                 ui.painter().rect_filled(
-                                    plus_slide,
-                                    7.0,
+                                    plus_rect,
+                                    8.0,
                                     p.surface_hover.gamma_multiply(rail_t * plus_hov),
                                 );
                             }
                             ui.painter().rect_stroke(
-                                plus_slide,
-                                7.0,
+                                plus_rect,
+                                8.0,
                                 egui::Stroke::new(
                                     1.0_f32,
                                     lerp_color(p.border, p.accent, plus_hov * 0.7)
@@ -6674,7 +6613,7 @@ impl eframe::App for VaneApp {
                             );
                             draw_plus_icon(
                                 ui.painter(),
-                                plus_slide.center(),
+                                plus_rect.center(),
                                 4.5,
                                 lerp_color(p.ink_muted, p.accent, plus_hov)
                                     .gamma_multiply(rail_t),
@@ -6685,7 +6624,7 @@ impl eframe::App for VaneApp {
                                 self.hover_preview = Some(HoverPreview {
                                     title: "New Tab".to_string(),
                                     subtitle: "Ctrl+T".to_string(),
-                                    anchor_y: plus_slide.min.y,
+                                    anchor_y: plus_rect.min.y,
                                     badge: None,
                                     tab_id: None,
                                     url: String::new(),
@@ -8296,16 +8235,7 @@ impl VaneApp {
             self.persist();
         }
 
-        ui.add_space(6.0);
-        let div_rect = ui.available_rect_before_wrap();
-        ui.painter().line_segment(
-            [
-                egui::pos2(div_rect.min.x + 2.0, div_rect.min.y),
-                egui::pos2(div_rect.min.x + inner_w - 2.0, div_rect.min.y),
-            ],
-            egui::Stroke::new(1.0_f32, p.hairline),
-        );
-        ui.add_space(10.0);
+        ui.add_space(velements::GRID_3);
 
         let ve_tokens = velements::resolve_tokens(
             ctx.screen_rect().size(),
@@ -8383,20 +8313,20 @@ impl VaneApp {
                         paint_elevated_pill(
                             ui.painter(),
                             br,
-                            9.0,
+                            8.0,
                             lerp_color(p.accent_soft, p.surface_active, bh * 0.3),
                             p.accent,
-                            0.35,
+                            0.25,
                         );
-                        ui.painter().rect_filled(
-                            egui::Rect::from_center_size(egui::pos2(br.min.x + 3.5, br.center().y), egui::vec2(3.0, 15.0)),
-                            1.5,
+                        ui.painter().circle_filled(
+                            egui::pos2(br.min.x + 10.0, br.center().y),
+                            2.8,
                             p.accent,
                         );
                         paint_real_favicon(
                             ui.painter(),
-                            egui::pos2(br.min.x + 16.0, br.center().y),
-                            13.5,
+                            egui::pos2(br.min.x + 24.0, br.center().y),
+                            14.0,
                             at_url,
                             at_priv,
                             &self.favicon_textures,
@@ -8404,26 +8334,27 @@ impl VaneApp {
                             &mut self.favicon_requested,
                             p,
                         );
-                        let mc = ((br.width() - 96.0) / 6.5).floor().max(5.0) as usize;
+                        let clean_at = strip_title_badge(at_title);
+                        let mc = ((br.width() - 104.0) / 6.8).floor().max(5.0) as usize;
                         ui.painter().text(
-                            egui::pos2(br.min.x + 28.0, br.center().y),
+                            egui::pos2(br.min.x + 36.0, br.center().y),
                             egui::Align2::LEFT_CENTER,
-                            truncate_chars(at_title, mc),
-                            egui::FontId::proportional(11.6),
+                            truncate_chars(&clean_at, mc),
+                            egui::FontId::proportional(12.0),
                             p.ink,
                         );
                         ui.painter().text(
-                            egui::pos2(br.max.x - 22.0, br.center().y),
+                            egui::pos2(br.max.x - 24.0, br.center().y),
                             egui::Align2::RIGHT_CENTER,
                             "Current",
-                            egui::FontId::proportional(9.8),
+                            egui::FontId::proportional(11.0),
                             p.accent,
                         );
-                        draw_scroll_arrow(ui.painter(), egui::pos2(br.max.x - 11.0, br.center().y), true, p.accent);
+                        draw_scroll_arrow(ui.painter(), egui::pos2(br.max.x - 12.0, br.center().y), true, p.accent);
                         if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Jump to active tab above").clicked() {
                             self.force_scroll_to_active_sidebar = true;
                         }
-                        ui.add_space(4.0);
+                        ui.add_space(velements::GRID_1);
                     }
                 }
                 egui::ScrollArea::vertical()
@@ -8996,24 +8927,18 @@ impl VaneApp {
                                         .interact(right_r, ui.id().with(("split_r", sec_id)), egui::Sense::click())
                                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                                     if focused_id == tid {
-                                        ui.painter().rect_filled(left_r.shrink(2.5), 8.5, p.accent_soft);
-                                        ui.painter().rect_filled(
-                                            egui::Rect::from_center_size(egui::pos2(left_r.min.x + 3.0, left_r.center().y), egui::vec2(3.0, 18.0)),
-                                            1.5,
-                                            p.accent,
-                                        );
+                                        ui.painter().rect_filled(left_r.shrink(2.0), 8.0, p.accent_soft);
+                                        ui.painter().rect_stroke(left_r.shrink(2.0), 8.0, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
+                                        ui.painter().circle_filled(egui::pos2(left_r.center().x, left_r.max.y - 4.0), 2.0, p.accent);
                                     } else if left_resp.hovered() {
-                                        ui.painter().rect_filled(left_r.shrink(2.5), 8.5, p.surface_hover);
+                                        ui.painter().rect_filled(left_r.shrink(2.0), 8.0, p.surface_hover);
                                     }
                                     if focused_id == sec_id {
-                                        ui.painter().rect_filled(right_r.shrink(2.5), 8.5, p.accent_soft);
-                                        ui.painter().rect_filled(
-                                            egui::Rect::from_center_size(egui::pos2(right_r.min.x + 3.0, right_r.center().y), egui::vec2(3.0, 18.0)),
-                                            1.5,
-                                            p.accent,
-                                        );
+                                        ui.painter().rect_filled(right_r.shrink(2.0), 8.0, p.accent_soft);
+                                        ui.painter().rect_stroke(right_r.shrink(2.0), 8.0, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
+                                        ui.painter().circle_filled(egui::pos2(right_r.center().x, right_r.max.y - 4.0), 2.0, p.accent);
                                     } else if right_resp.hovered() {
-                                        ui.painter().rect_filled(right_r.shrink(2.5), 8.5, p.surface_hover);
+                                        ui.painter().rect_filled(right_r.shrink(2.0), 8.0, p.surface_hover);
                                     }
                                     if focused_id == tid || focused_id == sec_id {
                                         active_row_rect_seen = Some(pair_r);
@@ -9095,7 +9020,7 @@ impl VaneApp {
                         .is_some_and(|d| d.active && d.split_target == Some(tid));
 
                     let (full_row_rect, row_resp) = ui.allocate_exact_size(
-                        egui::vec2(inner_w, 34.0),
+                        egui::vec2(inner_w, ve_tokens.tab_row_h),
                         egui::Sense::click_and_drag(),
                     );
                     let row_rect = if let Some(gcol) = group_col {
@@ -9163,28 +9088,19 @@ impl VaneApp {
                             ui.painter(),
                             row_rect,
                             10.0,
-                            lerp_color(p.surface_active, p.accent_soft, 0.48),
-                            lerp_color(p.border, p.accent, 0.58),
-                            0.45,
+                            lerp_color(p.surface_active, p.accent_soft, 0.28),
+                            p.accent,
+                            0.3,
                         );
                         ui.painter().rect_stroke(
                             row_rect,
                             10.0,
-                            egui::Stroke::new(1.25_f32, lerp_color(p.border, p.accent, 0.58)),
+                            egui::Stroke::new(1.25_f32, p.accent),
                             egui::StrokeKind::Inside,
                         );
-                        ui.painter().rect_filled(
-                            egui::Rect::from_center_size(
-                                egui::pos2(row_rect.min.x + 2.5, row_rect.center().y),
-                                egui::vec2(3.5, 18.0),
-                            ),
-                            1.75,
-                            p.accent,
-                        );
-                        draw_active_pointer_triangle(
-                            ui.painter(),
-                            egui::pos2(row_rect.min.x + 10.5, row_rect.center().y),
-                            3.6,
+                        ui.painter().circle_filled(
+                            egui::pos2(row_rect.min.x + 10.0, row_rect.center().y),
+                            2.8,
                             p.accent,
                         );
                         active_row_rect_seen = Some(row_rect);
@@ -9208,7 +9124,7 @@ impl VaneApp {
                     }
 
                     let alpha = if is_dragged { 0.42 } else { 1.0 };
-                    let mut text_x = row_rect.min.x + if is_focused { 15.0 } else { 11.0 };
+                    let mut text_x = row_rect.min.x + if is_focused { 18.0 } else { 12.0 };
                     if *t_suspended {
                         ui.painter().text(
                             egui::pos2(text_x, row_rect.center().y),
@@ -9271,13 +9187,14 @@ impl VaneApp {
                     } else {
                         28.0
                     };
+                    let display_title = strip_title_badge(t_title);
                     let avail_chars =
-                        ((row_rect.max.x - right_pad - text_x) / 6.7).floor().max(6.0) as usize;
+                        ((row_rect.max.x - right_pad - text_x) / 6.9).floor().max(6.0) as usize;
                     ui.painter().text(
                         egui::pos2(text_x, row_rect.center().y),
                         egui::Align2::LEFT_CENTER,
-                        truncate_chars(t_title, avail_chars),
-                        egui::FontId::proportional(12.5),
+                        truncate_chars(&display_title, avail_chars),
+                        egui::FontId::proportional(ve_tokens.type_scale.body),
                         lerp_color(p.ink_muted, p.ink, ht).gamma_multiply(alpha),
                     );
 
@@ -9489,26 +9406,26 @@ impl VaneApp {
             });
                 if show_active_below {
                     if let Some((ref at_title, ref at_url, at_priv)) = active_banner_meta {
-                        ui.add_space(4.0);
+                        ui.add_space(velements::GRID_1);
                         let (br, bresp) = ui.allocate_exact_size(egui::vec2(inner_w, 28.0), egui::Sense::click());
                         let bh = motion::snappy_hover_t(ctx, egui::Id::new("sb_jump_below"), bresp.hovered());
                         paint_elevated_pill(
                             ui.painter(),
                             br,
-                            9.0,
+                            8.0,
                             lerp_color(p.accent_soft, p.surface_active, bh * 0.3),
                             p.accent,
-                            0.35,
+                            0.25,
                         );
-                        ui.painter().rect_filled(
-                            egui::Rect::from_center_size(egui::pos2(br.min.x + 3.5, br.center().y), egui::vec2(3.0, 15.0)),
-                            1.5,
+                        ui.painter().circle_filled(
+                            egui::pos2(br.min.x + 10.0, br.center().y),
+                            2.8,
                             p.accent,
                         );
                         paint_real_favicon(
                             ui.painter(),
-                            egui::pos2(br.min.x + 16.0, br.center().y),
-                            13.5,
+                            egui::pos2(br.min.x + 24.0, br.center().y),
+                            14.0,
                             at_url,
                             at_priv,
                             &self.favicon_textures,
@@ -9516,22 +9433,23 @@ impl VaneApp {
                             &mut self.favicon_requested,
                             p,
                         );
-                        let mc = ((br.width() - 96.0) / 6.5).floor().max(5.0) as usize;
+                        let clean_at = strip_title_badge(at_title);
+                        let mc = ((br.width() - 104.0) / 6.8).floor().max(5.0) as usize;
                         ui.painter().text(
-                            egui::pos2(br.min.x + 28.0, br.center().y),
+                            egui::pos2(br.min.x + 36.0, br.center().y),
                             egui::Align2::LEFT_CENTER,
-                            truncate_chars(at_title, mc),
-                            egui::FontId::proportional(11.6),
+                            truncate_chars(&clean_at, mc),
+                            egui::FontId::proportional(12.0),
                             p.ink,
                         );
                         ui.painter().text(
-                            egui::pos2(br.max.x - 22.0, br.center().y),
+                            egui::pos2(br.max.x - 24.0, br.center().y),
                             egui::Align2::RIGHT_CENTER,
                             "Current",
-                            egui::FontId::proportional(9.8),
+                            egui::FontId::proportional(11.0),
                             p.accent,
                         );
-                        draw_scroll_arrow(ui.painter(), egui::pos2(br.max.x - 11.0, br.center().y), false, p.accent);
+                        draw_scroll_arrow(ui.painter(), egui::pos2(br.max.x - 12.0, br.center().y), false, p.accent);
                         if bresp.on_hover_cursor(egui::CursorIcon::PointingHand).on_hover_text("Jump to active tab below").clicked() {
                             self.force_scroll_to_active_sidebar = true;
                         }
@@ -10113,17 +10031,8 @@ impl VaneApp {
                 }
             }
         }
-        // Single-row clean Bottom Sidebar Dock: Pip mascot logo | Split | Downloads | Plugins | ... | Settings Gear
-        ui.add_space(4.0);
-        let fdiv = ui.available_rect_before_wrap();
-        ui.painter().line_segment(
-            [
-                egui::pos2(fdiv.min.x + 2.0, fdiv.min.y),
-                egui::pos2(fdiv.min.x + inner_w - 2.0, fdiv.min.y),
-            ],
-            egui::Stroke::new(1.0_f32, p.hairline),
-        );
-        ui.add_space(5.0);
+        // Single-row clean Bottom Sidebar Dock (zero divider lines — pure 8pt spatial rhythm)
+        ui.add_space(velements::GRID_2);
 
         let has_active_dl = self
             .state
@@ -13021,7 +12930,27 @@ impl VaneApp {
                                     }
                                     let vp_sz = ctx.screen_rect().size();
                                     let resolved = velements::resolve_tokens(vp_sz, self.state.velements_density);
-                                    ui.add_space(4.0);
+                                    ui.add_space(velements::GRID_2);
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new("Motion").size(12.0).color(p.ink));
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            let cur_m = if self.state.reduce_motion { 1 } else { 0 };
+                                            if let Some(pick) = widgets::apple_segmented(
+                                                ui,
+                                                win_ctx,
+                                                egui::Id::new("seg_reduce_motion"),
+                                                &["Smooth", "None"],
+                                                cur_m,
+                                                p,
+                                            ) {
+                                                self.state.reduce_motion = pick == 1;
+                                                motion::set_reduce_motion(self.state.reduce_motion);
+                                                self.persist();
+                                                root_dirty = true;
+                                            }
+                                        });
+                                    });
+                                    ui.add_space(velements::GRID_1);
                                     ui.label(
                                         egui::RichText::new(format!(
                                             "Active profile: {} ({:.0} × {:.0}) · Persisted across restarts",
@@ -14647,7 +14576,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.20 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.21 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -19027,8 +18956,8 @@ impl VaneApp {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
             .unwrap_or(720.0);
-        let pop_w = if is_tab_card { 264.0_f32 } else { 228.0_f32 };
-        let pop_h = if is_tab_card { 196.0_f32 } else { 52.0_f32 };
+        let pop_w = if is_tab_card { 280.0_f32 } else { 248.0_f32 };
+        let pop_h = if is_tab_card { 216.0_f32 } else { 64.0_f32 };
         let pop_x = (root_origin.x + rail_w + 8.0).round();
         let pop_y = (root_origin.y + prev.anchor_y)
             .clamp(root_origin.y + 8.0, root_origin.y + (root_h - pop_h - 8.0).max(8.0))
@@ -19049,15 +18978,17 @@ impl VaneApp {
         ctx.show_viewport_immediate(vp_id, builder, |pv_ctx, _class| {
             configure_child_popup_frame(frame, "Vane Preview", dark, border_rgb);
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::symmetric(10, 9)))
+                .frame(egui::Frame::new().fill(p.surface_elevated).inner_margin(egui::Margin::same(12)))
                 .show(pv_ctx, |ui| {
+                    let clean_title = strip_title_badge(&prev.title);
                     ui.horizontal(|ui| {
-                        if is_tab_card && !prev.url.is_empty() {
+                        ui.spacing_mut().item_spacing.x = velements::GRID_2;
+                        if !prev.url.is_empty() {
                             let (ir, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
                             paint_real_favicon(
                                 ui.painter(),
                                 ir.center(),
-                                14.5,
+                                15.0,
                                 &prev.url,
                                 prev.badge == Some("Private"),
                                 &self.favicon_textures,
@@ -19066,26 +18997,33 @@ impl VaneApp {
                                 p,
                             );
                         }
-                        ui.label(
-                            egui::RichText::new(truncate_chars(&prev.title, if is_tab_card { 22 } else { 26 }))
-                                .size(12.2)
-                                .strong()
-                                .color(p.ink),
+                        let badge_reserve = if prev.badge.is_some() { 60.0 } else { 0.0 };
+                        let title_avail = (ui.available_width() - badge_reserve).max(72.0);
+                        let max_title_chars = (title_avail / 7.2).floor().max(8.0) as usize;
+                        ui.add(
+                            egui::Label::new(
+                                egui::RichText::new(truncate_chars(&clean_title, max_title_chars))
+                                    .size(velements::VTypeScale::default().body)
+                                    .strong()
+                                    .color(p.ink),
+                            )
+                            .wrap_mode(egui::TextWrapMode::Extend),
                         );
                         if let Some(badge) = prev.badge {
                             ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                let (br, _) = ui.allocate_exact_size(egui::vec2(46.0, 16.0), egui::Sense::hover());
-                                ui.painter().rect_filled(br, 8.0, p.accent_soft);
+                                let (br, _) = ui.allocate_exact_size(egui::vec2(52.0, 20.0), egui::Sense::hover());
+                                ui.painter().rect_filled(br, 10.0, p.accent_soft);
                                 ui.painter().text(
                                     br.center(),
                                     egui::Align2::CENTER_CENTER,
                                     badge,
-                                    egui::FontId::proportional(9.5),
+                                    egui::FontId::proportional(10.5),
                                     p.accent,
                                 );
                             });
                         }
                     });
+                    ui.add_space(velements::GRID_1);
                     let ram_txt = prev.tab_id.and_then(|id| {
                         let t = self.state.tabs.iter().find(|x| x.id == id)?;
                         if t.suspended {
@@ -19101,12 +19039,12 @@ impl VaneApp {
                     };
                     ui.label(
                         egui::RichText::new(sub_line)
-                            .size(10.4)
+                            .size(11.5)
                             .color(p.ink_muted),
                     );
                     if is_tab_card {
-                        ui.add_space(6.0);
-                        let (tr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 126.0), egui::Sense::hover());
+                        ui.add_space(velements::GRID_2);
+                        let (tr, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 132.0), egui::Sense::hover());
                         ui.painter().rect_filled(tr, 8.0, p.surface);
                         if let Some(tex) = &thumb_tex {
                             ui.painter().image(
