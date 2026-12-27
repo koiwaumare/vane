@@ -28,7 +28,7 @@ use theme::{css_hex, lerp_color, paint_elevated_pill, swatch_color, tab_group_co
 use vane_core::model::now_secs;
 use vane_core::{
     evaluate_command, extract_host, generate_totp, is_vane_url, load_state,
-    normalize_input_url_for_veil, normalize_input_url_with_engine, parse_otpauth_uri,
+    normalize_input_url_with_engine, parse_otpauth_uri,
     resolve_quick_search_url,
     load_notes, save_notes_atomic, save_state_atomic, scan_extensions_dir, site_search_label, suspend_idle_tabs, AccentTheme, NoteItem, NotesStore, WindowSurfaceStyle,
     AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark, BookmarkFolder, CommandKind,
@@ -329,7 +329,11 @@ struct VaneApp {
     recently_closed_urls: Vec<String>,
     dirty_internal_tabs: BTreeSet<u64>,
     tab_loading_since: HashMap<u64, Instant>,
-    tab_load_retried: BTreeSet<u64>,
+    tab_ever_heartbeated: BTreeSet<u64>,
+    tab_focused_since: Instant,
+    last_foreground_since: Instant,
+    was_foreground_last_frame: bool,
+    loading_pill_visible: bool,
     fullscreen_tab: Option<u64>,
     pre_fullscreen_maximized: bool,
     news_fetcher: NewsFetcher,
@@ -687,6 +691,9 @@ impl VaneApp {
             .map(|e| e.path.clone())
             .collect();
         let valid_ext_dirs = collect_valid_extension_dirs(&enabled_ext_dirs);
+        state.veil_region = VeilRegion::Off;
+        state.veil_proxy_url.clear();
+        state.veil_search_engine = VeilSearchEngine::GoogleGlobalNcr;
         let initial_veil_cfg = VeilNetworkConfig {
             region: state.veil_region,
             proxy_url: state.veil_proxy_url.clone(),
@@ -866,7 +873,11 @@ impl VaneApp {
             recently_closed_urls: Vec::new(),
             dirty_internal_tabs: BTreeSet::new(),
             tab_loading_since: HashMap::new(),
-            tab_load_retried: BTreeSet::new(),
+            tab_ever_heartbeated: BTreeSet::new(),
+            tab_focused_since: Instant::now(),
+            last_foreground_since: Instant::now(),
+            was_foreground_last_frame: true,
+            loading_pill_visible: false,
             fullscreen_tab: None,
             pre_fullscreen_maximized: false,
             news_fetcher,
@@ -2157,7 +2168,15 @@ impl VaneApp {
     }
 
     fn refresh_tab_ram_estimates(&mut self) {
-        if self.last_ram_poll.elapsed() < Duration::from_secs(3) && !self.tab_ram_mb.is_empty() {
+        if self.resizing_sidebar
+            || self.resizing_split
+            || self.resizing_ai_panel
+            || self.resizing_devtools
+            || self.dragging_tab.is_some()
+        {
+            return;
+        }
+        if self.last_ram_poll.elapsed() < Duration::from_secs(10) && !self.tab_ram_mb.is_empty() {
             return;
         }
         self.last_ram_poll = Instant::now();
@@ -2900,7 +2919,12 @@ impl VaneApp {
     }
 
     fn open_new_tab_with_privacy(&mut self, raw_url: &str, focus: bool, is_private: bool) -> u64 {
-        let url = normalize_input_url_with_engine(raw_url, self.state.search_engine);
+        let engine = if is_private {
+            SearchEngine::Google
+        } else {
+            self.state.search_engine
+        };
+        let url = normalize_input_url_with_engine(raw_url, engine);
         if url == "vane://newtab"
             && !is_private
             && self.state.wallpaper_auto_switch == "every_tab"
@@ -3056,8 +3080,11 @@ impl VaneApp {
             t.touch();
         }
         self.tab_last_used.insert(id, Instant::now());
+        self.tab_last_heartbeat.insert(id, Instant::now());
+        self.tab_focused_since = Instant::now();
         if let Some(pid) = partner {
             self.tab_last_used.insert(pid, Instant::now());
+            self.tab_last_heartbeat.insert(pid, Instant::now());
         }
         for tid in [id, self.state.active_tab_id] {
             if self.dirty_internal_tabs.remove(&tid) {
@@ -3092,7 +3119,9 @@ impl VaneApp {
         }
         self.tab_media.remove(&tab_id);
         self.tab_loading_since.remove(&tab_id);
-        self.tab_load_retried.remove(&tab_id);
+        self.tab_last_heartbeat.remove(&tab_id);
+        self.tab_ever_heartbeated.remove(&tab_id);
+        self.tab_last_recovered.remove(&tab_id);
         if self.last_media_tab == Some(tab_id) {
             self.last_media_tab = None;
         }
@@ -3251,7 +3280,7 @@ impl VaneApp {
         let url = self.state.tabs[idx].url.clone();
         let zoom = self.state.tabs[idx].zoom;
         let is_private = self.state.tabs[idx].is_private;
-        let data = self.build_internal_data();
+        let data = self.build_internal_data_for(is_private);
         let shield = self.effective_shield_config();
         if let Err(err) = self.engine.open_tab(
             tab_id,
@@ -3272,16 +3301,14 @@ impl VaneApp {
         let is_priv_hint = self
             .tab_index(tab_id)
             .is_some_and(|i| self.state.tabs[i].is_private);
-        let url = if is_priv_hint {
-            normalize_input_url_for_veil(
-                raw_input,
-                self.state.veil_search_engine,
-                self.state.veil_region,
-                &self.state.veil_custom_search_url,
-            )
-        } else {
-            normalize_input_url_with_engine(raw_input, self.state.search_engine)
-        };
+        let url = normalize_input_url_with_engine(
+            raw_input,
+            if is_priv_hint {
+                SearchEngine::Google
+            } else {
+                self.state.search_engine
+            },
+        );
         let Some(idx) = self.tab_index(tab_id) else {
             return;
         };
@@ -3294,7 +3321,8 @@ impl VaneApp {
             tab.touch();
             (tab.zoom, tab.is_private, web)
         };
-        self.tab_load_retried.remove(&tab_id);
+        self.tab_last_heartbeat.insert(tab_id, Instant::now());
+        self.tab_ever_heartbeated.remove(&tab_id);
         if is_web {
             self.tab_loading_since.insert(tab_id, Instant::now());
         } else {
@@ -3325,7 +3353,7 @@ impl VaneApp {
                 self.cef_cursors.remove(&tab_id);
             }
         }
-        let data = self.build_internal_data();
+        let data = self.build_internal_data_for(is_private);
         let shield = self.effective_shield_config();
         if let Err(err) = self.engine.navigate(
             tab_id,
@@ -3366,7 +3394,7 @@ impl VaneApp {
                 }
             }
         }
-        let data = self.build_internal_data();
+        let data = self.build_internal_data_for(is_private);
         let shield = self.effective_shield_config();
         if let Err(err) = self.engine.reload_tab_fresh(
             tab_id,
@@ -3434,7 +3462,7 @@ impl VaneApp {
                         self.cef_textures.remove(&tab_id);
                     }
                 }
-                let data = self.build_internal_data();
+                let data = self.build_internal_data_for(is_private);
                 let shield = self.effective_shield_config();
                 let _ = self.engine.navigate(
                     tab_id,
@@ -3492,7 +3520,7 @@ impl VaneApp {
                         self.cef_textures.remove(&tab_id);
                     }
                 }
-                let data = self.build_internal_data();
+                let data = self.build_internal_data_for(is_private);
                 let shield = self.effective_shield_config();
                 let _ = self.engine.navigate(
                     tab_id,
@@ -4449,6 +4477,7 @@ impl VaneApp {
                 }
                 EngineEvent::LoadStarted { tab_id } => {
                     self.tab_last_heartbeat.insert(tab_id, Instant::now());
+                    self.tab_ever_heartbeated.remove(&tab_id);
                     if let Some(tab) = self.state.tabs.iter_mut().find(|t| t.id == tab_id) {
                         if !is_vane_url(&tab.url)
                             && !tab.url.starts_with("chrome-extension://")
@@ -4461,7 +4490,7 @@ impl VaneApp {
                 }
                 EngineEvent::LoadFinished { tab_id, url } => {
                     self.tab_loading_since.remove(&tab_id);
-                    self.tab_load_retried.remove(&tab_id);
+                    self.tab_last_heartbeat.insert(tab_id, Instant::now());
                     let host = host_short(&url).to_ascii_lowercase();
                     if let Some(rules) = self.state.shield_cosmetic_rules.get(&host) {
                         if !rules.is_empty() {
@@ -4670,6 +4699,7 @@ impl VaneApp {
                 }
                 EngineEvent::TabHeartbeat { tab_id, js_heap_mb } => {
                     self.tab_last_heartbeat.insert(tab_id, Instant::now());
+                    self.tab_ever_heartbeated.insert(tab_id);
                     if js_heap_mb > 0.0 {
                         self.tab_js_heap_mb.insert(tab_id, js_heap_mb);
                     }
@@ -5507,8 +5537,19 @@ impl eframe::App for VaneApp {
                 ctx.request_repaint_after(Duration::from_secs(rem.clamp(1, 5)));
             }
         }
-        // Auto-recover unresponsive/errored tabs watchdog
-        if self.state.auto_recover_tabs {
+        // Auto-recover unresponsive tabs watchdog (strict foreground + prior-heartbeat guard)
+        let app_fg = is_vane_process_foreground() && !is_minimized;
+        if app_fg && !self.was_foreground_last_frame {
+            self.last_foreground_since = Instant::now();
+            let fid = self.focused_tab_id();
+            self.tab_last_heartbeat.insert(fid, Instant::now());
+        }
+        self.was_foreground_last_frame = app_fg;
+        if self.state.auto_recover_tabs
+            && app_fg
+            && self.last_foreground_since.elapsed() >= Duration::from_secs(20)
+            && self.tab_focused_since.elapsed() >= Duration::from_secs(45)
+        {
             let mut check_ids = vec![self.focused_tab_id()];
             if self.state.split_view.enabled {
                 if let Some(sec) = self.state.split_view.secondary_tab_id {
@@ -5522,13 +5563,13 @@ impl eframe::App for VaneApp {
                     .is_some_and(|i| !is_vane_url(&self.state.tabs[i].url) && !self.state.tabs[i].suspended)
             });
             if has_web_tab {
-                if self.last_recovery_check.elapsed() >= Duration::from_secs(5) {
+                if self.last_recovery_check.elapsed() >= Duration::from_secs(10) {
                     self.last_recovery_check = Instant::now();
                     for tid in check_ids {
                         let cooldown_ok = self
                             .tab_last_recovered
                             .get(&tid)
-                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(60));
+                            .is_none_or(|t| t.elapsed() >= Duration::from_secs(180));
                         if !cooldown_ok {
                             continue;
                         }
@@ -5538,7 +5579,7 @@ impl eframe::App for VaneApp {
                         }) else {
                             continue;
                         };
-                        if suspended || is_vane_url(&url) || url.is_empty() {
+                        if suspended || has_err || loading || is_vane_url(&url) || url.is_empty() {
                             continue;
                         }
                         let media_busy = self
@@ -5548,25 +5589,23 @@ impl eframe::App for VaneApp {
                         if media_busy {
                             continue;
                         }
-                        let stalled_hb = !loading
-                            && !self.should_render_native(tid, &url)
+                        let stalled_hb = !self.should_render_native(tid, &url)
                             && self.engine.has_tab(tid)
+                            && self.tab_ever_heartbeated.contains(&tid)
                             && self
                                 .tab_last_heartbeat
                                 .get(&tid)
-                                .is_some_and(|hb| hb.elapsed() >= Duration::from_secs(45));
-                        if has_err || stalled_hb {
+                                .is_some_and(|hb| hb.elapsed() >= Duration::from_secs(90));
+                        if stalled_hb {
                             self.tab_last_recovered.insert(tid, Instant::now());
                             self.tab_last_heartbeat.insert(tid, Instant::now());
-                            if let Some(idx) = self.tab_index(tid) {
-                                self.state.tabs[idx].error = None;
-                            }
+                            self.tab_ever_heartbeated.remove(&tid);
                             self.reload_tab_fresh(tid, frame);
                             self.set_notice("Auto-recovered unresponsive tab.", false);
                         }
                     }
                 }
-                ctx.request_repaint_after(Duration::from_secs(5));
+                ctx.request_repaint_after(Duration::from_secs(10));
             }
         }
         if let Some(rates) = self.fx_fetcher.poll() {
@@ -14032,7 +14071,7 @@ impl VaneApp {
                                     });
                                     ui.label(
                                         egui::RichText::new(
-                                            "Watchdog checks active web tabs every 5s and recovers stalled or errored pages.",
+                                            "Watchdog monitors active tabs and recovers pages that stop responding for over 90s.",
                                         )
                                         .size(12.0)
                                         .color(p.ink_muted),
@@ -14482,7 +14521,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.24 · Made by koiwaumare",
+                                            "Version 1.6.25 · Made by koiwaumare",
                                             egui::FontId::proportional(11.0),
                                             p.accent,
                                         );
@@ -14523,7 +14562,7 @@ impl VaneApp {
                                     ui.label(egui::RichText::new("Built-In Vane Suite").strong());
                                     ui.add_space(4.0);
                                     for (name, desc) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.24 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.25 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -17572,9 +17611,11 @@ impl VaneApp {
         if !is_vane_process_foreground()
             || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
         {
+            self.loading_pill_visible = false;
             return;
         }
         let Some(idx) = self.tab_index(focused_id) else {
+            self.loading_pill_visible = false;
             return;
         };
         let tab = &self.state.tabs[idx];
@@ -17583,18 +17624,14 @@ impl VaneApp {
             && !tab.url.starts_with("chrome-extension://")
             && tab.url != "about:blank";
         if !is_loading_web {
+            self.loading_pill_visible = false;
             return;
         }
         if let Some(started) = self.tab_loading_since.get(&focused_id) {
-            let elapsed = started.elapsed();
-            if elapsed >= Duration::from_secs(7) && self.tab_load_retried.insert(focused_id) {
-                self.tab_loading_since.insert(focused_id, Instant::now());
-                self.reload_tab_fresh(focused_id, frame);
-                return;
-            }
-            if elapsed >= Duration::from_secs(12) {
+            if started.elapsed() >= Duration::from_secs(15) {
                 self.state.tabs[idx].loading = false;
                 self.tab_loading_since.remove(&focused_id);
+                self.loading_pill_visible = false;
                 return;
             }
         } else {
@@ -17634,7 +17671,10 @@ impl VaneApp {
         .with_mouse_passthrough(true);
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
-            configure_child_popup_frame(frame, "Vane Status", dark, border_rgb);
+            if !self.loading_pill_visible {
+                configure_child_popup_frame(frame, "Vane Status", dark, border_rgb);
+                self.loading_pill_visible = true;
+            }
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(p.surface_elevated))
                 .show(pop_ctx, |ui| {
@@ -17665,7 +17705,9 @@ impl VaneApp {
                     );
                 });
         });
-        ctx.request_repaint_after(Duration::from_millis(32));
+        if !self.state.reduce_motion {
+            ctx.request_repaint_after(Duration::from_millis(66));
+        }
     }
 
     /// Floating Download Notification Bar anchored bottom-right of the webpage viewport.

@@ -23,7 +23,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use raw_window_handle::HasWindowHandle;
 use vane_core::{
-    is_vane_url, DnsProvider, LoadedExtension, ShieldConfig, ShieldEngine, VeilRegion,
+    is_vane_url, DnsProvider, LoadedExtension, ShieldConfig, ShieldEngine,
     WindowSurfaceStyle,
 };
 use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -1505,6 +1505,8 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   setInterval(function(){
     if(!vaneSonicAnalyser) return;
     try {
+      const hasPlaying = Array.from(document.querySelectorAll('video,audio')).some(function(m){ return !m.paused && !m.ended; });
+      if(!hasPlaying) return;
       const tArr = new Uint8Array(vaneSonicAnalyser.frequencyBinCount);
       vaneSonicAnalyser.getByteTimeDomainData(tArr);
       let sum = 0;
@@ -2940,12 +2942,6 @@ impl VaneEngine {
             let yt_js = vane_sdk::VaneShieldEngine::youtube_adblock_init_script_for_webview();
             builder = builder.with_initialization_script_for_main_only(yt_js, true);
         }
-        let veil_region = VeilRegion::from_id(&internal_data.veil_region_id).unwrap_or(VeilRegion::Off);
-        if is_private && !is_internal && veil_region != VeilRegion::Off {
-            if let Some(veil_js) = cef_osr::build_veil_spoof_js(veil_region) {
-                builder = builder.with_initialization_script_for_main_only(veil_js, true);
-            }
-        }
 
         let bg_rgba = if internal_data.dark_mode {
             (0x19, 0x19, 0x1B, 0xFF)
@@ -2955,20 +2951,7 @@ impl VaneEngine {
         #[cfg(target_os = "windows")]
         {
             let browser_args = if is_private {
-                let mut args = self.chromium_args.clone();
-                let clean_proxy: String = internal_data
-                    .veil_proxy_url
-                    .trim()
-                    .chars()
-                    .filter(|c| !c.is_whitespace() && *c != '"' && *c != '\'')
-                    .collect();
-                if !clean_proxy.is_empty() {
-                    args.push_str(&format!(" --proxy-server={clean_proxy}"));
-                }
-                if veil_region != VeilRegion::Off {
-                    args.push_str(" --lang=en-US");
-                }
-                args
+                self.chromium_args.clone()
             } else if use_ext {
                 format!(
                     "{} --remote-debugging-port={} --remote-allow-origins=*",
@@ -3004,15 +2987,11 @@ impl VaneEngine {
             let _ = webview.zoom(zoom);
         }
 
-        let was_private = self.private_tabs.contains(&tab_id);
         let prev_view = self.views.insert(tab_id, webview);
         self.view_context_kind.insert(tab_id, ctx_kind);
         self.last_rects.insert(tab_id, rect);
         self.last_visible.insert(tab_id, true);
         if let Some(old) = prev_view {
-            if was_private {
-                let _ = old.clear_all_browsing_data();
-            }
             drop(old);
         }
         Ok(())
@@ -4034,7 +4013,7 @@ impl VaneEngine {
 
     pub fn unload_tab(&mut self, tab_id: u64) {
         if let Some(view) = self.views.remove(&tab_id) {
-            if self.private_tabs.remove(&tab_id) {
+            if self.private_tabs.remove(&tab_id) && self.private_tabs.is_empty() {
                 let _ = view.clear_all_browsing_data();
             }
         }

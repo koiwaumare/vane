@@ -451,9 +451,9 @@ fn default_shield_mode() -> u8 {
 /// Community & privacy-preserving search engines available exclusively in **Vane Veil**.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum VeilSearchEngine {
-    #[default]
     Startpage,
     Searxng,
+    #[default]
     GoogleGlobalNcr,
     Brave,
     DuckDuckGo,
@@ -497,7 +497,7 @@ impl VeilSearchEngine {
         match self {
             Self::Startpage => "Startpage (Anon Google)",
             Self::Searxng => "SearXNG (Community)",
-            Self::GoogleGlobalNcr => "Google Global NCR",
+            Self::GoogleGlobalNcr => "Google",
             Self::Brave => "Brave Search",
             Self::DuckDuckGo => "DuckDuckGo (Unfiltered)",
             Self::Custom => "Custom Search",
@@ -508,21 +508,18 @@ impl VeilSearchEngine {
         match self {
             Self::Startpage => "Startpage",
             Self::Searxng => "SearXNG",
-            Self::GoogleGlobalNcr => "Google NCR",
+            Self::GoogleGlobalNcr => "Google",
             Self::Brave => "Brave",
             Self::DuckDuckGo => "DDG",
             Self::Custom => "Custom",
         }
     }
 
-    pub fn search_url(self, encoded_query: &str, gl_code: &str, custom_template: &str) -> String {
-        let gl = if gl_code.trim().is_empty() { "ch" } else { gl_code.trim() };
+    pub fn search_url(self, encoded_query: &str, _gl_code: &str, custom_template: &str) -> String {
         match self {
             Self::Startpage => format!("https://www.startpage.com/sp/search?q={encoded_query}"),
             Self::Searxng => format!("https://searx.be/search?q={encoded_query}"),
-            Self::GoogleGlobalNcr => format!(
-                "https://www.google.com/search?q={encoded_query}&gl={gl}&hl=en&pws=0&safe=off&ncr=1"
-            ),
+            Self::GoogleGlobalNcr => SearchEngine::Google.search_url(encoded_query),
             Self::Brave => format!("https://search.brave.com/search?q={encoded_query}"),
             Self::DuckDuckGo => format!("https://duckduckgo.com/?q={encoded_query}&kp=-2&kl=wt-wt"),
             Self::Custom => {
@@ -544,8 +541,8 @@ impl VeilSearchEngine {
 /// Virtual region profile applied strictly inside **Vane Veil** sessions.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum VeilRegion {
-    Off,
     #[default]
+    Off,
     Switzerland,
     UnitedStates,
     Singapore,
@@ -1745,7 +1742,9 @@ mod tests {
         let sx = VeilSearchEngine::Searxng.search_url("rust+lang", "ch", "");
         assert!(sx.contains("searx.be/search?q=rust+lang"));
         let gn = VeilSearchEngine::GoogleGlobalNcr.search_url("test", "sg", "");
-        assert!(gn.contains("gl=sg") && gn.contains("ncr=1") && gn.contains("safe=off"));
+        assert!(gn.contains("https://www.google.com/search?") && gn.contains("q=test"));
+        assert_eq!(VeilSearchEngine::default(), VeilSearchEngine::GoogleGlobalNcr);
+        assert_eq!(VeilRegion::default(), VeilRegion::Off);
         let cust = VeilSearchEngine::Custom.search_url("hello", "ch", "https://whoogle.local/search?q={query}");
         assert_eq!(cust, "https://whoogle.local/search?q=hello");
     }

@@ -61,7 +61,7 @@ pub struct VeilNetworkConfig {
 impl Default for VeilNetworkConfig {
     fn default() -> Self {
         Self {
-            region: VeilRegion::Switzerland,
+            region: VeilRegion::Off,
             proxy_url: String::new(),
         }
     }
@@ -107,37 +107,6 @@ pub fn rewrite_google_url_for_veil(raw_url: &str, region: VeilRegion) -> Option<
     Some(format!(
         "https://www.google.com/search?q={encoded}&gl={}&hl=en&pws=0&safe=off&ncr=1",
         region.gl_code()
-    ))
-}
-
-pub(crate) fn build_veil_spoof_js(region: VeilRegion) -> Option<String> {
-    let (lat, lon) = region.coords()?;
-    let tz = region.timezone();
-    Some(format!(
-        r#"(function(){{
-  if(window.__vaneVeilSpoofed==="{id}")return;
-  window.__vaneVeilSpoofed="{id}";
-  try{{
-    const fakePos={{coords:{{latitude:{lat},longitude:{lon},accuracy:18,altitude:null,altitudeAccuracy:null,heading:null,speed:null}},timestamp:Date.now()}};
-    if(navigator.geolocation){{
-      navigator.geolocation.getCurrentPosition=function(ok){{if(typeof ok==="function")setTimeout(function(){{ok(fakePos);}},12);}};
-      navigator.geolocation.watchPosition=function(ok){{if(typeof ok==="function")setTimeout(function(){{ok(fakePos);}},12);return 1;}};
-      navigator.geolocation.clearWatch=function(){{}};
-    }}
-  }}catch(_){{}}
-  try{{
-    const origRO=Intl.DateTimeFormat.prototype.resolvedOptions;
-    Intl.DateTimeFormat.prototype.resolvedOptions=function(){{
-      const r=origRO.apply(this,arguments);
-      try{{r.timeZone="{tz}";}}catch(_){{}}
-      return r;
-    }};
-  }}catch(_){{}}
-}})();"#,
-        id = region.id(),
-        lat = lat,
-        lon = lon,
-        tz = tz
     ))
 }
 
@@ -609,7 +578,6 @@ impl Default for SharedViewport {
 #[derive(Clone)]
 struct SharedTabState {
     tab_id: u64,
-    is_private: bool,
     viewport: Arc<Mutex<SharedViewport>>,
     frame: Arc<Mutex<CefFrameBuffer>>,
     browser: Arc<Mutex<Option<SendBrowser>>>,
@@ -617,7 +585,6 @@ struct SharedTabState {
     events_tx: Sender<CefEvent>,
     repaint_cb: Arc<dyn Fn() + Send + Sync>,
     shield: Arc<RwLock<VaneShieldEngine>>,
-    veil_cfg: Arc<RwLock<VeilNetworkConfig>>,
     block_popups: Arc<AtomicBool>,
     dsp_cfg: Arc<RwLock<VaneAudioDspConfig>>,
     dsp_out: Arc<Mutex<Option<VaneAudioDspOutput>>>,
@@ -916,35 +883,6 @@ wrap_resource_request_handler! {
                     if is_main {
                         if let Some(stripped) = shield.strip_tracking_params(&req_url, &page_url) {
                             req.set_url(Some(&CefString::from(stripped.as_str())));
-                        }
-                    }
-                }
-
-                // 2) Veil-ONLY (private mode ONLY) virtual region headers & Google Global NCR rewrite
-                if self.state.is_private {
-                    let veil_region = self
-                        .state
-                        .veil_cfg
-                        .read()
-                        .map(|c| c.region)
-                        .unwrap_or(VeilRegion::Off);
-                    if veil_region != VeilRegion::Off {
-                        req.set_header_by_name(
-                            Some(&CefString::from("Accept-Language")),
-                            Some(&CefString::from(veil_region.accept_language())),
-                            1,
-                        );
-                        if is_main {
-                            if let Some(rewritten) =
-                                rewrite_google_url_for_veil(&req_url, veil_region)
-                            {
-                                req.set_url(Some(&CefString::from(rewritten.as_str())));
-                                req.set_header_by_name(
-                                    Some(&CefString::from("Referer")),
-                                    Some(&CefString::from("")),
-                                    1,
-                                );
-                            }
                         }
                     }
                 }
@@ -1365,17 +1303,6 @@ wrap_load_handler! {
                     }
                 }
                 f.execute_java_script(Some(&CefString::from(VANE_MEDIA_OBSERVER_JS)), Some(&empty), 0);
-                if self.state.is_private {
-                    let region = self
-                        .state
-                        .veil_cfg
-                        .read()
-                        .map(|c| c.region)
-                        .unwrap_or(VeilRegion::Off);
-                    if let Some(js) = build_veil_spoof_js(region) {
-                        f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
-                    }
-                }
             }));
         }
 
@@ -1414,17 +1341,6 @@ wrap_load_handler! {
                     }
                     if let Some(yt_js) = shield.youtube_adblock_js(&site_host) {
                         f.execute_java_script(Some(&CefString::from(yt_js.as_str())), Some(&empty), 0);
-                    }
-                }
-                if self.state.is_private {
-                    let region = self
-                        .state
-                        .veil_cfg
-                        .read()
-                        .map(|c| c.region)
-                        .unwrap_or(VeilRegion::Off);
-                    if let Some(js) = build_veil_spoof_js(region) {
-                        f.execute_java_script(Some(&CefString::from(js.as_str())), Some(&empty), 0);
                     }
                 }
             }));
@@ -1959,7 +1875,6 @@ impl CefOsrManager {
 
         let state = SharedTabState {
             tab_id,
-            is_private,
             viewport: Arc::new(Mutex::new(SharedViewport {
                 logical_w: lw,
                 logical_h: lh,
@@ -1971,7 +1886,6 @@ impl CefOsrManager {
             events_tx: self.events_tx.clone(),
             repaint_cb: Arc::clone(&self.repaint_cb),
             shield: Arc::clone(&self.shield),
-            veil_cfg: Arc::clone(&self.veil_cfg),
             block_popups: Arc::clone(&self.block_popups),
             dsp_cfg: Arc::clone(&self.dsp_cfg),
             dsp_out: Arc::clone(&self.dsp_out),

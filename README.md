@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.25)
+
+- **Clean Vane Veil & Google Search:** Removed unnecessary region, timezone, geolocation, and proxy spoofing from **Vane Veil** (both UI and runtime), fixed private WebView2 mid-navigation browsing-data wipes so Google and all websites load reliably, and defaulted Veil search to **Google**.
+- **Zero False Auto-Recovery & Smoother Frames:** Fixed the watchdog so switching back to healthy tabs never triggers false reloads or freezes, removed the 7s silent reload hijack and 30fps `EnumWindows` spam on the loading pill, throttled Win32 RAM snapshots during idle/drags, and gated audio FFT polling to active media playback.
+
 ## Highlights (v1.6.24)
 
 - **Seamless Sidebar/Viewport Seam:** Merges the 6px right-edge resize strip into `arc_sidebar`, aligns `VaneApp::clear_color` with `theme::palette_with_style`, paints a full-screen `p.frame_bg` backdrop, harmonizes `WindowSurfaceStyle::Glass` light borders, and softens the single-pane viewport outline.

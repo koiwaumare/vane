@@ -3212,22 +3212,14 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
       </svg>
       <h1 class="wordmark">Vane Veil</h1>
     </div>
-    <p class="private-hero-caption">Zero history, isolated memory-only cookies, virtual region spoofing, and community uncensored search &mdash; active strictly in Veil tabs.</p>"##
+    <p class="private-hero-caption">Ephemeral private session with zero saved history, memory-only cookies, and Vane Shield protection.</p>"##
             .to_string()
     } else {
         // Apple Safari Desktop Start Page: serene open canvas with zero hero logo or wordmark.
         r#"<div style="height:26px;"></div>"#.to_string()
     };
     let placeholder = if data.is_private {
-        match data.veil_search_engine_id.as_str() {
-            "startpage" => "Search anonymously via Startpage or enter website",
-            "searxng" => "Search uncensored via SearXNG or enter website",
-            "google_ncr" => "Search Google Global (NCR) or enter website",
-            "brave" => "Search via Brave Search or enter website",
-            "duckduckgo" => "Search unfiltered via DuckDuckGo or enter website",
-            "custom" => "Search via custom Veil engine or enter website",
-            _ => "Search privately in Vane Veil or enter website",
-        }
+        "Search Google or enter website"
     } else {
         "Search or enter website"
     };
@@ -3274,21 +3266,8 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         _ => "Moderate",
     };
     let shield_desc = if data.is_private {
-        let reg_lbl = match data.veil_region_id.as_str() {
-            "ch" => "Switzerland",
-            "us" => "United States",
-            "sg" => "Singapore",
-            "nl" => "Netherlands",
-            "jp" => "Japan",
-            _ => "Direct",
-        };
         format!(
-            "No history saved · Vane Shield: {shield_mode_lbl} · Region: {reg_lbl}{}",
-            if !data.veil_proxy_url.trim().is_empty() || data.proxy_active {
-                " · Proxy active"
-            } else {
-                ""
-            }
+            "No history saved · Memory-only cookies · Vane Shield: {shield_mode_lbl}"
         )
     } else if data.shield_enabled {
         format!(
@@ -3385,88 +3364,6 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         )
     };
 
-    let veil_controls_html = if data.is_private {
-        let engines = [
-            ("startpage", "Startpage"),
-            ("searxng", "SearXNG"),
-            ("google_ncr", "Google NCR"),
-            ("brave", "Brave"),
-            ("duckduckgo", "DDG"),
-            ("custom", "Custom"),
-        ];
-        let eng_btns: String = engines
-            .iter()
-            .map(|(id, lbl)| {
-                let act = if data.veil_search_engine_id.eq_ignore_ascii_case(id) {
-                    " active"
-                } else {
-                    ""
-                };
-                format!(
-                    r#"<button type="button" class="seg-btn{act}" data-cmd="veil_search:{id}">{lbl}</button>"#
-                )
-            })
-            .collect();
-        let regions = [
-            ("ch", "Switzerland"),
-            ("us", "United States"),
-            ("sg", "Singapore"),
-            ("nl", "Netherlands"),
-            ("jp", "Japan"),
-            ("off", "Off (Direct)"),
-        ];
-        let reg_btns: String = regions
-            .iter()
-            .map(|(id, lbl)| {
-                let act = if data.veil_region_id.eq_ignore_ascii_case(id) {
-                    " active"
-                } else {
-                    ""
-                };
-                format!(
-                    r#"<button type="button" class="seg-btn{act}" data-cmd="veil_region:{id}">{lbl}</button>"#
-                )
-            })
-            .collect();
-        let custom_search_row = if data.veil_search_engine_id == "custom" {
-            format!(
-                r#"<form id="vane-veil-custom-form" class="inline-form" style="margin-top:10px;"><input id="vane-veil-custom-input" class="text-input" type="text" value="{}" placeholder="https://searx.be/search?q={{query}}" aria-label="Custom Veil search URL"><button type="submit" class="btn-primary" style="padding:7px 14px;font-size:12px;">Save</button></form>"#,
-                html_escape(&data.veil_custom_search_url)
-            )
-        } else {
-            String::new()
-        };
-        let proxy_val = html_escape(&data.veil_proxy_url);
-        let clear_proxy_btn = if !data.veil_proxy_url.trim().is_empty() {
-            r#"<button type="button" class="glass-pill" data-cmd="veil_proxy:">Clear</button>"#
-        } else {
-            ""
-        };
-        format!(
-            r##"<section class="safari-section" aria-label="Veil Controls">
-      <div class="veil-grid">
-        <div class="veil-card">
-          <h3 class="veil-card-title">Veil Search Engine</h3>
-          <p class="veil-card-sub">Uncensored &amp; EU-proxied engines for Veil tabs only</p>
-          <div class="veil-pill-row">{eng_btns}</div>
-          {custom_search_row}
-        </div>
-        <div class="veil-card">
-          <h3 class="veil-card-title">Veil Network &amp; Virtual Location</h3>
-          <p class="veil-card-sub">Spoofs locale, timezone, geolocation &amp; NCR &mdash; normal tabs unaffected</p>
-          <div class="veil-pill-row">{reg_btns}</div>
-          <form id="vane-veil-proxy-form" class="inline-form" style="margin-top:10px;">
-            <input id="vane-veil-proxy-input" class="text-input" type="text" value="{proxy_val}" placeholder="socks5://127.0.0.1:9050 or http://host:port" aria-label="Veil proxy URL">
-            <button type="submit" class="btn-primary" style="padding:7px 14px;font-size:12px;">Apply</button>
-            {clear_proxy_btn}
-          </form>
-        </div>
-      </div>
-    </section>"##
-        )
-    } else {
-        String::new()
-    };
 
     let mut insights_html = String::new();
     if !data.is_private && data.news_feed_mode_id != "off" {
@@ -3785,7 +3682,6 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
       <div id="vane-nt-dropdown" class="nt-dropdown" role="listbox"></div>
     </div>
     {favs_html}
-    {veil_controls_html}
     {privacy_html}
   </div>
   <div class="newtab-wide">
@@ -7329,8 +7225,9 @@ mod tests {
         assert_eq!(t_veil, "Veil Tab");
         assert!(html_veil.contains("Vane Veil"));
         assert!(html_veil.contains("Vane Veil Active"));
-        assert!(html_veil.contains("veil_search:startpage"));
-        assert!(html_veil.contains("veil_region:ch"));
+        assert!(html_veil.contains("Search Google or enter website"));
+        assert!(!html_veil.contains("veil_region:"));
+        assert!(!html_veil.contains("Veil Network &amp; Virtual Location"));
         assert!(!html_veil.contains("InPrivate"));
         assert!(!html_veil.contains("Private Browsing"));
         assert!(html_veil.contains(".newtab-wrap.is-private.card-glass"));

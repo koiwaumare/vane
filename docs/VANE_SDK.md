@@ -2,6 +2,11 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.25` (`VaneSDK v0.5.0`)** fixes **Vane Veil** Google/website loading, removes unnecessary spoofing, and eliminates false auto-recovery reloads & frame lag:
+- Stops `VaneEngine::open_tab` from calling `clear_all_browsing_data()` mid-navigation on shared `context_private` (clearing only when the last Veil tab closes) and removes conflicting `--proxy-server`/`--lang` WebView2 browser-arg overrides.
+- Removes `build_veil_spoof_js` and private-mode `Accept-Language`/Google rewrite spoofing across WebView2 and CEF OSR, removes the spoofing/region/proxy cards from the Veil homepage, and defaults **Vane Veil** search cleanly to **Google**.
+- Tightens the **auto-recover watchdog** (foreground + 45s focus + prior-heartbeat + 90s stall + 180s cooldown, never looping on errored tabs), removes the 7s silent reload hijack and 30fps `EnumWindows`/DWM spam in the loading pill, throttles Win32 RAM polling to 10s (skipped during drags), and gates `MEDIA_BRIDGE_JS` FFT sampling to active playback.
+
 **`v1.6.24` (`VaneSDK v0.5.0`)** fixes the sidebar/viewport seam and anchors the bottom dock flush:
 - Merges the 6px sidebar resize strip directly into `arc_sidebar`, paints a unified `p.frame_bg` background layer, switches `VaneApp::clear_color` to `theme::palette_with_style`, harmonizes `WindowSurfaceStyle::Glass` light borders, and softens the single-pane viewport outline (`p.hairline * 0.55`).
 - Removes the phantom `+36.0` bottom dock padding in `SidebarLayoutBudget::compute`, aligns bottom stack spacing to `GRID_2` (`8.0`) with zero trailing gap, and binds the active download pill to `ve_tokens.dl_pill_h` so the dock sits flush with the webpage viewport bottom edge.
