@@ -266,6 +266,9 @@ struct VaneApp {
     history_popover_open: bool,
     history_query: String,
     focus_history_search: bool,
+    bookmarks_popover_open: bool,
+    bookmarks_search: String,
+    focus_bookmarks_search: bool,
     downloads_popover_open: bool,
     plugins_popover_open: bool,
     settings_window_open: bool,
@@ -810,6 +813,9 @@ impl VaneApp {
             history_popover_open: false,
             history_query: String::new(),
             focus_history_search: false,
+            bookmarks_popover_open: false,
+            bookmarks_search: String::new(),
+            focus_bookmarks_search: false,
             downloads_popover_open: false,
             plugins_popover_open: false,
             settings_window_open: false,
@@ -2238,6 +2244,7 @@ impl VaneApp {
         self.more_menu_was_focused = false;
         self.rail_more_open = false;
         self.history_popover_open = false;
+        self.bookmarks_popover_open = false;
         self.downloads_popover_open = false;
         self.plugins_popover_open = false;
         self.acoustics_popover_open = false;
@@ -2457,6 +2464,17 @@ impl VaneApp {
         self.history_popover_open = next;
         if next {
             self.focus_history_search = true;
+            self.popover_opened_at = Some(Instant::now());
+            self.popover_was_focused = false;
+        }
+    }
+
+    fn toggle_bookmarks_popover(&mut self) {
+        let next = !self.bookmarks_popover_open;
+        self.close_transient_overlays();
+        self.bookmarks_popover_open = next;
+        if next {
+            self.focus_bookmarks_search = true;
             self.popover_opened_at = Some(Instant::now());
             self.popover_was_focused = false;
         }
@@ -5496,6 +5514,7 @@ impl eframe::App for VaneApp {
             }
             if (self.rail_more_open
                 || self.history_popover_open
+                || self.bookmarks_popover_open
                 || self.downloads_popover_open
                 || self.plugins_popover_open)
                 && self
@@ -5504,6 +5523,7 @@ impl eframe::App for VaneApp {
             {
                 self.rail_more_open = false;
                 self.history_popover_open = false;
+                self.bookmarks_popover_open = false;
                 self.downloads_popover_open = false;
                 self.plugins_popover_open = false;
                 self.popover_opened_at = None;
@@ -6576,22 +6596,11 @@ impl eframe::App for VaneApp {
                                     if is_active { 1.6 } else { 1.0 },
                                     if is_active { rail_t * 0.4 } else { 0.0 },
                                 );
-                                if is_active {
-                                    list_ui.painter().circle_filled(
-                                        egui::pos2(slide_rect.center().x, slide_rect.max.y - 3.5),
-                                        2.0,
-                                        p.accent.gamma_multiply(rail_t),
-                                    );
-                                }
 
                                 let is_real_loading = *t_loading
                                     && !is_vane_url(t_url)
                                     && !t_url.starts_with("chrome-extension://");
-                                let icon_center = if is_active {
-                                    egui::pos2(slide_rect.center().x, slide_rect.center().y - 1.5)
-                                } else {
-                                    slide_rect.center()
-                                };
+                                let icon_center = slide_rect.center();
                                 if is_real_loading {
                                     list_ui.painter().circle_filled(
                                         icon_center,
@@ -7630,6 +7639,18 @@ impl eframe::App for VaneApp {
         // Safari / Arc-style History Popover viewport
         if self.history_popover_open {
             self.render_history_popover_viewport(
+                ctx,
+                p,
+                frame,
+                focused_id,
+                sidebar_visible,
+                sidebar_w,
+            );
+        }
+
+        // Bookmarks Popover viewport
+        if self.bookmarks_popover_open {
+            self.render_bookmarks_popover_viewport(
                 ctx,
                 p,
                 frame,
@@ -10444,16 +10465,24 @@ impl VaneApp {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
             .unwrap_or(820.0);
-        let pop_w = 228.0_f32;
-        let pop_h = 398.0_f32;
+        let pop_w = 268.0_f32;
+        let pop_h = 468.0_f32;
         let pop_x = (root_origin.x + 48.0).round();
         let pop_y = (root_origin.y + root_h - pop_h - 16.0)
             .max(root_origin.y + 32.0)
             .round();
 
+        let zoom_pct = self
+            .tab_index(focused_id)
+            .map(|i| (self.state.tabs[i].zoom * 100.0).round() as i32)
+            .unwrap_or(100);
+        let is_fs = self.fullscreen_tab.is_some();
+        let bm_count = self.state.bookmarks.len();
+
         let mut close_pop = false;
         let mut open_settings = false;
         let mut open_history = false;
+        let mut open_bookmarks = false;
         let mut open_downloads = false;
         let mut open_plugins = false;
         let mut open_inspector = false;
@@ -10462,6 +10491,8 @@ impl VaneApp {
         let mut open_pdf = false;
         let mut toggle_theme = false;
         let mut pick_accent: Option<AccentTheme> = None;
+        let mut zoom_action: Option<Option<f64>> = None;
+        let mut toggle_fs = false;
         let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
@@ -10513,7 +10544,7 @@ impl VaneApp {
                                         6.0,
                                         swatch_color(*accent, self.dark_mode()),
                                     );
-                                    if *accent == self.state.accent {
+                                    if *accent == self.state.accent && self.state.custom_accent_hex.is_empty() {
                                         ui.painter().circle_stroke(
                                             sr.center(),
                                             7.5,
@@ -10557,6 +10588,7 @@ impl VaneApp {
                                 4 => draw_theme_icon(ui.painter(), ic, is_dark, col),
                                 6 => draw_private_icon(ui.painter(), ic, col),
                                 7 => draw_settings_icon(ui.painter(), ic, SettingsIcon::Pdf, col),
+                                8 => draw_star_icon(ui.painter(), ic, 5.4, false, col),
                                 _ => draw_code_icon(ui.painter(), ic, col),
                             }
                             ui.painter().text(
@@ -10566,6 +10598,15 @@ impl VaneApp {
                                 egui::FontId::proportional(13.0),
                                 p.ink,
                             );
+                            if kind == 8 && bm_count > 0 {
+                                ui.painter().text(
+                                    egui::pos2(r.max.x - 10.0, r.center().y),
+                                    egui::Align2::RIGHT_CENTER,
+                                    bm_count.to_string(),
+                                    egui::FontId::proportional(11.0),
+                                    p.ink_muted,
+                                );
+                            }
                             resp.clicked()
                         };
 
@@ -10577,6 +10618,9 @@ impl VaneApp {
                         }
                         if draw_item(ui, "History", 1) {
                             open_history = true;
+                        }
+                        if draw_item(ui, "Bookmarks", 8) {
+                            open_bookmarks = true;
                         }
                         if draw_item(ui, "Downloads", 2) {
                             open_downloads = true;
@@ -10600,12 +10644,33 @@ impl VaneApp {
                         if draw_item(ui, "Developer Tools", 5) {
                             open_devtools = true;
                         }
+                        ui.add_space(4.0);
+                        let (zd, fs) = draw_chrome_zoom_row(ui, pop_ctx, zoom_pct, is_fs, p);
+                        if zd.is_some() {
+                            zoom_action = zd;
+                        }
+                        if fs {
+                            toggle_fs = true;
+                        }
                     });
                 });
         });
 
         if let Some(a) = pick_accent {
             self.set_accent(ctx, a);
+        }
+        if let Some(zd) = zoom_action {
+            self.adjust_zoom(focused_id, zd);
+        }
+        if toggle_fs {
+            self.rail_more_open = false;
+            if self.fullscreen_tab.is_some() {
+                self.fullscreen_tab = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else {
+                self.fullscreen_tab = Some(focused_id);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
         }
         if toggle_theme {
             self.set_theme(
@@ -10627,6 +10692,9 @@ impl VaneApp {
         } else if open_history {
             self.rail_more_open = false;
             self.toggle_history_popover();
+        } else if open_bookmarks {
+            self.rail_more_open = false;
+            self.toggle_bookmarks_popover();
         } else if open_downloads {
             self.rail_more_open = false;
             self.toggle_downloads_popover();
@@ -10672,8 +10740,8 @@ impl VaneApp {
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
             .unwrap_or(760.0);
-        let pop_w = 232.0_f32;
-        let pop_h = 408.0_f32;
+        let pop_w = 268.0_f32;
+        let pop_h = 488.0_f32;
         let pop_x = (root_origin.x + self.state.sidebar_width + 8.0).round();
         let pop_y = (root_origin.y + root_h - pop_h - 14.0)
             .max(root_origin.y + 32.0)
@@ -10683,10 +10751,18 @@ impl VaneApp {
         let in_grace = self
             .more_menu_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(320));
+        let zoom_pct = self
+            .tab_index(focused_id)
+            .map(|i| (self.state.tabs[i].zoom * 100.0).round() as i32)
+            .unwrap_or(100);
+        let is_fs = self.fullscreen_tab.is_some();
+        let bm_count = self.state.bookmarks.len();
 
         let mut close_pop = false;
         let mut pick_accent: Option<AccentTheme> = None;
         let mut act: Option<&'static str> = None;
+        let mut zoom_action: Option<Option<f64>> = None;
+        let mut toggle_fs = false;
 
         let vp_id = egui::ViewportId::from_hash_of("vane_sidebar_more_popover");
         let builder = popups::make_popup_viewport_builder(
@@ -10775,6 +10851,7 @@ impl VaneApp {
                             4 => draw_sleep_icon(ui.painter(), ic, col),
                             5 => draw_code_icon(ui.painter(), ic, col),
                             7 => draw_settings_icon(ui.painter(), ic, SettingsIcon::Pdf, col),
+                            8 => draw_star_icon(ui.painter(), ic, 5.4, false, col),
                             _ => draw_open_tab_icon(ui.painter(), ic, col),
                         }
                         ui.painter().text(
@@ -10784,10 +10861,20 @@ impl VaneApp {
                             egui::FontId::proportional(13.0),
                             p.ink,
                         );
+                        if kind == 8 && bm_count > 0 {
+                            ui.painter().text(
+                                egui::pos2(r.max.x - 10.0, r.center().y),
+                                egui::Align2::RIGHT_CENTER,
+                                bm_count.to_string(),
+                                egui::FontId::proportional(11.0),
+                                p.ink_muted,
+                            );
+                        }
                         resp.clicked()
                     };
 
                     if draw_row(ui, "History", 0) { act = Some("history"); }
+                    if draw_row(ui, "Bookmarks", 8) { act = Some("bookmarks"); }
                     if draw_row(ui, "Downloads", 1) { act = Some("downloads"); }
                     if draw_row(ui, if dark { "Switch to Light" } else { "Switch to Dark" }, 2) { act = Some("theme"); }
                     if draw_row(ui, "New Folder", 3) { act = Some("folder"); }
@@ -10798,17 +10885,40 @@ impl VaneApp {
                     if draw_row(ui, "Runtime Inspector", 5) { act = Some("inspector"); }
                     if draw_row(ui, "Developer Tools", 5) { act = Some("devtools"); }
                     if draw_row(ui, "Open Settings Tab", 6) { act = Some("settings_tab"); }
+                    ui.add_space(4.0);
+                    let (zd, fs) = draw_chrome_zoom_row(ui, pop_ctx, zoom_pct, is_fs, p);
+                    if zd.is_some() {
+                        zoom_action = zd;
+                    }
+                    if fs {
+                        toggle_fs = true;
+                    }
                 });
         });
 
         if let Some(a) = pick_accent {
             self.set_accent(ctx, a);
         }
+        if let Some(zd) = zoom_action {
+            self.adjust_zoom(focused_id, zd);
+        }
+        if toggle_fs {
+            self.more_menu_open = false;
+            self.more_menu_was_focused = false;
+            if self.fullscreen_tab.is_some() {
+                self.fullscreen_tab = None;
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
+            } else {
+                self.fullscreen_tab = Some(focused_id);
+                ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(true));
+            }
+        }
         if let Some(kind) = act {
             self.more_menu_open = false;
             self.more_menu_was_focused = false;
             match kind {
                 "history" => self.toggle_history_popover(),
+                "bookmarks" => self.toggle_bookmarks_popover(),
                 "downloads" => self.toggle_downloads_popover(),
                 "theme" => self.set_theme(ctx, if dark { ThemeMode::Paper } else { ThemeMode::Ink }),
                 "folder" => {
@@ -11539,6 +11649,357 @@ impl VaneApp {
             self.folder_popover_open = false;
             self.folder_popover_opened_at = None;
             self.folder_popover_was_focused = false;
+        }
+    }
+
+    /// Safari / Arc-style rounded Bookmarks popover with search, Bookmark Tab toggle, and folders.
+    fn render_bookmarks_popover_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+        focused_id: u64,
+        sidebar_visible: bool,
+        sidebar_w: f32,
+    ) {
+        if !self.bookmarks_popover_open
+            || !is_vane_process_foreground()
+            || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
+        {
+            return;
+        }
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let root_h = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.height())
+            .unwrap_or(820.0);
+        let pop_w = 368.0_f32;
+        let pop_h = 448.0_f32;
+        let pop_x = (root_origin.x + if sidebar_visible { sidebar_w + 14.0 } else { 48.0 }).round();
+        let pop_y = (root_origin.y + root_h - pop_h - 18.0)
+            .max(root_origin.y + 32.0)
+            .round();
+
+        let cur_url = self
+            .tab_index(focused_id)
+            .map(|i| self.state.tabs[i].url.clone())
+            .unwrap_or_default();
+        let is_cur_bookmarked = !cur_url.is_empty()
+            && self.state.bookmarks.iter().any(|b| b.url == cur_url);
+        let total_saved = self.state.bookmarks.len()
+            + self.state.folders.iter().map(|f| f.items.len()).sum::<usize>();
+
+        let mut close_pop = false;
+        let mut toggle_cur = false;
+        let mut open_new_folder = false;
+        let mut nav_url: Option<String> = None;
+        let mut new_tab_url: Option<String> = None;
+        let mut remove_bm_url: Option<String> = None;
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
+        let in_grace = self
+            .popover_opened_at
+            .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_bookmarks_popover");
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Bookmarks",
+            egui::pos2(pop_x, pop_y),
+            egui::vec2(pop_w, pop_h),
+            true,
+        );
+
+        ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Bookmarks", dark, border_rgb);
+            theme::apply_with_style(
+                pop_ctx,
+                self.state.theme,
+                self.state.accent,
+                &self.state.custom_accent_hex,
+                &self.state.custom_sidebar_hex,
+                &self.state.custom_tab_hex,
+                &self.state.custom_handle_hex,
+                self.state.window_surface_style,
+            );
+            theme::apply_unified_scroll_style(pop_ctx, p);
+            let (esc, focused) = pop_ctx.input(|i| (i.key_pressed(egui::Key::Escape), i.focused));
+            if focused && !in_grace {
+                self.popover_was_focused = true;
+            }
+            if esc || (self.popover_was_focused && !focused && !in_grace) {
+                close_pop = true;
+            }
+
+            egui::CentralPanel::default()
+                .frame(
+                    egui::Frame::new()
+                        .fill(p.surface_elevated)
+                        .inner_margin(egui::Margin::same(14)),
+                )
+                .show(pop_ctx, |ui| {
+                    let ts = velements::VTypeScale::default();
+                    // Header
+                    ui.horizontal(|ui| {
+                        let (sr, _) = ui.allocate_exact_size(egui::vec2(26.0, 26.0), egui::Sense::hover());
+                        ui.painter().rect_filled(sr, 7.0, p.accent_soft);
+                        draw_star_icon(ui.painter(), sr.center(), 5.5, true, p.accent);
+                        ui.add_space(velements::GRID_2);
+                        ui.label(egui::RichText::new("Bookmarks").size(ts.heading).strong().color(p.ink));
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (xr, xresp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                            if xresp.hovered() {
+                                ui.painter().circle_filled(xr.center(), 11.0, p.surface_hover);
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            draw_close_x(ui.painter(), xr.center(), 4.0, if xresp.hovered() { p.ink } else { p.ink_muted });
+                            if xresp.clicked() {
+                                close_pop = true;
+                            }
+                            ui.add_space(4.0);
+                            if !cur_url.is_empty() && !is_vane_url(&cur_url) {
+                                let clicked = if is_cur_bookmarked {
+                                    widgets::apple_button(ui, pop_ctx, "Bookmarked", p).clicked()
+                                } else {
+                                    widgets::apple_primary_button(ui, pop_ctx, "Bookmark Tab", p).clicked()
+                                };
+                                if clicked {
+                                    toggle_cur = true;
+                                }
+                            }
+                        });
+                    });
+                    ui.add_space(velements::GRID_2);
+
+                    let s_resp = widgets::apple_field_input(
+                        ui,
+                        pop_ctx,
+                        egui::Id::new("bm_search_in"),
+                        &mut self.bookmarks_search,
+                        "Search bookmarks...",
+                        ui.available_width(),
+                        32.0,
+                        false,
+                        p,
+                    );
+                    if self.focus_bookmarks_search {
+                        s_resp.request_focus();
+                        self.focus_bookmarks_search = false;
+                    }
+                    ui.add_space(velements::GRID_2);
+
+                    let q = self.bookmarks_search.trim().to_ascii_lowercase();
+                    let list_h = (ui.available_height() - 44.0).max(120.0);
+                    egui::ScrollArea::vertical()
+                        .id_salt("bm_pop_scroll")
+                        .max_height(list_h)
+                        .auto_shrink([false, false])
+                        .show(ui, |ui| {
+                            ui.spacing_mut().item_spacing.y = 2.0;
+                            let mut shown_any = false;
+                            let row_w = ui.available_width();
+
+                            let draw_bm_row = |ui: &mut egui::Ui,
+                                               bm: &Bookmark,
+                                               id_salt: (&str, usize),
+                                               can_remove: bool,
+                                               nav_out: &mut Option<String>,
+                                               nt_out: &mut Option<String>,
+                                               rm_out: &mut Option<String>,
+                                               close_out: &mut bool,
+                                               favs: &HashMap<String, egui::TextureHandle>,
+                                               loader: &FaviconLoader,
+                                               req: &mut std::collections::BTreeSet<String>| {
+                                let (rr, rresp) = ui.allocate_exact_size(egui::vec2(row_w, 36.0), egui::Sense::click());
+                                let rm_rect = egui::Rect::from_center_size(
+                                    egui::pos2(rr.max.x - 16.0, rr.center().y),
+                                    egui::vec2(20.0, 20.0),
+                                );
+                                let rm_resp = if can_remove {
+                                    Some(ui.interact(rm_rect, ui.id().with(id_salt), egui::Sense::click()))
+                                } else {
+                                    None
+                                };
+                                let hov = rresp.hovered() || rm_resp.as_ref().is_some_and(|r| r.hovered());
+                                if hov {
+                                    ui.painter().rect_filled(rr, 8.0, p.surface_hover);
+                                    pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                }
+                                paint_real_favicon(
+                                    ui.painter(),
+                                    egui::pos2(rr.min.x + 16.0, rr.center().y),
+                                    15.0,
+                                    &bm.url,
+                                    false,
+                                    favs,
+                                    loader,
+                                    req,
+                                    p,
+                                );
+                                let max_c = ((row_w - 64.0) / 6.5).floor().max(12.0) as usize;
+                                let display_t = if bm.title.trim().is_empty() {
+                                    host_short(&bm.url)
+                                } else {
+                                    bm.title.clone()
+                                };
+                                ui.painter().text(
+                                    egui::pos2(rr.min.x + 32.0, rr.center().y - 6.0),
+                                    egui::Align2::LEFT_CENTER,
+                                    truncate_chars(&display_t, max_c),
+                                    egui::FontId::proportional(ts.label),
+                                    p.ink,
+                                );
+                                ui.painter().text(
+                                    egui::pos2(rr.min.x + 32.0, rr.center().y + 7.5),
+                                    egui::Align2::LEFT_CENTER,
+                                    truncate_chars(&host_short(&bm.url), max_c + 4),
+                                    egui::FontId::proportional(ts.caption),
+                                    p.ink_muted,
+                                );
+                                if let Some(ref rr_rm) = rm_resp {
+                                    if hov {
+                                        if rr_rm.hovered() {
+                                            ui.painter().circle_filled(rm_rect.center(), 9.0, p.surface_active);
+                                        }
+                                        draw_close_x(ui.painter(), rm_rect.center(), 3.2, if rr_rm.hovered() { p.ink } else { p.ink_muted });
+                                    }
+                                    if rr_rm.clicked() {
+                                        *rm_out = Some(bm.url.clone());
+                                        return;
+                                    }
+                                }
+                                if rresp.middle_clicked() {
+                                    *nt_out = Some(bm.url.clone());
+                                    *close_out = true;
+                                } else if rresp.clicked() {
+                                    *nav_out = Some(bm.url.clone());
+                                    *close_out = true;
+                                }
+                            };
+
+                            for (bi, bm) in self.state.bookmarks.iter().enumerate() {
+                                if !q.is_empty()
+                                    && !bm.title.to_ascii_lowercase().contains(&q)
+                                    && !bm.url.to_ascii_lowercase().contains(&q)
+                                {
+                                    continue;
+                                }
+                                shown_any = true;
+                                draw_bm_row(
+                                    ui,
+                                    bm,
+                                    ("bm_rm", bi),
+                                    true,
+                                    &mut nav_url,
+                                    &mut new_tab_url,
+                                    &mut remove_bm_url,
+                                    &mut close_pop,
+                                    &self.favicon_textures,
+                                    &self.favicon_loader,
+                                    &mut self.favicon_requested,
+                                );
+                            }
+
+                            for folder in &self.state.folders {
+                                let matching: Vec<&Bookmark> = folder
+                                    .items
+                                    .iter()
+                                    .filter(|bm| {
+                                        q.is_empty()
+                                            || bm.title.to_ascii_lowercase().contains(&q)
+                                            || bm.url.to_ascii_lowercase().contains(&q)
+                                            || folder.name.to_ascii_lowercase().contains(&q)
+                                    })
+                                    .collect();
+                                if matching.is_empty() {
+                                    continue;
+                                }
+                                shown_any = true;
+                                ui.add_space(velements::GRID_2);
+                                ui.horizontal(|ui| {
+                                    let (fr, _) = ui.allocate_exact_size(egui::vec2(16.0, 16.0), egui::Sense::hover());
+                                    icons::draw_folder_icon(ui.painter(), fr.center(), tab_group_color(folder.color, dark));
+                                    ui.label(egui::RichText::new(&folder.name).size(ts.caption).strong().color(p.ink_muted));
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        ui.label(egui::RichText::new(matching.len().to_string()).size(ts.caption).color(p.ink_muted));
+                                    });
+                                });
+                                for (ii, bm) in matching.iter().enumerate() {
+                                    draw_bm_row(
+                                        ui,
+                                        bm,
+                                        ("bm_f_rm", ii),
+                                        false,
+                                        &mut nav_url,
+                                        &mut new_tab_url,
+                                        &mut remove_bm_url,
+                                        &mut close_pop,
+                                        &self.favicon_textures,
+                                        &self.favicon_loader,
+                                        &mut self.favicon_requested,
+                                    );
+                                }
+                            }
+
+                            if !shown_any {
+                                ui.add_space(28.0);
+                                ui.vertical_centered(|ui| {
+                                    ui.label(
+                                        egui::RichText::new(if q.is_empty() {
+                                            "No bookmarks saved yet."
+                                        } else {
+                                            "No matching bookmarks."
+                                        })
+                                        .size(ts.label)
+                                        .color(p.ink_muted),
+                                    );
+                                });
+                            }
+                        });
+
+                    ui.add_space(velements::GRID_2);
+                    ui.horizontal(|ui| {
+                        if widgets::apple_button(ui, pop_ctx, "New Folder", p).clicked() {
+                            open_new_folder = true;
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            ui.label(
+                                egui::RichText::new(format!("{total_saved} saved"))
+                                    .size(ts.caption)
+                                    .color(p.ink_muted),
+                            );
+                        });
+                    });
+                });
+        });
+
+        if toggle_cur {
+            self.toggle_bookmark_focused();
+        }
+        if let Some(url) = remove_bm_url {
+            self.state.bookmarks.retain(|b| b.url != url);
+            self.refresh_open_internal_tabs();
+            self.persist();
+        }
+        if open_new_folder {
+            self.bookmarks_popover_open = false;
+            self.open_new_folder_popover(180.0);
+        } else if let Some(url) = new_tab_url {
+            self.bookmarks_popover_open = false;
+            let id = self.open_new_tab(&url, true);
+            self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+        } else if let Some(url) = nav_url {
+            self.bookmarks_popover_open = false;
+            self.navigate_tab(focused_id, &url, frame);
+        } else if close_pop {
+            self.bookmarks_popover_open = false;
+            self.popover_was_focused = false;
         }
     }
 
@@ -15213,7 +15674,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.28 · Made by koiwaumare",
+                                            "Version 1.6.29 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -15262,7 +15723,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.28 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.29 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -18935,6 +19396,111 @@ fn paint_real_favicon(
         }
     }
     draw_globe_icon(painter, center, size * 0.34, p.ink_muted);
+}
+
+/// Chrome-style inline Zoom card inside the floating `...` menu (`Zoom  -  100%  +  |  [FS]`).
+fn draw_chrome_zoom_row(
+    ui: &mut egui::Ui,
+    ctx: &egui::Context,
+    zoom_pct: i32,
+    is_fullscreen: bool,
+    p: theme::Palette,
+) -> (Option<Option<f64>>, bool) {
+    let mut zoom_action: Option<Option<f64>> = None;
+    let mut toggle_fs = false;
+    let (card_r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
+    ui.painter().rect_filled(card_r, 10.0, p.surface);
+    ui.painter().rect_stroke(card_r, 10.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+
+    // Left icon + label
+    draw_search_icon(ui.painter(), egui::pos2(card_r.min.x + 15.0, card_r.center().y), 4.8, p.ink_muted);
+    ui.painter().text(
+        egui::pos2(card_r.min.x + 28.0, card_r.center().y),
+        egui::Align2::LEFT_CENTER,
+        "Zoom",
+        egui::FontId::proportional(13.0),
+        p.ink,
+    );
+
+    // Right controls (laid out from right edge so widths stay exact)
+    let cy = card_r.center().y;
+    let fs_r = egui::Rect::from_center_size(egui::pos2(card_r.max.x - 19.0, cy), egui::vec2(26.0, 26.0));
+    let sep_x = fs_r.min.x - 6.0;
+    let plus_r = egui::Rect::from_center_size(egui::pos2(sep_x - 19.0, cy), egui::vec2(26.0, 26.0));
+    let pct_r = egui::Rect::from_center_size(egui::pos2(plus_r.min.x - 24.0, cy), egui::vec2(44.0, 24.0));
+    let minus_r = egui::Rect::from_center_size(egui::pos2(pct_r.min.x - 15.0, cy), egui::vec2(26.0, 26.0));
+
+    let minus_resp = ui.interact(minus_r, ui.id().with("menu_zm_minus"), egui::Sense::click()).on_hover_text("Zoom out (Ctrl+-)");
+    let pct_resp = ui.interact(pct_r, ui.id().with("menu_zm_reset"), egui::Sense::click()).on_hover_text("Reset zoom to 100%");
+    let plus_resp = ui.interact(plus_r, ui.id().with("menu_zm_plus"), egui::Sense::click()).on_hover_text("Zoom in (Ctrl++)");
+    let fs_resp = ui.interact(fs_r, ui.id().with("menu_zm_fs"), egui::Sense::click()).on_hover_text(if is_fullscreen { "Exit fullscreen (F11)" } else { "Fullscreen (F11)" });
+
+    if minus_resp.hovered() || pct_resp.hovered() || plus_resp.hovered() || fs_resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+
+    if minus_resp.hovered() {
+        ui.painter().circle_filled(minus_r.center(), 12.0, p.surface_hover);
+    }
+    let mc = minus_r.center();
+    ui.painter().line_segment(
+        [mc + egui::vec2(-4.2, 0.0), mc + egui::vec2(4.2, 0.0)],
+        egui::Stroke::new(1.6_f32, if minus_resp.hovered() { p.accent } else { p.ink }),
+    );
+
+    if pct_resp.hovered() {
+        ui.painter().rect_filled(pct_r, 6.0, p.surface_hover);
+    }
+    ui.painter().text(
+        pct_r.center(),
+        egui::Align2::CENTER_CENTER,
+        format!("{zoom_pct}%"),
+        egui::FontId::monospace(11.5),
+        if pct_resp.hovered() { p.accent } else { p.ink },
+    );
+
+    if plus_resp.hovered() {
+        ui.painter().circle_filled(plus_r.center(), 12.0, p.surface_hover);
+    }
+    draw_plus_icon(ui.painter(), plus_r.center(), 4.2, if plus_resp.hovered() { p.accent } else { p.ink });
+
+    // Divider before fullscreen button
+    ui.painter().line_segment(
+        [egui::pos2(sep_x, cy - 9.0), egui::pos2(sep_x, cy + 9.0)],
+        egui::Stroke::new(1.0_f32, p.hairline),
+    );
+
+    if is_fullscreen {
+        ui.painter().rect_filled(fs_r, 7.0, p.accent_soft);
+    } else if fs_resp.hovered() {
+        ui.painter().rect_filled(fs_r, 7.0, p.surface_hover);
+    }
+    let fcol = if is_fullscreen || fs_resp.hovered() { p.accent } else { p.ink_muted };
+    let fc = fs_r.center();
+    let d = 5.0_f32;
+    let arm = 2.6_f32;
+    let st = egui::Stroke::new(1.5_f32, fcol);
+    // 4-corner fullscreen brackets
+    ui.painter().line_segment([fc + egui::vec2(-d, -d + arm), fc + egui::vec2(-d, -d)], st);
+    ui.painter().line_segment([fc + egui::vec2(-d, -d), fc + egui::vec2(-d + arm, -d)], st);
+    ui.painter().line_segment([fc + egui::vec2(d - arm, -d), fc + egui::vec2(d, -d)], st);
+    ui.painter().line_segment([fc + egui::vec2(d, -d), fc + egui::vec2(d, -d + arm)], st);
+    ui.painter().line_segment([fc + egui::vec2(-d, d - arm), fc + egui::vec2(-d, d)], st);
+    ui.painter().line_segment([fc + egui::vec2(-d, d), fc + egui::vec2(-d + arm, d)], st);
+    ui.painter().line_segment([fc + egui::vec2(d - arm, d), fc + egui::vec2(d, d)], st);
+    ui.painter().line_segment([fc + egui::vec2(d, d), fc + egui::vec2(d, d - arm)], st);
+
+    if minus_resp.clicked() {
+        zoom_action = Some(Some(-0.1));
+    } else if pct_resp.clicked() {
+        zoom_action = Some(None);
+    } else if plus_resp.clicked() {
+        zoom_action = Some(Some(0.1));
+    }
+    if fs_resp.clicked() {
+        toggle_fs = true;
+    }
+    (zoom_action, toggle_fs)
 }
 
 /// Clean macOS / Safari-style animated pill toggle switch (38 x 22).

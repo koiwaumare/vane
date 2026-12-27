@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.29` (`VaneSDK v0.5.0`)** removes the hover-rail active dot, remodels **Vane PDF Studio** and **Vane Notes** with Liquid Glass surfaces, adds Chrome-style **Zoom + Fullscreen** controls and a native **Bookmarks Popover** to both `...` menus, and wires `vane://settings` to `env!("CARGO_PKG_VERSION")`.
+
 **`v1.6.28` (`VaneSDK v0.5.0`)** tightens sidebar tabs to Chrome/Arc vertical-tab scale (`tab_row_h: 24 / 28 / 32px`, `2px` pitch gap, `~30px` Balanced total pitch down from `~48–52px`, `8px` radius, `14px` favicons, `12px` labels, `18×18` close target, `34×16` RAM badge, `28px`/`24px` folder rows, `28px` `New Tab` / `Veil` row).
 
 **`v1.6.27` (`VaneSDK v0.5.0`)** adds the **Arc-style floating New Folder popover** (persisted folder color + quick-add open tabs) and rebuilds **Settings** on the calculated **`SettingsMetrics`** 4pt/8pt contract:

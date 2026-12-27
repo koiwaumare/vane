@@ -2,6 +2,13 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.29)
+
+- **Cleaner Hover Mode Tabs:** Removed the bottom accent dot inside active hover-rail tabs and centered their favicons cleanly inside the accent-bordered pill.
+- **Liquid Glass Vane PDF Studio & Vane Notes:** Remodeled both `vane://pdf` and `vane://notes` with atmospheric ambient backdrops, floating rounded `backdrop-filter: blur(...) saturate(...)` glass rails/toolbars, specular top-rim highlights, layered soft shadows, and unified `6px` rounded scrollbars while keeping full contrast and reduced-motion support.
+- **Chrome-Style Zoom & Bookmarks in Menus:** Added a Chrome-inspired Zoom card (`-` / `100%` / `+` + Fullscreen) and a **Bookmarks** row opening a new native rounded **Bookmarks Popover** (`368×448`) with live search, bookmark-tab toggle, favorites + colored folders, and quick `New Folder` launch in both the expanded sidebar and hover rail `...` menus.
+- **Dynamic `vane://settings` Version:** Replaced the stale hardcoded `Vane 1.6.7` string with `env!("CARGO_PKG_VERSION")`.
+
 ## Highlights (v1.6.28)
 
 - **Compact Chrome/Arc Vertical Tabs:** Reduced sidebar tab height (`24 / 28 / 32px` for Compact / Balanced / Spacious, down from `32 / 36 / 40px`), tightened vertical rhythm to a single `2px` gap (removing stacked `egui` + `add_space(4.0)` `~12px` spacing), and proportionally scaled corner radii (`8px`), favicons (`14px`), title text (`12px`), close button (`18×18`), RAM badges (`34×16`), folder rows (`28px` / `24px`), and the `New Tab` / `Veil` row (`28px`).
