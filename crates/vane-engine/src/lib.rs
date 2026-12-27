@@ -2349,6 +2349,14 @@ fn attach_download_operation_observer(
     }
 }
 
+struct SpareWebView {
+    view: WebView,
+    tab_id_slot: Arc<AtomicU64>,
+    ctx_kind: u8,
+    dark_mode: bool,
+    generation: u64,
+}
+
 pub struct VaneEngine {
     context_with_ext: WebContext,
     context_plain: WebContext,
@@ -2376,6 +2384,12 @@ pub struct VaneEngine {
     enable_drm: bool,
     security_cfg: SecurityDefenseConfig,
     views: HashMap<u64, WebView>,
+    tab_id_slots: HashMap<u64, Arc<AtomicU64>>,
+    spare_web: Option<SpareWebView>,
+    spare_internal: Option<SpareWebView>,
+    spare_generation: u64,
+    last_tab_activity: std::time::Instant,
+    last_spare_warm: Option<std::time::Instant>,
     view_context_kind: HashMap<u64, u8>,
     internal_tabs: HashSet<u64>,
     private_tabs: HashSet<u64>,
@@ -2607,6 +2621,12 @@ impl VaneEngine {
             enable_drm,
             security_cfg: SecurityDefenseConfig::default(),
             views: HashMap::new(),
+            tab_id_slots: HashMap::new(),
+            spare_web: None,
+            spare_internal: None,
+            spare_generation: 0,
+            last_tab_activity: std::time::Instant::now(),
+            last_spare_warm: None,
             view_context_kind: HashMap::new(),
             internal_tabs: HashSet::new(),
             private_tabs: HashSet::new(),
@@ -2623,10 +2643,18 @@ impl VaneEngine {
     }
 
     pub fn set_security_defense(&mut self, cfg: SecurityDefenseConfig) {
-        self.security_cfg = cfg;
+        if self.security_cfg != cfg {
+            self.security_cfg = cfg;
+            self.spare_generation = self.spare_generation.wrapping_add(1);
+            self.spare_web = None;
+            self.spare_internal = None;
+        }
     }
 
     pub fn sync_extensions(&mut self, extensions: &[LoadedExtension]) {
+        self.spare_generation = self.spare_generation.wrapping_add(1);
+        self.spare_web = None;
+        self.spare_internal = None;
         match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
             Ok((gen_dir, count)) => {
                 self.active_staging_dir = gen_dir;
@@ -2715,6 +2743,9 @@ impl VaneEngine {
         let stamp_path = self.staging_dir.with_extension("stamp");
         let _ = fs::remove_file(&stamp_path);
         self.extensions_synced = false;
+        self.spare_generation = self.spare_generation.wrapping_add(1);
+        self.spare_web = None;
+        self.spare_internal = None;
         for (_, kind) in self.view_context_kind.iter_mut() {
             if *kind != 2 {
                 *kind = 99;
@@ -2745,45 +2776,26 @@ impl VaneEngine {
     }
 
     #[allow(clippy::too_many_arguments)]
-    pub fn open_tab<W: HasWindowHandle>(
+    fn build_webview_for_slot<W: HasWindowHandle>(
         &mut self,
-        tab_id: u64,
+        initial_tab_id: u64,
         url: &str,
         parent: &W,
         rect: ContentRect,
-        extensions: &[LoadedExtension],
+        is_internal: bool,
+        is_private: bool,
+        use_ext: bool,
         shield: &ShieldConfig,
         internal_data: &InternalPageData,
         zoom: f64,
-        is_private: bool,
-    ) -> Result<(), String> {
-        ensure_parent_clips_children(parent);
-
-        if !self.extensions_synced {
-            match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
-                Ok((gen_dir, count)) => {
-                    self.active_staging_dir = gen_dir;
-                    self.enabled_ext_count = count;
-                    self.extensions_synced = true;
-                }
-                Err(_) => {
-                    self.enabled_ext_count = 0;
-                    self.extensions_synced = true;
-                }
-            }
-        }
-        let enabled_count = self.enabled_ext_count;
-        let is_internal = is_vane_url(url) || url == "about:blank";
-        // Isolate internal vane:// and private Vane Veil tabs from extension WebContext
-        // so profiles/webview2/private never hits HRESULT 0x8007139F option mismatch.
-        let use_ext = should_enable_webview_extensions(is_private, is_internal, enabled_count);
-        let ctx_kind: u8 = if is_private {
-            2
-        } else if use_ext {
-            1
-        } else {
-            0
-        };
+        visible: bool,
+        initial_html: Option<String>,
+    ) -> Result<(WebView, Arc<AtomicU64>), String> {
+        let tab_id_slot = Arc::new(AtomicU64::new(initial_tab_id));
+        let slot_title = tab_id_slot.clone();
+        let slot_load = tab_id_slot.clone();
+        let slot_popup = tab_id_slot.clone();
+        let slot_ipc = tab_id_slot.clone();
 
         let tx_title = self.tx.clone();
         let rp_title = self.repaint.clone();
@@ -2804,29 +2816,23 @@ impl VaneEngine {
         let rp_dl_done = self.repaint.clone();
 
         let builder = if is_private {
-            self.private_tabs.insert(tab_id);
             WebViewBuilder::new_with_web_context(&mut self.context_private)
         } else if use_ext {
-            self.private_tabs.remove(&tab_id);
             WebViewBuilder::new_with_web_context(&mut self.context_with_ext)
         } else {
-            self.private_tabs.remove(&tab_id);
             WebViewBuilder::new_with_web_context(&mut self.context_plain)
         };
 
-        let mut builder = if is_internal {
-            let (title, html) = build_internal_page_html(url, internal_data);
-            self.internal_tabs.insert(tab_id);
-            let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+        let mut builder = if let Some(html) = initial_html {
             builder.with_html(html)
         } else {
-            self.internal_tabs.remove(&tab_id);
             builder.with_url(url)
         };
 
         let allow_drm = self.enable_drm;
         builder = builder
             .with_bounds(to_wry_rect(rect))
+            .with_visible(visible)
             .with_devtools(true)
             .with_incognito(is_private)
             .with_autoplay(true)
@@ -2840,10 +2846,18 @@ impl VaneEngine {
                 _ => PermissionResponse::Default,
             })
             .with_document_title_changed_handler(move |title| {
+                let tab_id = slot_title.load(Ordering::Relaxed);
+                if tab_id == 0 {
+                    return;
+                }
                 let _ = tx_title.send(EngineEvent::TitleChanged { tab_id, title });
                 rp_title();
             })
             .with_on_page_load_handler(move |event, loaded_url| {
+                let tab_id = slot_load.load(Ordering::Relaxed);
+                if tab_id == 0 {
+                    return;
+                }
                 match event {
                     PageLoadEvent::Started => {
                         let _ = tx_load.send(EngineEvent::UrlChanged {
@@ -2862,6 +2876,10 @@ impl VaneEngine {
                 rp_load();
             })
             .with_new_window_req_handler(move |popup_url, _features| {
+                let tab_id = slot_popup.load(Ordering::Relaxed);
+                if tab_id == 0 {
+                    return NewWindowResponse::Deny;
+                }
                 if !popup_url.is_empty() {
                     let _ = tx_popup.send(EngineEvent::OpenNewTab {
                         url: popup_url,
@@ -2928,6 +2946,10 @@ impl VaneEngine {
                 rp_dl_done();
             })
             .with_ipc_handler(move |req| {
+                let tab_id = slot_ipc.load(Ordering::Relaxed);
+                if tab_id == 0 {
+                    return;
+                }
                 let body = req.body();
                 if let Some(rule) = body.strip_prefix("vane_blocked:") {
                     let _ = tx_ipc.send(EngineEvent::TrackerBlocked {
@@ -3166,36 +3188,50 @@ impl VaneEngine {
                 }
             });
 
-        // Always install MEDIA_BRIDGE_JS (includes fullscreen detection) even on
-        // internal tabs so navigating from vane://newtab to YouTube/Netflix/etc.
-        // still gets fullscreen + media controls without recreating the WebView.
+        // Batch main-frame initialization scripts into a single COM call for faster tab creation.
+        let mut combined_js = String::with_capacity(
+            MEDIA_BRIDGE_JS.len()
+                + DEVTOOLS_BRIDGE_JS.len()
+                + CONTEXT_MENU_JS.len()
+                + CWS_BRIDGE_JS.len()
+                + 2048,
+        );
         if let Ok(guard) = self.last_sonic_json.lock() {
             if let Some(ref json) = *guard {
-                let init_sonic = format!("window.__vaneInitialSonic = {json};");
-                builder = builder.with_initialization_script_for_main_only(init_sonic, false);
+                combined_js.push_str("window.__vaneInitialSonic = ");
+                combined_js.push_str(json);
+                combined_js.push_str(";\n;\n");
             }
         }
-        builder = builder
-            .with_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
-            .with_initialization_script_for_main_only(MEDIA_BRIDGE_JS, false)
-            .with_initialization_script_for_main_only(DEVTOOLS_BRIDGE_JS, false)
-            .with_initialization_script_for_main_only(CONTEXT_MENU_JS, false)
-            .with_initialization_script_for_main_only(CWS_BRIDGE_JS, false);
+        combined_js.push_str(MEDIA_BRIDGE_JS);
+        combined_js.push_str("\n;\n");
+        combined_js.push_str(DEVTOOLS_BRIDGE_JS);
+        combined_js.push_str("\n;\n");
+        combined_js.push_str(CONTEXT_MENU_JS);
+        combined_js.push_str("\n;\n");
+        combined_js.push_str(CWS_BRIDGE_JS);
 
         let shield_js =
             ShieldEngine::build_webview_init_script(shield.enabled, &shield.custom_blocked_hosts);
         if !shield_js.is_empty() {
-            builder = builder.with_initialization_script_for_main_only(shield_js, false);
-        }
-        if shield.enabled && !is_internal {
-            let yt_js = vane_sdk::VaneShieldEngine::youtube_adblock_init_script_for_webview();
-            builder = builder.with_initialization_script_for_main_only(yt_js, true);
+            combined_js.push_str("\n;\n");
+            combined_js.push_str(&shield_js);
         }
         if !is_internal {
             let sec_js = ShieldEngine::build_security_defense_script(&self.security_cfg);
             if !sec_js.is_empty() {
-                builder = builder.with_initialization_script_for_main_only(sec_js, false);
+                combined_js.push_str("\n;\n");
+                combined_js.push_str(&sec_js);
             }
+        }
+
+        builder = builder
+            .with_user_agent("Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/134.0.0.0 Safari/537.36")
+            .with_initialization_script_for_main_only(combined_js, false);
+
+        if shield.enabled && !is_internal {
+            let yt_js = vane_sdk::VaneShieldEngine::youtube_adblock_init_script_for_webview();
+            builder = builder.with_initialization_script_for_main_only(yt_js, true);
         }
 
         let bg_rgba = if internal_data.dark_mode {
@@ -3252,7 +3288,217 @@ impl VaneEngine {
             let _ = webview.zoom(zoom);
         }
 
+        Ok((webview, tab_id_slot))
+    }
+
+    pub fn warm_spare_if_idle<W: HasWindowHandle>(
+        &mut self,
+        parent: &W,
+        rect: ContentRect,
+        extensions: &[LoadedExtension],
+        shield: &ShieldConfig,
+        dark_mode: bool,
+    ) {
+        if self.views.is_empty()
+            || self.last_tab_activity.elapsed() < std::time::Duration::from_millis(850)
+            || self
+                .last_spare_warm
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(650))
+            || (self.spare_web.is_some() && self.spare_internal.is_some())
+        {
+            return;
+        }
+        if !self.extensions_synced {
+            match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
+                Ok((gen_dir, count)) => {
+                    self.active_staging_dir = gen_dir;
+                    self.enabled_ext_count = count;
+                    self.extensions_synced = true;
+                }
+                Err(_) => {
+                    self.enabled_ext_count = 0;
+                    self.extensions_synced = true;
+                }
+            }
+        }
+        let data = InternalPageData::minimal(dark_mode);
+        let gen = self.spare_generation;
+        if self.spare_web.is_none() {
+            let use_ext =
+                should_enable_webview_extensions(false, false, self.enabled_ext_count);
+            let ctx_kind: u8 = if use_ext { 1 } else { 0 };
+            if let Ok((view, tab_id_slot)) = self.build_webview_for_slot(
+                0,
+                "about:blank",
+                parent,
+                rect,
+                false,
+                false,
+                use_ext,
+                shield,
+                &data,
+                1.0,
+                false,
+                None,
+            ) {
+                let _ = view.set_visible(false);
+                self.spare_web = Some(SpareWebView {
+                    view,
+                    tab_id_slot,
+                    ctx_kind,
+                    dark_mode,
+                    generation: gen,
+                });
+            }
+            self.last_spare_warm = Some(std::time::Instant::now());
+        } else if self.spare_internal.is_none() {
+            if let Ok((view, tab_id_slot)) = self.build_webview_for_slot(
+                0,
+                "about:blank",
+                parent,
+                rect,
+                true,
+                false,
+                false,
+                shield,
+                &data,
+                1.0,
+                false,
+                Some("<!doctype html><html><head><meta charset='utf-8'></head><body></body></html>".to_string()),
+            ) {
+                let _ = view.set_visible(false);
+                self.spare_internal = Some(SpareWebView {
+                    view,
+                    tab_id_slot,
+                    ctx_kind: 0,
+                    dark_mode,
+                    generation: gen,
+                });
+            }
+            self.last_spare_warm = Some(std::time::Instant::now());
+        }
+    }
+
+    #[allow(clippy::too_many_arguments)]
+    pub fn open_tab<W: HasWindowHandle>(
+        &mut self,
+        tab_id: u64,
+        url: &str,
+        parent: &W,
+        rect: ContentRect,
+        extensions: &[LoadedExtension],
+        shield: &ShieldConfig,
+        internal_data: &InternalPageData,
+        zoom: f64,
+        is_private: bool,
+    ) -> Result<(), String> {
+        ensure_parent_clips_children(parent);
+        self.last_tab_activity = std::time::Instant::now();
+
+        if !self.extensions_synced {
+            match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
+                Ok((gen_dir, count)) => {
+                    self.active_staging_dir = gen_dir;
+                    self.enabled_ext_count = count;
+                    self.extensions_synced = true;
+                }
+                Err(_) => {
+                    self.enabled_ext_count = 0;
+                    self.extensions_synced = true;
+                }
+            }
+        }
+        let enabled_count = self.enabled_ext_count;
+        let is_internal = is_vane_url(url) || url == "about:blank";
+        // Isolate internal vane:// and private Vane Veil tabs from extension WebContext
+        // so profiles/webview2/private never hits HRESULT 0x8007139F option mismatch.
+        let use_ext = should_enable_webview_extensions(is_private, is_internal, enabled_count);
+        let ctx_kind: u8 = if is_private {
+            2
+        } else if use_ext {
+            1
+        } else {
+            0
+        };
+
+        if is_private {
+            self.private_tabs.insert(tab_id);
+        } else {
+            self.private_tabs.remove(&tab_id);
+            let maybe_spare = if is_internal {
+                self.spare_internal.take()
+            } else {
+                self.spare_web.take()
+            };
+            if let Some(sp) = maybe_spare {
+                if sp.ctx_kind == ctx_kind
+                    && sp.dark_mode == internal_data.dark_mode
+                    && sp.generation == self.spare_generation
+                {
+                    sp.tab_id_slot.store(tab_id, Ordering::Relaxed);
+                    let _ = sp.view.set_bounds(to_wry_rect(rect));
+                    let _ = sp.view.set_visible(true);
+                    if (zoom - 1.0).abs() > 0.01 {
+                        let _ = sp.view.zoom(zoom);
+                    }
+                    let load_res = if is_internal {
+                        let (title, html) = build_internal_page_html(url, internal_data);
+                        self.internal_tabs.insert(tab_id);
+                        let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+                        (self.repaint)();
+                        sp.view
+                            .load_html(&html)
+                            .map_err(|e| format!("Failed to render internal page: {e}"))
+                    } else {
+                        self.internal_tabs.remove(&tab_id);
+                        sp.view
+                            .load_url(url)
+                            .map_err(|e| format!("Navigation failed: {e}"))
+                    };
+                    let prev_view = self.views.insert(tab_id, sp.view);
+                    if let Some(old_slot) = self.tab_id_slots.insert(tab_id, sp.tab_id_slot) {
+                        old_slot.store(0, Ordering::Relaxed);
+                    }
+                    self.view_context_kind.insert(tab_id, ctx_kind);
+                    self.last_rects.insert(tab_id, rect);
+                    self.last_visible.insert(tab_id, true);
+                    if let Some(old) = prev_view {
+                        drop(old);
+                    }
+                    return load_res;
+                }
+            }
+        }
+
+        let initial_html = if is_internal {
+            let (title, html) = build_internal_page_html(url, internal_data);
+            self.internal_tabs.insert(tab_id);
+            let _ = self.tx.send(EngineEvent::TitleChanged { tab_id, title });
+            Some(html)
+        } else {
+            self.internal_tabs.remove(&tab_id);
+            None
+        };
+
+        let (webview, tab_id_slot) = self.build_webview_for_slot(
+            tab_id,
+            url,
+            parent,
+            rect,
+            is_internal,
+            is_private,
+            use_ext,
+            shield,
+            internal_data,
+            zoom,
+            true,
+            initial_html,
+        )?;
+
         let prev_view = self.views.insert(tab_id, webview);
+        if let Some(old_slot) = self.tab_id_slots.insert(tab_id, tab_id_slot) {
+            old_slot.store(0, Ordering::Relaxed);
+        }
         self.view_context_kind.insert(tab_id, ctx_kind);
         self.last_rects.insert(tab_id, rect);
         self.last_visible.insert(tab_id, true);
@@ -4289,6 +4535,9 @@ impl VaneEngine {
     }
 
     pub fn unload_tab(&mut self, tab_id: u64) {
+        if let Some(slot) = self.tab_id_slots.remove(&tab_id) {
+            slot.store(0, Ordering::Relaxed);
+        }
         if let Some(view) = self.views.remove(&tab_id) {
             if self.private_tabs.remove(&tab_id) && self.private_tabs.is_empty() {
                 let _ = view.clear_all_browsing_data();

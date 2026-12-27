@@ -18,7 +18,7 @@ pub struct ExtensionCardData {
     pub risk_summary: String,
 }
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, Default)]
 pub struct InternalPageData {
     pub dark_mode: bool,
     pub accent_name: String,
@@ -134,6 +134,15 @@ pub struct InternalPageData {
     /// `(host, url, category_label, rule)`
     pub shield_recent_blocks: Vec<(String, String, String, String)>,
     pub cef_extensions_restart_needed: bool,
+}
+
+impl InternalPageData {
+    pub fn minimal(dark_mode: bool) -> Self {
+        Self {
+            dark_mode,
+            ..Self::default()
+        }
+    }
 }
 
 fn html_escape(input: &str) -> String {
@@ -4569,7 +4578,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
   </div>
   {}
   <section class="group">
-    <h2 class="group-title">General &amp; Start Page</h2>
+    <h2 class="group-title">vCore · General &amp; Start Page</h2>
     <div class="sf-card">
       <div class="sf-row" style="flex-direction: column; align-items: flex-start; gap: 10px;">
         <div><p class="row-title">Default search engine</p><p class="row-sub">Used for universal address bar and quick search</p></div>
@@ -4601,7 +4610,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
     </div>
   </section>
   <section class="group">
-    <h2 class="group-title">Appearance</h2>
+    <h2 class="group-title">vElements · Appearance</h2>
     <div class="sf-card">
       <div class="sf-row">
         <div><p class="row-title">Theme mode</p><p class="row-sub">Choose light or dark chrome and internal pages</p></div>
@@ -4633,7 +4642,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
     </div>
   </section>
   <section class="group">
-    <h2 class="group-title">Privacy &amp; Ad Blocker</h2>
+    <h2 class="group-title">vShield · Privacy &amp; Ad Blocker</h2>
     <div class="sf-card">
       <div class="sf-row">
         <div><p class="row-title">uBlock Origin Lite &amp; Shield</p><p class="row-sub">{shield_sub}</p></div>
@@ -4679,7 +4688,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
     <div style="margin-top: 8px;">{blocked_hosts_html}</div>
   </section>
   <section class="group">
-    <h2 class="group-title">Downloads</h2>
+    <h2 class="group-title">vTransfers · Downloads</h2>
     <div class="sf-card">
       <div class="sf-row">
         <div><p class="row-title">Ask where to save each file</p><p class="row-sub">Opens Windows Save As dialog before starting a download</p></div>
@@ -4692,7 +4701,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
     </div>
   </section>
   <section class="group">
-    <h2 class="group-title">Media &amp; Entertainment Audio</h2>
+    <h2 class="group-title">vAcoustics · Spatial Audio</h2>
     <div class="sf-card">
       <div class="sf-row">
         <div><p class="row-title">Sidebar media playback pill</p><p class="row-sub">Control audio and video playback from the bottom of the sidebar</p></div>
@@ -4717,7 +4726,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
     </div>
   </section>
   <section class="group">
-    <h2 class="group-title">Tabs &amp; Performance</h2>
+    <h2 class="group-title">vPulse · Tabs &amp; Performance</h2>
     <div class="sf-card">
       <div class="sf-row">
         <div><p class="row-title">Active tab zoom</p><p class="row-sub">Currently {}%</p></div>

@@ -67,7 +67,7 @@ pub const BUILTIN_POPUP_PATTERNS: &[&str] = &[
     "ad_type=pop",
 ];
 
-#[derive(Debug, Clone)]
+#[derive(Debug, Clone, PartialEq, Eq)]
 pub struct SecurityDefenseConfig {
     pub level: u8,
     pub transient_activation: bool,

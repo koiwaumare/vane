@@ -367,22 +367,22 @@ pub fn draw_nav_icon_btn(
             );
         }
         NavIcon::Reload => {
-            let r = 4.8_f32;
-            let start = 0.08_f32 * PI;
-            let sweep = 1.56_f32 * PI;
-            let end = start + sweep;
-            let pts: Vec<Pos2> = (0..=20)
+            let r = 4.7_f32;
+            let start = 0.18_f32 * PI;
+            let sweep = 1.54_f32 * PI;
+            let end = start + sweep; // -0.28 * PI (~1:20 o'clock, top-right)
+            let pts: Vec<Pos2> = (0..=22)
                 .map(|i| {
-                    let a = start + sweep * (i as f32 / 20.0);
+                    let a = start + sweep * (i as f32 / 22.0);
                     Pos2::new(c.x + a.cos() * r, c.y + a.sin() * r)
                 })
                 .collect();
             ui.painter().add(Shape::line(pts, stroke));
             let tip = Pos2::new(c.x + end.cos() * r, c.y + end.sin() * r);
-            ui.painter()
-                .line_segment([tip, Pos2::new(tip.x - 2.9, tip.y - 0.2)], stroke);
-            ui.painter()
-                .line_segment([tip, Pos2::new(tip.x - 0.2, tip.y - 2.9)], stroke);
+            let b1 = Pos2::new(tip.x - 2.6, tip.y + 0.15);
+            let b2 = Pos2::new(tip.x - 0.18, tip.y - 2.6);
+            ui.painter().line_segment([tip, b1], stroke);
+            ui.painter().line_segment([tip, b2], stroke);
         }
     }
 

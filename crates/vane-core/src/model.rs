@@ -1233,6 +1233,8 @@ pub struct BookmarkFolder {
     pub id: u64,
     pub name: String,
     #[serde(default)]
+    pub icon: String,
+    #[serde(default)]
     pub color: TabGroupColor,
     #[serde(default)]
     pub collapsed: bool,
@@ -1897,6 +1899,25 @@ mod tests {
         assert!(parsed.custom_handle_hex.is_empty());
         assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Spatial 3D");
         assert_eq!(AudioSpatialMode::DolbyCinema.short_label(), "3D");
+    }
+
+    #[test]
+    fn bookmark_folder_emoji_icon_round_trips_and_defaults_empty() {
+        let folder = BookmarkFolder {
+            id: 42,
+            name: "Work".to_string(),
+            icon: "🚀".to_string(),
+            color: TabGroupColor::Blue,
+            collapsed: false,
+            items: Vec::new(),
+        };
+        let json = serde_json::to_string(&folder).unwrap();
+        let back: BookmarkFolder = serde_json::from_str(&json).unwrap();
+        assert_eq!(back.icon, "🚀");
+
+        let legacy = r#"{"id":7,"name":"Old","items":[]}"#;
+        let parsed: BookmarkFolder = serde_json::from_str(legacy).unwrap();
+        assert_eq!(parsed.icon, "");
     }
 
     #[test]

@@ -2,6 +2,14 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.31)
+
+- **Emoji Icons for Folders:** Added persisted `BookmarkFolder.icon` emoji support, Windows `seguisym.ttf` symbol/emoji fallback, and a curated 16-tile emoji + custom emoji picker inside the **New Folder** popover, rendered across both the sidebar and Bookmarks popover.
+- **Redesigned vShield Popover & Reliable Toggle:** Rebuilt the **vShield** floating dashboard (`324×418`) with a hero status card and power toggle, 3-column metric cards, a 4-segment mode pill (`Off / Light / Moderate / Strict`), site controls card, and full-width dashboard button; added `toggle_shield_popover()` with hover-transition foreground grace so clicking the shield works reliably in both expanded sidebar and hover address bar modes.
+- **Vane SDK Settings Naming:** Aligned all 11 Settings sections across both the native Settings window and `vane://settings` with Vane SDK names (`vCore`, `vElements`, `vVault`, `vShield`, `vAcoustics`, `Vane Studio`, `vTransfers`, `vPulse`, `vPlugins`, `VaneOS`, `Vane SDK`) while preserving all plain-English search keywords.
+- **Faster Tab & Favorite Opening:** Batched main-frame init scripts into a single COM call, avoided cloning full `InternalPageData` on external navigations via `InternalPageData::minimal()`, added idle-pre-warmed hidden `SpareWebView` pools (web + internal) with `AtomicU64` tab-ID slots, matched open favorites by normalized URL, and added one-time background DNS pre-warming for pinned favorites.
+- **Adjusted Reload Icon:** Restored the upright top-right arrowhead stance on `NavIcon::Reload` with crisp, non-overlapping clockwise barbs.
+
 ## Highlights (v1.6.30)
 
 - **Instant 0 ms Hover & Crisp Motion:** Snapped `hover_t` / `snappy_hover_t` to instant response and tightened `vMotion` spring presets (`1600/80`, `1225/70`, `1024/64`, `784/56`) for zero hover lag or fade trails.
