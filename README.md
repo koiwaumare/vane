@@ -2,6 +2,10 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.28)
+
+- **Compact Chrome/Arc Vertical Tabs:** Reduced sidebar tab height (`24 / 28 / 32px` for Compact / Balanced / Spacious, down from `32 / 36 / 40px`), tightened vertical rhythm to a single `2px` gap (removing stacked `egui` + `add_space(4.0)` `~12px` spacing), and proportionally scaled corner radii (`8px`), favicons (`14px`), title text (`12px`), close button (`18×18`), RAM badges (`34×16`), folder rows (`28px` / `24px`), and the `New Tab` / `Veil` row (`28px`).
+
 ## Highlights (v1.6.27)
 
 - **Arc-Style New Folder Popup:** Replaces the inline sidebar folder input with a native rounded floating **New Folder** popover featuring live folder color tinting (6 persisted `TabGroupColor` swatches), focus-ready name field, optional quick-add of open web tabs, and `Enter` / `Esc` / click-outside dismissal.

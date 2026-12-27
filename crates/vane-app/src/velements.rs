@@ -141,7 +141,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
     match resolved_density {
         VElementsDensity::Compact => VElementsTokens {
             resolved_density,
-            tab_row_h: 32.0,
+            tab_row_h: 24.0,
             acoustics_bar_h: 28.0,
             media_card_h: 80.0,
             dl_pill_h: 40.0,
@@ -153,7 +153,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
         },
         VElementsDensity::Spacious => VElementsTokens {
             resolved_density,
-            tab_row_h: 40.0,
+            tab_row_h: 32.0,
             acoustics_bar_h: 36.0,
             media_card_h: 96.0,
             dl_pill_h: 48.0,
@@ -165,7 +165,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
         },
         _ => VElementsTokens {
             resolved_density: VElementsDensity::Balanced,
-            tab_row_h: 36.0,
+            tab_row_h: 28.0,
             acoustics_bar_h: 32.0,
             media_card_h: 88.0,
             dl_pill_h: 44.0,

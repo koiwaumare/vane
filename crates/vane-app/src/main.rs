@@ -8506,6 +8506,7 @@ impl VaneApp {
                     .show(ui, |ui| {
                 scroll_clip_rect_seen = Some(ui.clip_rect());
                 ui.set_max_width(inner_w);
+                ui.spacing_mut().item_spacing.y = 2.0;
 
                 // Compact Folders header (always accessible via +)
                 ui.horizontal(|ui| {
@@ -8540,7 +8541,7 @@ impl VaneApp {
                     let dark_folders = ui.visuals().dark_mode;
                     for (fi, folder) in self.state.folders.iter_mut().enumerate() {
                         let (f_rect, f_resp) =
-                            ui.allocate_exact_size(egui::vec2(inner_w, 29.0), egui::Sense::click());
+                            ui.allocate_exact_size(egui::vec2(inner_w, 28.0), egui::Sense::click());
                         let open_t = motion::pop_t(
                             ctx,
                             egui::Id::new(("fld_rot", folder.id)),
@@ -8630,7 +8631,7 @@ impl VaneApp {
                         if !folder.collapsed {
                             for (ii, item) in folder.items.iter().enumerate() {
                                 let (i_rect, i_resp) = ui.allocate_exact_size(
-                                    egui::vec2(inner_w, 26.0),
+                                    egui::vec2(inner_w, 24.0),
                                     egui::Sense::click(),
                                 );
                                 let rm_rect = egui::Rect::from_center_size(
@@ -9008,13 +9009,13 @@ impl VaneApp {
                                 {
                                     rendered_split_pair = Some((tid, sec_id));
                                     let (pair_r, _) = ui.allocate_exact_size(
-                                        egui::vec2(inner_w, 36.0),
+                                        egui::vec2(inner_w, ve_tokens.tab_row_h),
                                         egui::Sense::hover(),
                                     );
                                     paint_elevated_pill(
                                         ui.painter(),
                                         pair_r,
-                                        11.0,
+                                        8.0,
                                         p.surface_active,
                                         lerp_color(p.border, p.accent, 0.42),
                                         0.35,
@@ -9030,8 +9031,8 @@ impl VaneApp {
                                     );
                                     ui.painter().line_segment(
                                         [
-                                            egui::pos2(mid_x, pair_r.min.y + 7.0),
-                                            egui::pos2(mid_x, pair_r.max.y - 7.0),
+                                            egui::pos2(mid_x, pair_r.min.y + 5.0),
+                                            egui::pos2(mid_x, pair_r.max.y - 5.0),
                                         ],
                                         egui::Stroke::new(1.0_f32, p.border),
                                     );
@@ -9042,18 +9043,18 @@ impl VaneApp {
                                         .interact(right_r, ui.id().with(("split_r", sec_id)), egui::Sense::click())
                                         .on_hover_cursor(egui::CursorIcon::PointingHand);
                                     if focused_id == tid {
-                                        ui.painter().rect_filled(left_r.shrink(2.0), 8.0, p.accent_soft);
-                                        ui.painter().rect_stroke(left_r.shrink(2.0), 8.0, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
-                                        ui.painter().circle_filled(egui::pos2(left_r.center().x, left_r.max.y - 4.0), 2.0, p.accent);
+                                        ui.painter().rect_filled(left_r.shrink(2.0), 6.0, p.accent_soft);
+                                        ui.painter().rect_stroke(left_r.shrink(2.0), 6.0, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
+                                        ui.painter().circle_filled(egui::pos2(left_r.center().x, left_r.max.y - 3.5), 1.8, p.accent);
                                     } else if left_resp.hovered() {
-                                        ui.painter().rect_filled(left_r.shrink(2.0), 8.0, p.surface_hover);
+                                        ui.painter().rect_filled(left_r.shrink(2.0), 6.0, p.surface_hover);
                                     }
                                     if focused_id == sec_id {
-                                        ui.painter().rect_filled(right_r.shrink(2.0), 8.0, p.accent_soft);
-                                        ui.painter().rect_stroke(right_r.shrink(2.0), 8.0, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
-                                        ui.painter().circle_filled(egui::pos2(right_r.center().x, right_r.max.y - 4.0), 2.0, p.accent);
+                                        ui.painter().rect_filled(right_r.shrink(2.0), 6.0, p.accent_soft);
+                                        ui.painter().rect_stroke(right_r.shrink(2.0), 6.0, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
+                                        ui.painter().circle_filled(egui::pos2(right_r.center().x, right_r.max.y - 3.5), 1.8, p.accent);
                                     } else if right_resp.hovered() {
-                                        ui.painter().rect_filled(right_r.shrink(2.0), 8.0, p.surface_hover);
+                                        ui.painter().rect_filled(right_r.shrink(2.0), 6.0, p.surface_hover);
                                     }
                                     if focused_id == tid || focused_id == sec_id {
                                         active_row_rect_seen = Some(pair_r);
@@ -9119,7 +9120,6 @@ impl VaneApp {
                                         self.tab_action_opened_at = Some(Instant::now());
                                         self.tab_action_was_focused = false;
                                     }
-                                    ui.add_space(4.0);
                                     continue;
                                 }
                             }
@@ -9156,8 +9156,8 @@ impl VaneApp {
                     tab_rects.push((idx, tid, row_rect));
 
                     let close_rect = egui::Rect::from_center_size(
-                        egui::pos2(row_rect.max.x - 14.0, row_rect.center().y),
-                        egui::vec2(20.0, 20.0),
+                        egui::pos2(row_rect.max.x - 13.0, row_rect.center().y),
+                        egui::vec2(18.0, 18.0),
                     );
                     let close_resp = ui
                         .interact(
@@ -9193,7 +9193,7 @@ impl VaneApp {
                         paint_elevated_pill(
                             ui.painter(),
                             row_rect,
-                            10.0,
+                            8.0,
                             p.accent_soft,
                             p.accent,
                             0.4,
@@ -9202,15 +9202,15 @@ impl VaneApp {
                         theme::paint_elevated_pill_with_stroke(
                             ui.painter(),
                             row_rect,
-                            10.0,
+                            8.0,
                             lerp_color(p.surface_active, p.accent_soft, 0.28),
                             p.accent,
-                            1.25,
-                            0.3,
+                            1.2,
+                            0.25,
                         );
                         ui.painter().circle_filled(
-                            egui::pos2(row_rect.min.x + 10.0, row_rect.center().y),
-                            2.8,
+                            egui::pos2(row_rect.min.x + 8.0, row_rect.center().y),
+                            2.4,
                             p.accent,
                         );
                         active_row_rect_seen = Some(row_rect);
@@ -9221,20 +9221,20 @@ impl VaneApp {
                     } else if ht > 0.01 {
                         ui.painter().rect_filled(
                             row_rect,
-                            10.0,
+                            8.0,
                             lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, ht),
                         );
                     } else if is_secondary {
                         ui.painter().rect_stroke(
                             row_rect,
-                            10.0,
+                            8.0,
                             egui::Stroke::new(1.0_f32, p.border),
                             egui::StrokeKind::Inside,
                         );
                     }
 
                     let alpha = if is_dragged { 0.42 } else { 1.0 };
-                    let mut text_x = row_rect.min.x + if is_focused { 18.0 } else { 12.0 };
+                    let mut text_x = row_rect.min.x + if is_focused { 15.0 } else { 10.0 };
                     if *t_suspended {
                         ui.painter().text(
                             egui::pos2(text_x, row_rect.center().y),
@@ -9257,8 +9257,8 @@ impl VaneApp {
                     } else {
                         paint_real_favicon(
                             ui.painter(),
-                            egui::pos2(text_x + 7.5, row_rect.center().y),
-                            15.5,
+                            egui::pos2(text_x + 7.0, row_rect.center().y),
+                            14.0,
                             t_url,
                             *t_private,
                             &self.favicon_textures,
@@ -9266,7 +9266,7 @@ impl VaneApp {
                             &mut self.favicon_requested,
                             p,
                         );
-                        text_x += 22.0;
+                        text_x += 20.0;
                     }
 
                     let show_close = (is_focused || row_or_close_hov) && !is_split_drop;
@@ -9299,24 +9299,24 @@ impl VaneApp {
                     };
                     let display_title = strip_title_badge(t_title);
                     let avail_chars =
-                        ((row_rect.max.x - right_pad - text_x) / 6.9).floor().max(6.0) as usize;
+                        ((row_rect.max.x - right_pad - text_x) / 6.5).floor().max(6.0) as usize;
                     ui.painter().text(
                         egui::pos2(text_x, row_rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         truncate_chars(&display_title, avail_chars),
-                        egui::FontId::proportional(ve_tokens.type_scale.body),
+                        egui::FontId::proportional(ve_tokens.type_scale.label),
                         lerp_color(p.ink_muted, p.ink, ht).gamma_multiply(alpha),
                     );
 
                     if let Some(rl) = ram_label {
                         let is_sleep = rl == "Sleep";
                         let b_rect = egui::Rect::from_center_size(
-                            egui::pos2(row_rect.max.x - 24.0, row_rect.center().y),
-                            egui::vec2(38.0, 18.0),
+                            egui::pos2(row_rect.max.x - 21.0, row_rect.center().y),
+                            egui::vec2(34.0, 16.0),
                         );
                         ui.painter().rect_filled(
                             b_rect,
-                            7.5,
+                            6.0,
                             if is_sleep { p.accent_soft } else { p.surface_hover.gamma_multiply(0.85) },
                         );
                         ui.painter().text(
@@ -9366,12 +9366,12 @@ impl VaneApp {
                     }
                     if show_close {
                         if close_resp.hovered() {
-                            ui.painter().rect_filled(close_rect, 6.0, p.surface_hover);
+                            ui.painter().rect_filled(close_rect, 5.0, p.surface_hover);
                         }
                         draw_close_x(
                             ui.painter(),
                             close_rect.center(),
-                            3.2,
+                            3.0,
                             if close_resp.hovered() {
                                 p.ink
                             } else {
@@ -9442,16 +9442,14 @@ impl VaneApp {
                             switch_to = Some(tid);
                         }
                     }
-
-                    ui.add_space(4.0);
                 }
 
                 ui.add_space(4.0);
                 ui.horizontal(|ui| {
                     ui.spacing_mut().item_spacing.x = 4.0;
-                    let new_w = (inner_w - 36.0).max(80.0);
+                    let new_w = (inner_w - 32.0).max(80.0);
                     let (new_rect, new_resp) =
-                        ui.allocate_exact_size(egui::vec2(new_w, 32.0), egui::Sense::click());
+                        ui.allocate_exact_size(egui::vec2(new_w, 28.0), egui::Sense::click());
                     let nt = motion::snappy_hover_t(
                         ctx,
                         new_resp.id.with("new_tab_h"),
@@ -9460,19 +9458,19 @@ impl VaneApp {
                     if nt > 0.01 {
                         ui.painter().rect_filled(
                             new_rect,
-                            10.0,
+                            8.0,
                             lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, nt),
                         );
                     }
                     let nt_col = lerp_color(p.ink_muted, p.ink, nt);
                     draw_plus_icon(
                         ui.painter(),
-                        egui::pos2(new_rect.min.x + 15.0, new_rect.center().y),
-                        4.0,
+                        egui::pos2(new_rect.min.x + 14.0, new_rect.center().y),
+                        3.6,
                         nt_col,
                     );
                     ui.painter().text(
-                        egui::pos2(new_rect.min.x + 27.0, new_rect.center().y),
+                        egui::pos2(new_rect.min.x + 26.0, new_rect.center().y),
                         egui::Align2::LEFT_CENTER,
                         "New Tab",
                         egui::FontId::proportional(12.0),
@@ -9487,7 +9485,7 @@ impl VaneApp {
                     }
 
                     let (pr_rect, pr_resp) =
-                        ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::click());
+                        ui.allocate_exact_size(egui::vec2(28.0, 28.0), egui::Sense::click());
                     let pt = motion::snappy_hover_t(
                         ctx,
                         pr_resp.id.with("new_priv_h"),
@@ -9496,7 +9494,7 @@ impl VaneApp {
                     if pt > 0.01 {
                         ui.painter().rect_filled(
                             pr_rect,
-                            10.0,
+                            8.0,
                             lerp_color(egui::Color32::TRANSPARENT, p.surface_hover, pt),
                         );
                     }
@@ -15215,7 +15213,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.27 · Made by koiwaumare",
+                                            "Version 1.6.28 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -15264,7 +15262,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.27 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.28 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
