@@ -40,6 +40,7 @@ pub enum SettingsIcon {
     Downloads,
     Tabs,
     Extensions,
+    System,
     About,
 }
 
@@ -366,21 +367,22 @@ pub fn draw_nav_icon_btn(
             );
         }
         NavIcon::Reload => {
-            let r = 4.6_f32;
-            let start = -0.35_f32 * PI;
-            let sweep = 1.62_f32 * PI;
-            let pts: Vec<Pos2> = (0..=18)
+            let r = 4.8_f32;
+            let start = 0.08_f32 * PI;
+            let sweep = 1.56_f32 * PI;
+            let end = start + sweep;
+            let pts: Vec<Pos2> = (0..=20)
                 .map(|i| {
-                    let a = start + sweep * (i as f32 / 18.0);
+                    let a = start + sweep * (i as f32 / 20.0);
                     Pos2::new(c.x + a.cos() * r, c.y + a.sin() * r)
                 })
                 .collect();
             ui.painter().add(Shape::line(pts, stroke));
-            let tip = Pos2::new(c.x + start.cos() * r, c.y + start.sin() * r);
+            let tip = Pos2::new(c.x + end.cos() * r, c.y + end.sin() * r);
             ui.painter()
-                .line_segment([tip, Pos2::new(tip.x - 3.2, tip.y - 0.6)], stroke);
+                .line_segment([tip, Pos2::new(tip.x - 2.9, tip.y - 0.2)], stroke);
             ui.painter()
-                .line_segment([tip, Pos2::new(tip.x - 0.5, tip.y + 3.2)], stroke);
+                .line_segment([tip, Pos2::new(tip.x - 0.2, tip.y - 2.9)], stroke);
         }
     }
 
@@ -1129,6 +1131,17 @@ pub fn draw_settings_icon(painter: &egui::Painter, c: Pos2, kind: SettingsIcon, 
                     Vec2::splat(d),
                 );
                 painter.rect_stroke(sq, 1.1, st, egui::StrokeKind::Middle);
+            }
+        }
+        SettingsIcon::System => {
+            // Crisp clean hardware/system gear ring + hub
+            painter.circle_stroke(c, 3.3, st);
+            painter.circle_stroke(c, 1.3, Stroke::new(1.2_f32, color));
+            for i in 0..6 {
+                let a = (i as f32) * (PI / 3.0);
+                let p0 = Pos2::new(c.x + a.cos() * 3.8, c.y + a.sin() * 3.8);
+                let p1 = Pos2::new(c.x + a.cos() * 5.4, c.y + a.sin() * 5.4);
+                painter.line_segment([p0, p1], Stroke::new(1.6_f32, color));
             }
         }
         SettingsIcon::About => {

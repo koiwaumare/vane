@@ -16,13 +16,13 @@ pub use extensions::{
 pub use model::{
     default_auto_group_rules, AccentTheme, AppStateSnapshot, AudioSpatialMode, AutoGroupRule,
     BlockedEvent, Bookmark, BookmarkFolder, DnsProvider, DownloadEntry, DownloadStatus,
-    HistoryEntry, NewsFeedMode, PaneFocus, SearchEngine, ShieldConfig, SplitViewState, StartupMode,
+    HistoryEntry, NewsFeedMode, PaneFocus, SearchEngine, SecurityLevel, ShieldConfig, SplitViewState, StartupMode,
     Tab, TabGroup, TabGroupColor, ThemeMode, VElementsDensity, VEngineBackend,
     VEngineRenderMode, VeilRegion, VeilSearchEngine, WindowSurfaceStyle,
 };
 pub use notes::{load_notes, save_notes_atomic, NoteFolder, NoteItem, NotesStore};
 pub use router::suspend_idle_tabs;
-pub use shield::ShieldEngine;
+pub use shield::{SecurityDefenseConfig, ShieldEngine};
 pub use store::{load_state, save_state_atomic, LoadOutcome, STATE_VERSION};
 pub use url_util::{
     extract_host, is_vane_url, normalize_input_url, normalize_input_url_for_veil,

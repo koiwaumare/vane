@@ -23,7 +23,7 @@ use std::sync::mpsc::{self, Receiver, Sender};
 use std::sync::{Arc, Mutex, OnceLock};
 use raw_window_handle::HasWindowHandle;
 use vane_core::{
-    is_vane_url, DnsProvider, LoadedExtension, ShieldConfig, ShieldEngine,
+    is_vane_url, DnsProvider, LoadedExtension, SecurityDefenseConfig, ShieldConfig, ShieldEngine,
     WindowSurfaceStyle,
 };
 use wry::dpi::{PhysicalPosition, PhysicalSize};
@@ -2374,6 +2374,7 @@ pub struct VaneEngine {
     active_downloads: Arc<Mutex<HashMap<u64, SendDownloadOp>>>,
     chromium_args: String,
     enable_drm: bool,
+    security_cfg: SecurityDefenseConfig,
     views: HashMap<u64, WebView>,
     view_context_kind: HashMap<u64, u8>,
     internal_tabs: HashSet<u64>,
@@ -2537,6 +2538,7 @@ impl VaneEngine {
         dns_provider: DnsProvider,
         block_third_party_cookies: bool,
         enable_drm: bool,
+        hardware_acceleration: bool,
         proxy_url: &str,
         repaint: Box<dyn Fn() + Send + Sync>,
     ) -> Self {
@@ -2563,6 +2565,9 @@ impl VaneEngine {
 --enable-accelerated-video-decode --disable-background-timer-throttling \
 --autoplay-policy=no-user-gesture-required"
         );
+        if !hardware_acceleration {
+            chromium_args.push_str(" --disable-gpu --disable-gpu-compositing");
+        }
         if let Some(tpl) = dns_provider.doh_template() {
             chromium_args.push_str(&format!(
                 " --dns-over-https-mode=automatic --dns-over-https-templates={tpl}"
@@ -2600,6 +2605,7 @@ impl VaneEngine {
             active_downloads: Arc::new(Mutex::new(HashMap::new())),
             chromium_args,
             enable_drm,
+            security_cfg: SecurityDefenseConfig::default(),
             views: HashMap::new(),
             view_context_kind: HashMap::new(),
             internal_tabs: HashSet::new(),
@@ -2614,6 +2620,10 @@ impl VaneEngine {
             rx,
             repaint: Arc::from(repaint),
         }
+    }
+
+    pub fn set_security_defense(&mut self, cfg: SecurityDefenseConfig) {
+        self.security_cfg = cfg;
     }
 
     pub fn sync_extensions(&mut self, extensions: &[LoadedExtension]) {
@@ -3180,6 +3190,12 @@ impl VaneEngine {
         if shield.enabled && !is_internal {
             let yt_js = vane_sdk::VaneShieldEngine::youtube_adblock_init_script_for_webview();
             builder = builder.with_initialization_script_for_main_only(yt_js, true);
+        }
+        if !is_internal {
+            let sec_js = ShieldEngine::build_security_defense_script(&self.security_cfg);
+            if !sec_js.is_empty() {
+                builder = builder.with_initialization_script_for_main_only(sec_js, false);
+            }
         }
 
         let bg_rgba = if internal_data.dark_mode {

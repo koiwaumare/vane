@@ -67,9 +67,268 @@ pub const BUILTIN_POPUP_PATTERNS: &[&str] = &[
     "ad_type=pop",
 ];
 
+#[derive(Debug, Clone)]
+pub struct SecurityDefenseConfig {
+    pub level: u8,
+    pub transient_activation: bool,
+    pub invisible_overlays: bool,
+    pub enforce_noopener: bool,
+    pub cross_origin_iframes: bool,
+    pub abusive_enforcement: bool,
+    pub abusive_sites: Vec<String>,
+}
+
+impl Default for SecurityDefenseConfig {
+    fn default() -> Self {
+        Self {
+            level: 1,
+            transient_activation: true,
+            invisible_overlays: true,
+            enforce_noopener: true,
+            cross_origin_iframes: true,
+            abusive_enforcement: true,
+            abusive_sites: Vec::new(),
+        }
+    }
+}
+
 pub struct ShieldEngine;
 
 impl ShieldEngine {
+    /// Upgrades public `http://` URLs to `https://` when HTTPS-First is enabled,
+    /// leaving localhost, loopback, private LAN ranges, and internal `vane://` URLs untouched.
+    pub fn upgrade_to_https_if_enabled(raw_url: &str, always_https: bool) -> String {
+        if !always_https {
+            return raw_url.to_string();
+        }
+        let trimmed = raw_url.trim();
+        let Ok(mut parsed) = Url::parse(trimmed) else {
+            return raw_url.to_string();
+        };
+        if parsed.scheme() != "http" {
+            return raw_url.to_string();
+        }
+        let host = parsed.host_str().unwrap_or("").to_ascii_lowercase();
+        let is_local = host.is_empty()
+            || host == "localhost"
+            || host == "127.0.0.1"
+            || host == "::1"
+            || host == "[::1]"
+            || host.ends_with(".local")
+            || host.starts_with("10.")
+            || host.starts_with("192.168.")
+            || (host.starts_with("172.")
+                && host
+                    .split('.')
+                    .nth(1)
+                    .and_then(|s| s.parse::<u8>().ok())
+                    .is_some_and(|n| (16..=31).contains(&n)));
+        if is_local {
+            return raw_url.to_string();
+        }
+        if parsed.set_scheme("https").is_ok() {
+            parsed.to_string()
+        } else {
+            raw_url.to_string()
+        }
+    }
+
+    /// Generates an idempotent anti-popunder, clickjacking, tabnabbing, and invisible-overlay
+    /// defense script enforcing modern browser protections inside WebView2 tabs.
+    pub fn build_security_defense_script(cfg: &SecurityDefenseConfig) -> String {
+        if cfg.level == 0 {
+            return String::new();
+        }
+        let abusive_json = serde_json::to_string(
+            &cfg.abusive_sites
+                .iter()
+                .map(|s| s.trim().to_ascii_lowercase())
+                .filter(|s| !s.is_empty())
+                .collect::<Vec<_>>(),
+        )
+        .unwrap_or_else(|_| "[]".to_string());
+        let strict = if cfg.level >= 2 { "true" } else { "false" };
+        let use_ta = if cfg.transient_activation { "true" } else { "false" };
+        let use_ov = if cfg.invisible_overlays { "true" } else { "false" };
+        let use_no = if cfg.enforce_noopener { "true" } else { "false" };
+        let use_if = if cfg.cross_origin_iframes { "true" } else { "false" };
+        let use_ab = if cfg.abusive_enforcement { "true" } else { "false" };
+
+        format!(
+            r#"(function() {{
+  if (window.__vaneSecDefenseInstalled) return;
+  window.__vaneSecDefenseInstalled = true;
+  const CFG = {{
+    strict: {strict},
+    transientActivation: {use_ta},
+    invisibleOverlays: {use_ov},
+    enforceNoopener: {use_no},
+    crossOriginIframes: {use_if},
+    abusiveEnforcement: {use_ab},
+    abusiveSites: {abusive_json}
+  }};
+  function report(reason) {{
+    try {{
+      if (window.ipc && window.ipc.postMessage) {{
+        window.ipc.postMessage("vane_popup_blocked:" + reason);
+      }}
+    }} catch (_) {{}}
+  }}
+  const curHost = (location.hostname || "").toLowerCase();
+  function isFlaggedHost(h) {{
+    for (let i = 0; i < CFG.abusiveSites.length; i++) {{
+      const b = CFG.abusiveSites[i];
+      if (h === b || h.endsWith("." + b)) return true;
+    }}
+    return false;
+  }}
+  let activationExpires = 0;
+  let strikes = isFlaggedHost(curHost) ? 99 : 0;
+  const isAbusive = function() {{
+    return CFG.abusiveEnforcement && (strikes >= 2 || isFlaggedHost(curHost));
+  }};
+
+  // 1. Transient User Activation (single-use 1000ms token from trusted gesture)
+  function armGesture(ev) {{
+    if (ev && ev.isTrusted) {{
+      activationExpires = Date.now() + (CFG.strict ? 750 : 1000);
+    }}
+  }}
+  window.addEventListener("pointerdown", armGesture, true);
+  window.addEventListener("keydown", armGesture, true);
+  window.addEventListener("click", armGesture, true);
+
+  // 2. Wrap window.open for Transient Activation & Abusive Experience Enforcement
+  if ((CFG.transientActivation || CFG.abusiveEnforcement) && typeof window.open === "function") {{
+    const prevOpen = window.open;
+    window.open = function(url, target, features) {{
+      if (isAbusive()) {{
+        report("abusive-site");
+        return null;
+      }}
+      if (CFG.transientActivation) {{
+        if (Date.now() > activationExpires) {{
+          strikes++;
+          report("transient-activation");
+          return null;
+        }}
+        // Consume token immediately so one click can never spawn multiple tabs
+        activationExpires = 0;
+      }}
+      const opened = prevOpen.apply(this, arguments);
+      if (opened && CFG.enforceNoopener) {{
+        try {{ opened.opener = null; }} catch (_) {{}}
+      }}
+      return opened;
+    }};
+  }}
+
+  // 3. First-Party Invisible Overlay Neutralizer
+  function neutralizeOverlay(ev) {{
+    if (!CFG.invisibleOverlays || !ev || !ev.isTrusted) return;
+    const el = ev.target;
+    if (!el || el.nodeType !== 1) return;
+    const tag = (el.tagName || "").toUpperCase();
+    if (tag === "A" || tag === "BUTTON" || tag === "INPUT" || tag === "TEXTAREA" || tag === "SELECT" || tag === "VIDEO" || tag === "AUDIO" || tag === "CANVAS") return;
+    try {{
+      const cs = getComputedStyle(el);
+      if (cs.position !== "fixed" && cs.position !== "absolute") return;
+      const z = parseInt(cs.zIndex, 10);
+      if (!Number.isFinite(z) || z < 20) return;
+      const r = el.getBoundingClientRect();
+      if (r.width < 120 || r.height < 80) return;
+      const vpArea = Math.max(1, window.innerWidth * window.innerHeight);
+      const big = (r.width * r.height) / vpArea >= (CFG.strict ? 0.25 : 0.35);
+      const bg = cs.backgroundColor || "";
+      const transparent = parseFloat(cs.opacity || "1") < 0.08 || bg === "transparent" || bg === "rgba(0, 0, 0, 0)";
+      if (!transparent) return;
+      const empty = (el.textContent || "").trim().length === 0 && el.querySelectorAll("img,svg,video,button,input,a").length === 0;
+      let overMedia = false;
+      if (!big) {{
+        const meds = document.querySelectorAll("video,iframe");
+        for (let i = 0; i < meds.length; i++) {{
+          const m = meds[i].getBoundingClientRect();
+          if (m.width > 80 && m.height > 60 && r.left <= m.right && r.right >= m.left && r.top <= m.bottom && r.bottom >= m.top) {{
+            overMedia = true;
+            break;
+          }}
+        }}
+      }}
+      if (empty && (big || overMedia)) {{
+        el.style.setProperty("pointer-events", "none", "important");
+        strikes++;
+        ev.stopPropagation();
+        ev.preventDefault();
+        report("invisible-overlay");
+      }}
+    }} catch (_) {{}}
+  }}
+  if (CFG.invisibleOverlays) {{
+    window.addEventListener("pointerdown", neutralizeOverlay, true);
+    window.addEventListener("click", neutralizeOverlay, true);
+  }}
+
+  // 4. Default rel="noopener noreferrer" (anti-tabnabbing)
+  function hardenAnchor(a) {{
+    if (!a || !a.getAttribute) return;
+    if ((a.getAttribute("target") || "").toLowerCase() === "_blank") {{
+      const rel = (a.getAttribute("rel") || "").toLowerCase();
+      const parts = rel ? rel.split(/\s+/) : [];
+      if (!parts.includes("noopener")) parts.push("noopener");
+      if (!parts.includes("noreferrer")) parts.push("noreferrer");
+      a.setAttribute("rel", parts.join(" ").trim());
+    }}
+  }}
+  if (CFG.enforceNoopener) {{
+    window.addEventListener("click", function(ev) {{
+      const a = ev.target && ev.target.closest ? ev.target.closest('a[target="_blank"]') : null;
+      if (a) hardenAnchor(a);
+    }}, true);
+  }}
+
+  // 5. Cross-Origin iframe top-navigation hijack guard
+  function hardenIframe(f) {{
+    if (!CFG.crossOriginIframes || !f || f.hasAttribute("sandbox")) return;
+    try {{
+      const src = f.getAttribute("src") || "";
+      if (!src) return;
+      const u = new URL(src, location.href);
+      if (u.origin !== location.origin) {{
+        f.setAttribute("sandbox", "allow-scripts allow-same-origin allow-forms allow-presentation allow-popups-to-escape-sandbox");
+      }}
+    }} catch (_) {{}}
+  }}
+  if (CFG.crossOriginIframes || CFG.enforceNoopener) {{
+    const scanNode = function(node) {{
+      if (!node || node.nodeType !== 1) return;
+      if (CFG.enforceNoopener) {{
+        if (node.tagName === "A") hardenAnchor(node);
+        if (node.querySelectorAll) node.querySelectorAll('a[target="_blank"]').forEach(hardenAnchor);
+      }}
+      if (CFG.crossOriginIframes) {{
+        if (node.tagName === "IFRAME") hardenIframe(node);
+        if (node.querySelectorAll) node.querySelectorAll("iframe[src]").forEach(hardenIframe);
+      }}
+    }};
+    const startObs = function() {{
+      scanNode(document.documentElement);
+      try {{
+        const mo = new MutationObserver(function(muts) {{
+          for (let i = 0; i < muts.length; i++) {{
+            const added = muts[i].addedNodes;
+            for (let j = 0; j < added.length; j++) scanNode(added[j]);
+          }}
+        }});
+        mo.observe(document.documentElement, {{ childList: true, subtree: true }});
+      }} catch (_) {{}}
+    }};
+    if (document.documentElement) startObs();
+    else document.addEventListener("DOMContentLoaded", startObs, {{ once: true }});
+  }}
+}})();"#,
+        )
+    }
+
     pub fn should_block_popup(
         popup_url: &str,
         opener_url: &str,
@@ -406,6 +665,39 @@ mod tests {
             ),
             None
         );
+    }
+
+    #[test]
+    fn upgrades_public_http_and_builds_security_defense_script() {
+        assert_eq!(
+            ShieldEngine::upgrade_to_https_if_enabled("http://example.com/page", true),
+            "https://example.com/page"
+        );
+        assert_eq!(
+            ShieldEngine::upgrade_to_https_if_enabled("http://127.0.0.1:8080/app", true),
+            "http://127.0.0.1:8080/app"
+        );
+        assert_eq!(
+            ShieldEngine::upgrade_to_https_if_enabled("http://localhost:3000/", true),
+            "http://localhost:3000/"
+        );
+        assert_eq!(
+            ShieldEngine::upgrade_to_https_if_enabled("http://example.com/", false),
+            "http://example.com/"
+        );
+
+        let mut cfg = SecurityDefenseConfig::default();
+        cfg.abusive_sites.push("bad-overlay.example".to_string());
+        let js = ShieldEngine::build_security_defense_script(&cfg);
+        assert!(js.contains("transient-activation"));
+        assert!(js.contains("invisible-overlay"));
+        assert!(js.contains("abusive-site"));
+        assert!(js.contains("bad-overlay.example"));
+        assert!(js.contains("noopener"));
+        assert!(js.contains("sandbox"));
+
+        cfg.level = 0;
+        assert!(ShieldEngine::build_security_defense_script(&cfg).is_empty());
     }
 }
 

@@ -33,7 +33,8 @@ use vane_core::{
     load_notes, save_notes_atomic, save_state_atomic, scan_extensions_dir, site_search_label, suspend_idle_tabs, AccentTheme, NoteItem, NotesStore, WindowSurfaceStyle,
     AppStateSnapshot, AudioSpatialMode, BlockedEvent, Bookmark, BookmarkFolder, CommandKind,
     DnsProvider, DownloadEntry, DownloadStatus, ExtensionError, HistoryEntry, LoadedExtension,
-    NewsFeedMode, PaneFocus, PasswordEntry, SearchEngine, ShieldConfig, StartupMode, Tab,
+    NewsFeedMode, PaneFocus, PasswordEntry, SearchEngine, SecurityDefenseConfig, SecurityLevel,
+    ShieldConfig, ShieldEngine, StartupMode, Tab,
     TabGroup, TabGroupColor, ThemeMode, TotpEntry, VElementsDensity, VEngineBackend,
     VEngineRenderMode, VaultData, VeilRegion, VeilSearchEngine, WalletEntry,
     WalletKind,
@@ -142,6 +143,7 @@ enum SettingsSection {
     Downloads,
     Tabs,
     Extensions,
+    System,
     About,
 }
 
@@ -417,6 +419,18 @@ struct VaneApp {
     cached_proc_stats: (Instant, vane_engine::RuntimeProcessStats),
     cached_vengine_status: Option<(VEngineBackend, vane_engine::VEngineStatus)>,
     preview_split_ratio: f32,
+    startup_url_input: String,
+    always_active_input: String,
+    abusive_site_input: String,
+    cookie_site_input: String,
+    delete_range_idx: usize,
+    delete_history_chk: bool,
+    delete_cookies_chk: bool,
+    delete_cache_chk: bool,
+    delete_downloads_chk: bool,
+    reset_confirm_open: bool,
+    last_perf_alert_at: Option<Instant>,
+    cached_battery_status: Option<(bool, u8)>,
     last_ai_panel_url: String,
     ai_island_hover_at: Option<Instant>,
     pending_lens_post_html: Option<String>,
@@ -621,24 +635,33 @@ impl VaneApp {
         state.split_ratio = state.split_ratio.clamp(0.25, 0.75);
         let notice = outcome.notice.map(|m| (m, outcome.is_error));
 
-        if state.startup_mode == StartupMode::NewTab {
-            if let Some(existing) = state
-                .tabs
-                .iter()
-                .find(|t| t.url.eq_ignore_ascii_case("vane://newtab"))
-                .map(|t| t.id)
-            {
-                state.active_tab_id = existing;
-                state.split_view.enabled = false;
-                state.split_view.focused_pane = PaneFocus::Primary;
-            } else {
+        match state.startup_mode {
+            StartupMode::NewTab => {
                 let id = state.next_tab_id;
                 state.next_tab_id += 1;
-                state.tabs.push(Tab::new(id, "vane://newtab".to_string()));
+                state.tabs = vec![Tab::new(id, "vane://newtab".to_string())];
                 state.active_tab_id = id;
                 state.split_view.enabled = false;
+                state.split_view.secondary_tab_id = None;
                 state.split_view.focused_pane = PaneFocus::Primary;
             }
+            StartupMode::SpecificPages if !state.startup_urls.is_empty() => {
+                let mut tabs = Vec::new();
+                for raw in &state.startup_urls {
+                    let norm = normalize_input_url_with_engine(raw, state.search_engine);
+                    let id = state.next_tab_id;
+                    state.next_tab_id += 1;
+                    tabs.push(Tab::new(id, norm));
+                }
+                if !tabs.is_empty() {
+                    state.active_tab_id = tabs[0].id;
+                    state.tabs = tabs;
+                    state.split_view.enabled = false;
+                    state.split_view.secondary_tab_id = None;
+                    state.split_view.focused_pane = PaneFocus::Primary;
+                }
+            }
+            _ => {}
         }
 
         let (mut extensions, extension_errors) =
@@ -739,9 +762,19 @@ impl VaneApp {
             state.dns_provider,
             state.block_third_party_cookies,
             state.enable_drm,
+            state.hardware_acceleration,
             &state.proxy_url,
             Box::new(move || ctx_engine.request_repaint()),
         );
+        engine.set_security_defense(SecurityDefenseConfig {
+            level: state.security_level.to_u8(),
+            transient_activation: state.enforce_transient_activation,
+            invisible_overlays: state.neutralize_invisible_overlays,
+            enforce_noopener: state.enforce_noopener,
+            cross_origin_iframes: state.block_cross_origin_iframe_redirects,
+            abusive_enforcement: state.abusive_experience_enforcement,
+            abusive_sites: state.abusive_blocked_sites.clone(),
+        });
         engine.sync_extensions(&extensions);
         engine.set_download_dir(effective_download_dir(&state.download_dir));
         engine.set_ask_download_location(state.ask_download_location);
@@ -972,6 +1005,18 @@ impl VaneApp {
             cached_proc_stats: (Instant::now() - Duration::from_secs(60), vane_engine::RuntimeProcessStats::default()),
             cached_vengine_status: None,
             preview_split_ratio: 0.50,
+            startup_url_input: String::new(),
+            always_active_input: String::new(),
+            abusive_site_input: String::new(),
+            cookie_site_input: String::new(),
+            delete_range_idx: 1,
+            delete_history_chk: true,
+            delete_cookies_chk: true,
+            delete_cache_chk: true,
+            delete_downloads_chk: false,
+            reset_confirm_open: false,
+            last_perf_alert_at: None,
+            cached_battery_status: query_windows_battery_status(),
             last_ai_panel_url: GEMINI_URL.to_string(),
             ai_island_hover_at: None,
             pending_lens_post_html: None,
@@ -1684,7 +1729,85 @@ impl VaneApp {
         count
     }
 
+    fn sync_security_defense(&mut self) {
+        self.engine.set_security_defense(SecurityDefenseConfig {
+            level: self.state.security_level.to_u8(),
+            transient_activation: self.state.enforce_transient_activation,
+            invisible_overlays: self.state.neutralize_invisible_overlays,
+            enforce_noopener: self.state.enforce_noopener,
+            cross_origin_iframes: self.state.block_cross_origin_iframe_redirects,
+            abusive_enforcement: self.state.abusive_experience_enforcement,
+            abusive_sites: self.state.abusive_blocked_sites.clone(),
+        });
+    }
+
+    fn reset_settings_to_defaults(&mut self, ctx: &egui::Context) {
+        let d = AppStateSnapshot::default();
+        self.state.theme = d.theme;
+        self.state.accent = d.accent;
+        self.state.search_engine = d.search_engine;
+        self.state.dns_provider = d.dns_provider;
+        self.state.proxy_url = d.proxy_url;
+        self.proxy_input.clear();
+        self.state.send_dnt = d.send_dnt;
+        self.state.block_third_party_cookies = d.block_third_party_cookies;
+        self.state.enable_drm = d.enable_drm;
+        self.state.show_media_pill = d.show_media_pill;
+        self.state.startup_mode = d.startup_mode;
+        self.state.startup_urls.clear();
+        self.state.launch_on_windows_startup = false;
+        let _ = set_windows_startup_enabled(false);
+        self.state.perf_issue_alerts = d.perf_issue_alerts;
+        self.state.inactive_tabs_ring = d.inactive_tabs_ring;
+        self.state.show_hover_preview_memory = d.show_hover_preview_memory;
+        self.state.always_active_sites.clear();
+        self.state.memory_saver_enabled = d.memory_saver_enabled;
+        self.state.energy_saver_enabled = d.energy_saver_enabled;
+        self.state.energy_saver_on_battery = d.energy_saver_on_battery;
+        self.state.preload_pages = d.preload_pages;
+        self.state.preload_extended = d.preload_extended;
+        self.state.run_in_background = d.run_in_background;
+        self.state.hardware_acceleration = d.hardware_acceleration;
+        self.state.show_system_notifications = d.show_system_notifications;
+        self.state.security_level = d.security_level;
+        self.state.always_use_https = d.always_use_https;
+        self.state.https_warn_private = d.https_warn_private;
+        self.state.enforce_transient_activation = d.enforce_transient_activation;
+        self.state.neutralize_invisible_overlays = d.neutralize_invisible_overlays;
+        self.state.enforce_noopener = d.enforce_noopener;
+        self.state.block_cross_origin_iframe_redirects = d.block_cross_origin_iframe_redirects;
+        self.state.abusive_experience_enforcement = d.abusive_experience_enforcement;
+        self.state.auto_revoke_unused_permissions = d.auto_revoke_unused_permissions;
+        self.state.site_block_notifications = d.site_block_notifications;
+        self.state.site_block_location = d.site_block_location;
+        self.state.site_allow_javascript = d.site_allow_javascript;
+        self.state.site_allow_images = d.site_allow_images;
+        self.state.custom_accent_hex.clear();
+        self.state.custom_sidebar_hex.clear();
+        self.state.custom_tab_hex.clear();
+        self.state.custom_handle_hex.clear();
+        self.state.window_surface_style = d.window_surface_style;
+        self.state.reduce_motion = false;
+        motion::set_reduce_motion(false);
+        self.sync_security_defense();
+        theme::apply_with_style(
+            ctx,
+            self.state.theme,
+            self.state.accent,
+            "",
+            "",
+            "",
+            "",
+            self.state.window_surface_style,
+        );
+        self.refresh_open_internal_tabs();
+        self.persist();
+    }
+
     fn set_notice(&mut self, msg: impl Into<String>, is_error: bool) {
+        if !is_error && !self.state.show_system_notifications {
+            return;
+        }
         self.notice = Some((msg.into(), is_error));
         self.notice_shown_at = Some(Instant::now());
         self.notice_expanded = false;
@@ -2204,7 +2327,40 @@ impl VaneApp {
         self.last_ram_poll = Instant::now();
         let stats = collect_runtime_process_stats();
         let total_child = stats.child_ram_mb.max(0.0);
+        let total_all = stats.main_ram_mb + total_child;
         self.cached_proc_stats = (Instant::now(), stats);
+
+        // Energy Saver: poll battery status and throttle motion automatically when active
+        self.cached_battery_status = query_windows_battery_status();
+        let energy_saver_active = self.state.energy_saver_enabled
+            && self.cached_battery_status.is_some_and(|(on_bat, pct)| {
+                on_bat && (self.state.energy_saver_on_battery || pct <= 20)
+            });
+        motion::set_reduce_motion(self.state.reduce_motion || energy_saver_active);
+
+        // Performance issue alerts (rate-limited to once every 10 minutes)
+        let bg_web_tabs = self
+            .state
+            .tabs
+            .iter()
+            .filter(|t| t.id != self.state.active_tab_id && !t.suspended && !is_vane_url(&t.url))
+            .count();
+        if self.state.perf_issue_alerts
+            && total_all > 1600.0
+            && bg_web_tabs >= 3
+            && self
+                .last_perf_alert_at
+                .is_none_or(|t| t.elapsed() >= Duration::from_secs(600))
+        {
+            self.last_perf_alert_at = Some(Instant::now());
+            self.set_notice(
+                format!(
+                    "Memory usage is {:.0} MB with {bg_web_tabs} active background tabs. Open Performance to sleep idle tabs.",
+                    total_all
+                ),
+                false,
+            );
+        }
         let active_ids: Vec<(u64, f32)> = self
             .state
             .tabs
@@ -2976,7 +3132,10 @@ impl VaneApp {
         } else {
             self.state.search_engine
         };
-        let url = normalize_input_url_with_engine(raw_url, engine);
+        let url = ShieldEngine::upgrade_to_https_if_enabled(
+            &normalize_input_url_with_engine(raw_url, engine),
+            self.state.always_use_https,
+        );
         if url == "vane://newtab"
             && !is_private
             && self.state.wallpaper_auto_switch == "every_tab"
@@ -3353,13 +3512,16 @@ impl VaneApp {
         let is_priv_hint = self
             .tab_index(tab_id)
             .is_some_and(|i| self.state.tabs[i].is_private);
-        let url = normalize_input_url_with_engine(
-            raw_input,
-            if is_priv_hint {
-                SearchEngine::Google
-            } else {
-                self.state.search_engine
-            },
+        let url = ShieldEngine::upgrade_to_https_if_enabled(
+            &normalize_input_url_with_engine(
+                raw_input,
+                if is_priv_hint {
+                    SearchEngine::Google
+                } else {
+                    self.state.search_engine
+                },
+            ),
+            self.state.always_use_https,
         );
         let Some(idx) = self.tab_index(tab_id) else {
             return;
@@ -3672,13 +3834,24 @@ impl VaneApp {
     }
 
     fn run_idle_suspension(&mut self, force: bool) -> usize {
-        if !force && self.state.idle_suspend_secs == 0 {
+        if !force && (!self.state.memory_saver_enabled || self.state.idle_suspend_secs == 0) {
             return 0;
         }
         let mut protected = BTreeSet::from([self.state.active_tab_id]);
         if self.state.split_view.enabled {
             if let Some(sec) = self.state.split_view.secondary_tab_id {
                 protected.insert(sec);
+            }
+        }
+        for t in &self.state.tabs {
+            let h = host_short(&t.url).to_ascii_lowercase();
+            if !h.is_empty()
+                && self.state.always_active_sites.iter().any(|rule| {
+                    let r = rule.trim().to_ascii_lowercase();
+                    !r.is_empty() && (h == r || h.ends_with(&format!(".{r}")))
+                })
+            {
+                protected.insert(t.id);
             }
         }
         for (mid, info) in &self.tab_media {
@@ -9257,14 +9430,42 @@ impl VaneApp {
                     let alpha = if is_dragged { 0.42 } else { 1.0 };
                     let mut text_x = row_rect.min.x + if is_focused { 15.0 } else { 10.0 };
                     if *t_suspended {
-                        ui.painter().text(
-                            egui::pos2(text_x, row_rect.center().y),
-                            egui::Align2::LEFT_CENTER,
-                            "z",
-                            egui::FontId::proportional(11.0),
-                            p.ink_muted.gamma_multiply(alpha),
-                        );
-                        text_x += 14.0;
+                        if self.state.inactive_tabs_ring {
+                            let fc = egui::pos2(text_x + 7.0, row_rect.center().y);
+                            let rr = 6.2_f32;
+                            for seg in 0..8 {
+                                let a0 = (seg as f32) * (std::f32::consts::TAU / 8.0);
+                                let a1 = a0 + 0.42;
+                                ui.painter().line_segment(
+                                    [
+                                        fc + egui::vec2(a0.cos() * rr, a0.sin() * rr),
+                                        fc + egui::vec2(a1.cos() * rr, a1.sin() * rr),
+                                    ],
+                                    egui::Stroke::new(1.2_f32, p.ink_muted.gamma_multiply(alpha * 0.85)),
+                                );
+                            }
+                            paint_real_favicon(
+                                ui.painter(),
+                                fc,
+                                9.5,
+                                t_url,
+                                *t_private,
+                                &self.favicon_textures,
+                                &self.favicon_loader,
+                                &mut self.favicon_requested,
+                                p,
+                            );
+                            text_x += 20.0;
+                        } else {
+                            ui.painter().text(
+                                egui::pos2(text_x, row_rect.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "z",
+                                egui::FontId::proportional(11.0),
+                                p.ink_muted.gamma_multiply(alpha),
+                            );
+                            text_x += 14.0;
+                        }
                     } else if *t_loading
                         && !is_vane_url(t_url)
                         && !t_url.starts_with("chrome-extension://")
@@ -13263,10 +13464,11 @@ impl VaneApp {
                         vec![
                             (SettingsSection::Pdf, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), SettingsIcon::Pdf, "Productivity"),
                             (SettingsSection::Downloads, egui::Color32::from_rgb(0x02, 0x84, 0xC7), SettingsIcon::Downloads, "Downloads"),
-                            (SettingsSection::Tabs, egui::Color32::from_rgb(0xD9, 0x77, 0x06), SettingsIcon::Tabs, "Tabs & Perf"),
+                            (SettingsSection::Tabs, egui::Color32::from_rgb(0xD9, 0x77, 0x06), SettingsIcon::Tabs, "Performance"),
                             (SettingsSection::Extensions, egui::Color32::from_rgb(0x7C, 0x3A, 0xED), SettingsIcon::Extensions, "Extensions"),
                         ],
                         vec![
+                            (SettingsSection::System, egui::Color32::from_rgb(0x0F, 0x76, 0x6E), SettingsIcon::System, "System"),
                             (SettingsSection::About, egui::Color32::from_rgb(0x47, 0x55, 0x69), SettingsIcon::About, "Developer & About"),
                         ],
                     ]
@@ -13408,21 +13610,106 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(ui, "On Startup", None);
-                                    let cur_st = if self.state.startup_mode == StartupMode::RestoreSession { 0 } else { 1 };
+                                    card_header(ui, "On Startup", Some("Choose what Vane opens when launched for the first time or a new window."));
+                                    let cur_st = match self.state.startup_mode {
+                                        StartupMode::NewTab => 0,
+                                        StartupMode::RestoreSession => 1,
+                                        StartupMode::SpecificPages => 2,
+                                    };
                                     if let Some(pick) = widgets::apple_segmented(
                                         ui,
                                         win_ctx,
                                         egui::Id::new("seg_startup_mode"),
-                                        &["Restore previous tabs", "Open New Tab page"],
+                                        &["Open New Tab", "Continue where left off", "Specific pages"],
                                         cur_st,
                                         p,
                                     ) {
-                                        set_startup = Some(if pick == 0 {
-                                            StartupMode::RestoreSession
-                                        } else {
-                                            StartupMode::NewTab
+                                        set_startup = Some(StartupMode::ALL[pick]);
+                                    }
+                                    if self.state.startup_mode == StartupMode::SpecificPages {
+                                        ui.add_space(sm.body_gap);
+                                        ui.horizontal(|ui| {
+                                            let fw = (ui.available_width() - 216.0).max(120.0);
+                                            widgets::apple_field_input(
+                                                ui,
+                                                win_ctx,
+                                                egui::Id::new("startup_url_in"),
+                                                &mut self.startup_url_input,
+                                                "https://example.com",
+                                                fw,
+                                                sm.control_h,
+                                                false,
+                                                p,
+                                            );
+                                            if widgets::apple_primary_button(ui, win_ctx, "Add", p).clicked() {
+                                                let raw = self.startup_url_input.trim().to_string();
+                                                if !raw.is_empty() {
+                                                    let norm = normalize_input_url_with_engine(&raw, self.state.search_engine);
+                                                    if !self.state.startup_urls.contains(&norm) {
+                                                        self.state.startup_urls.push(norm);
+                                                    }
+                                                    self.startup_url_input.clear();
+                                                    self.persist();
+                                                }
+                                            }
+                                            if widgets::apple_button(ui, win_ctx, "Use Current", p).clicked() {
+                                                let cur: Vec<String> = self
+                                                    .state
+                                                    .tabs
+                                                    .iter()
+                                                    .filter(|t| !is_vane_url(&t.url) && !t.url.is_empty())
+                                                    .map(|t| t.url.clone())
+                                                    .collect();
+                                                if !cur.is_empty() {
+                                                    self.state.startup_urls = cur;
+                                                    self.persist();
+                                                    feedback_msg = Some("Saved current open tabs as startup pages".to_string());
+                                                }
+                                            }
                                         });
+                                        if !self.state.startup_urls.is_empty() {
+                                            let mut rm_su: Option<usize> = None;
+                                            for (i, u) in self.state.startup_urls.iter().enumerate() {
+                                                row_divider(ui);
+                                                ui.horizontal(|ui| {
+                                                    ui.label(egui::RichText::new(truncate_chars(u, 64)).size(ts.label).color(p.ink));
+                                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                        if widgets::apple_button(ui, win_ctx, "Remove", p).clicked() {
+                                                            rm_su = Some(i);
+                                                        }
+                                                    });
+                                                });
+                                            }
+                                            if let Some(i) = rm_su {
+                                                self.state.startup_urls.remove(i);
+                                                self.persist();
+                                            }
+                                        } else {
+                                            ui.add_space(sm.title_sub_gap);
+                                            ui.label(egui::RichText::new("No specific startup pages added yet.").size(ts.caption).color(p.ink_muted));
+                                        }
+                                    }
+                                    row_divider(ui);
+                                    let mut launch_win = self.state.launch_on_windows_startup;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_win_startup"),
+                                        "Launch Vane when Windows starts",
+                                        Some("Launch Vane automatically to begin browsing instantly."),
+                                        &mut launch_win,
+                                    ) {
+                                        match set_windows_startup_enabled(launch_win) {
+                                            Ok(()) => {
+                                                self.state.launch_on_windows_startup = launch_win;
+                                                self.persist();
+                                                feedback_msg = Some(if launch_win {
+                                                    "Vane will launch on Windows sign-in".to_string()
+                                                } else {
+                                                    "Removed Vane from Windows startup".to_string()
+                                                });
+                                            }
+                                            Err(e) => self.set_notice(e, true),
+                                        }
                                     }
                                 });
                                 card(ui, &mut |ui| {
@@ -14608,21 +14895,260 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(ui, "Tracking & Cookies", None);
-                                    let mut blk_ck = self.state.block_third_party_cookies;
+                                    card_header(
+                                        ui,
+                                        "Security Level & Safe Browsing",
+                                        Some("Controls how aggressively Vane blocks pop-unders, deceptive overlays, and tabnabbing scripts."),
+                                    );
+                                    let cur_sec = match self.state.security_level {
+                                        SecurityLevel::Enhanced => 0,
+                                        SecurityLevel::Standard => 1,
+                                        SecurityLevel::Off => 2,
+                                    };
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_sec_level"),
+                                        &["Enhanced Protection", "Standard Protection", "Off"],
+                                        cur_sec,
+                                        p,
+                                    ) {
+                                        self.state.security_level = SecurityLevel::ALL[pick];
+                                        self.sync_security_defense();
+                                        self.persist();
+                                        feedback_msg = Some(format!("Security level set to {}", self.state.security_level.label()));
+                                    }
+                                    row_divider(ui);
+                                    let mut https_first = self.state.always_use_https;
                                     if toggle_row(
                                         ui,
-                                        egui::Id::new("tg_blk_cookies"),
-                                        "Block third-party cookies (restart Vane to apply)",
-                                        None,
-                                        &mut blk_ck,
+                                        egui::Id::new("tg_https_first"),
+                                        "Always use secure connections (HTTPS-First)",
+                                        Some("Automatically upgrades public http:// URLs to https:// before connecting."),
+                                        &mut https_first,
                                     ) {
-                                        toggle_cookies = true;
+                                        self.state.always_use_https = https_first;
+                                        self.persist();
+                                    }
+                                    if self.state.always_use_https {
+                                        ui.add_space(sm.title_sub_gap);
+                                        let cur_hp = if self.state.https_warn_private { 1 } else { 0 };
+                                        if let Some(pick) = widgets::apple_segmented(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("seg_https_scope"),
+                                            &["Public sites only", "Public & private sites"],
+                                            cur_hp,
+                                            p,
+                                        ) {
+                                            self.state.https_warn_private = pick == 1;
+                                            self.persist();
+                                        }
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    card_header(
+                                        ui,
+                                        "Anti-Popup, Clickjacking & Overlay Defense",
+                                        Some("Active runtime protections against pop-unders, tabnabbing, third-party frame redirects, and invisible traps."),
+                                    );
+                                    let mut ta = self.state.enforce_transient_activation;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sec_ta"),
+                                        "Transient User Activation",
+                                        Some("Single-use gesture token blocks delayed or multi-tab window.open() hijacks."),
+                                        &mut ta,
+                                    ) {
+                                        self.state.enforce_transient_activation = ta;
+                                        self.sync_security_defense();
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut ov = self.state.neutralize_invisible_overlays;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sec_ov"),
+                                        "First-Party Invisible Overlay Neutralizer",
+                                        Some("Disables transparent click-trap divs layered over video players or the viewport."),
+                                        &mut ov,
+                                    ) {
+                                        self.state.neutralize_invisible_overlays = ov;
+                                        self.sync_security_defense();
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut np = self.state.enforce_noopener;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sec_np"),
+                                        "Default rel=\"noopener noreferrer\"",
+                                        Some("Prevents newly opened tabs from hijacking your original tab (anti-tabnabbing)."),
+                                        &mut np,
+                                    ) {
+                                        self.state.enforce_noopener = np;
+                                        self.sync_security_defense();
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut ifr = self.state.block_cross_origin_iframe_redirects;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sec_ifr"),
+                                        "Cross-Origin iframe Redirect Guard",
+                                        Some("Sandboxes third-party iframes so ad frames cannot silently redirect the main tab."),
+                                        &mut ifr,
+                                    ) {
+                                        self.state.block_cross_origin_iframe_redirects = ifr;
+                                        self.sync_security_defense();
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut ab = self.state.abusive_experience_enforcement;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sec_ab"),
+                                        "Abusive Experience Enforcement",
+                                        Some("Blocks all pop-ups on repeat-offender sites or domains flagged below."),
+                                        &mut ab,
+                                    ) {
+                                        self.state.abusive_experience_enforcement = ab;
+                                        self.sync_security_defense();
+                                        self.persist();
+                                    }
+                                    ui.add_space(sm.control_gap);
+                                    ui.horizontal(|ui| {
+                                        let fw = (ui.available_width() - 96.0).max(150.0);
+                                        widgets::apple_field_input(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("sec_abusive_in"),
+                                            &mut self.abusive_site_input,
+                                            "Flag abusive domain (e.g. spam-video.example)",
+                                            fw,
+                                            sm.control_h,
+                                            false,
+                                            p,
+                                        );
+                                        if widgets::apple_primary_button(ui, win_ctx, "Flag", p).clicked() {
+                                            let h = self.abusive_site_input.trim().to_ascii_lowercase();
+                                            if !h.is_empty() && !self.state.abusive_blocked_sites.contains(&h) {
+                                                self.state.abusive_blocked_sites.push(h);
+                                                self.abusive_site_input.clear();
+                                                self.sync_security_defense();
+                                                self.persist();
+                                            }
+                                        }
+                                    });
+                                    let mut rm_ab: Option<usize> = None;
+                                    for (i, h) in self.state.abusive_blocked_sites.iter().enumerate() {
+                                        row_divider(ui);
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(h).size(ts.label).color(p.ink));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if widgets::apple_button(ui, win_ctx, "Remove", p).clicked() {
+                                                    rm_ab = Some(i);
+                                                }
+                                            });
+                                        });
+                                    }
+                                    if let Some(i) = rm_ab {
+                                        self.state.abusive_blocked_sites.remove(i);
+                                        self.sync_security_defense();
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    card_header(ui, "Site Settings & Permissions", Some("Default permissions for websites you visit."));
+                                    let mut notif_b = self.state.site_block_notifications;
+                                    if toggle_row(ui, egui::Id::new("tg_sp_notif"), "Quiet notification prompts", Some("Collapse unwanted notification requests automatically."), &mut notif_b) {
+                                        self.state.site_block_notifications = notif_b;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut loc_b = self.state.site_block_location;
+                                    if toggle_row(ui, egui::Id::new("tg_sp_loc"), "Block location requests by default", None, &mut loc_b) {
+                                        self.state.site_block_location = loc_b;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut js_ok = self.state.site_allow_javascript;
+                                    if toggle_row(ui, egui::Id::new("tg_sp_js"), "Allow JavaScript on websites", None, &mut js_ok) {
+                                        self.state.site_allow_javascript = js_ok;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut img_ok = self.state.site_allow_images;
+                                    if toggle_row(ui, egui::Id::new("tg_sp_img"), "Show images on websites", None, &mut img_ok) {
+                                        self.state.site_allow_images = img_ok;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut rev = self.state.auto_revoke_unused_permissions;
+                                    if toggle_row(ui, egui::Id::new("tg_sp_rev"), "Automatically remove permissions from unused sites", None, &mut rev) {
+                                        self.state.auto_revoke_unused_permissions = rev;
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    card_header(ui, "Third-Party Cookies & Tracking", None);
+                                    let cur_ck = if self.state.block_third_party_cookies { 1 } else { 0 };
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_3p_cookies"),
+                                        &["Allow third-party cookies", "Block third-party cookies"],
+                                        cur_ck,
+                                        p,
+                                    ) {
+                                        let want_blk = pick == 1;
+                                        if want_blk != self.state.block_third_party_cookies {
+                                            toggle_cookies = true;
+                                        }
                                     }
                                     row_divider(ui);
                                     let mut dnt = self.state.send_dnt;
                                     if toggle_row(ui, egui::Id::new("tg_send_dnt"), "Send Do Not Track header", None, &mut dnt) {
                                         toggle_dnt = true;
+                                    }
+                                    ui.add_space(sm.control_gap);
+                                    ui.horizontal(|ui| {
+                                        let fw = (ui.available_width() - 96.0).max(150.0);
+                                        widgets::apple_field_input(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("cookie_allow_in"),
+                                            &mut self.cookie_site_input,
+                                            "Allow cookies on exception site (e.g. [*.]google.com)",
+                                            fw,
+                                            sm.control_h,
+                                            false,
+                                            p,
+                                        );
+                                        if widgets::apple_button(ui, win_ctx, "Add", p).clicked() {
+                                            let h = self.cookie_site_input.trim().to_ascii_lowercase();
+                                            if !h.is_empty() && !self.state.cookie_allowed_sites.contains(&h) {
+                                                self.state.cookie_allowed_sites.push(h);
+                                                self.cookie_site_input.clear();
+                                                self.persist();
+                                            }
+                                        }
+                                    });
+                                    let mut rm_ck: Option<usize> = None;
+                                    for (i, h) in self.state.cookie_allowed_sites.iter().enumerate() {
+                                        row_divider(ui);
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(h).size(ts.label).color(p.ink));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if widgets::apple_button(ui, win_ctx, "Remove", p).clicked() {
+                                                    rm_ck = Some(i);
+                                                }
+                                            });
+                                        });
+                                    }
+                                    if let Some(i) = rm_ck {
+                                        self.state.cookie_allowed_sites.remove(i);
+                                        self.persist();
                                     }
                                     ui.add_space(sm.body_gap);
                                     if widgets::apple_button(ui, win_ctx, "Open Veil Tab (Ctrl+Shift+N)", p).clicked() {
@@ -14630,33 +15156,68 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(ui, "Clear Browsing Data", None);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(sm.control_gap, sm.control_gap);
-                                        if widgets::apple_button(
-                                            ui,
-                                            win_ctx,
-                                            &format!("Clear History ({})", self.state.history.len()),
-                                            p,
-                                        )
-                                        .clicked()
-                                        {
-                                            clear_hist = true;
+                                    card_header(ui, "Delete Browsing Data", Some("Select a time range and data types to remove."));
+                                    if let Some(pick) = widgets::apple_segmented(
+                                        ui,
+                                        win_ctx,
+                                        egui::Id::new("seg_del_range"),
+                                        &["15 min", "1 hour", "24 hours", "7 days", "All time"],
+                                        self.delete_range_idx,
+                                        p,
+                                    ) {
+                                        self.delete_range_idx = pick;
+                                    }
+                                    ui.add_space(sm.control_gap);
+                                    let mut dh = self.delete_history_chk;
+                                    if toggle_row(ui, egui::Id::new("tg_del_h"), "Browsing history", Some(&format!("{} item(s) stored locally", self.state.history.len())), &mut dh) {
+                                        self.delete_history_chk = dh;
+                                    }
+                                    row_divider(ui);
+                                    let mut dc = self.delete_cookies_chk;
+                                    if toggle_row(ui, egui::Id::new("tg_del_c"), "Cookies and other site data", None, &mut dc) {
+                                        self.delete_cookies_chk = dc;
+                                    }
+                                    row_divider(ui);
+                                    let mut dca = self.delete_cache_chk;
+                                    if toggle_row(ui, egui::Id::new("tg_del_ca"), "Cached images and files", None, &mut dca) {
+                                        self.delete_cache_chk = dca;
+                                    }
+                                    row_divider(ui);
+                                    let mut dd = self.delete_downloads_chk;
+                                    if toggle_row(ui, egui::Id::new("tg_del_d"), "Download history", Some(&format!("{} record(s)", self.state.downloads.len())), &mut dd) {
+                                        self.delete_downloads_chk = dd;
+                                    }
+                                    ui.add_space(sm.body_gap);
+                                    if widgets::apple_primary_button(ui, win_ctx, "Delete data", p).clicked() {
+                                        let window_secs: Option<u64> = match self.delete_range_idx {
+                                            0 => Some(15 * 60),
+                                            1 => Some(3600),
+                                            2 => Some(24 * 3600),
+                                            3 => Some(7 * 24 * 3600),
+                                            _ => None,
+                                        };
+                                        let cutoff = window_secs.map(|s| now_secs().saturating_sub(s)).unwrap_or(0);
+                                        if self.delete_history_chk {
+                                            if window_secs.is_none() {
+                                                clear_hist = true;
+                                            } else {
+                                                self.state.history.retain(|h| h.timestamp_secs < cutoff);
+                                            }
                                         }
-                                        if widgets::apple_button(
-                                            ui,
-                                            win_ctx,
-                                            &format!("Clear Downloads ({})", self.state.downloads.len()),
-                                            p,
-                                        )
-                                        .clicked()
-                                        {
-                                            clear_dl = true;
+                                        if self.delete_downloads_chk {
+                                            if window_secs.is_none() {
+                                                clear_dl = true;
+                                            } else {
+                                                self.state.downloads.retain(|d| d.timestamp_secs < cutoff);
+                                            }
                                         }
-                                        if widgets::apple_button(ui, win_ctx, "Clear Cache & Cookies", p).clicked() {
+                                        if self.delete_cookies_chk || self.delete_cache_chk {
                                             clear_cache = true;
                                         }
-                                    });
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                        feedback_msg = Some("Selected browsing data deleted".to_string());
+                                    }
                                 });
                             }
 
@@ -15008,18 +15569,175 @@ impl VaneApp {
 
                             if show_sec(
                                 SettingsSection::Tabs,
-                                "tabs performance sleep idle suspend memory split ratio reset zoom vengine vrenderm migration native webview",
+                                "tabs performance sleep idle suspend memory saver energy battery preload speed always active alerts",
                             ) {
                                 if searching {
                                     ui.add_space(8.0);
                                 }
                                 ui.label(
-                                    egui::RichText::new("Tabs & Performance")
-                                        .size(20.0)
+                                    egui::RichText::new("Performance")
+                                        .size(ts.title)
                                         .strong()
                                         .color(p.ink),
                                 );
-                                ui.add_space(12.0);
+                                ui.add_space(sm.section_gap);
+                                card(ui, &mut |ui| {
+                                    card_header(ui, "General", None);
+                                    let mut pa = self.state.perf_issue_alerts;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_perf_alerts"),
+                                        "Performance issue alerts",
+                                        Some("Get notices when memory usage climbs across background tabs."),
+                                        &mut pa,
+                                    ) {
+                                        self.state.perf_issue_alerts = pa;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut ir = self.state.inactive_tabs_ring;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_perf_ring"),
+                                        "Inactive tabs appearance",
+                                        Some("Show a dotted circle ring around sleeping tab icons in the sidebar."),
+                                        &mut ir,
+                                    ) {
+                                        self.state.inactive_tabs_ring = ir;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut hm = self.state.show_hover_preview_memory;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_perf_hovmem"),
+                                        "Tab hover preview memory usage",
+                                        Some("Show live per-tab RAM usage inside the tab hover preview card."),
+                                        &mut hm,
+                                    ) {
+                                        self.state.show_hover_preview_memory = hm;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    ui.label(egui::RichText::new("Always keep these sites active").size(ts.body).color(p.ink));
+                                    ui.label(egui::RichText::new("Sites added here are exempt from Memory Saver auto-sleep.").size(ts.caption).color(p.ink_muted));
+                                    ui.add_space(sm.control_gap);
+                                    ui.horizontal(|ui| {
+                                        let fw = (ui.available_width() - 96.0).max(150.0);
+                                        widgets::apple_field_input(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("perf_keep_in"),
+                                            &mut self.always_active_input,
+                                            "youtube.com or docs.google.com",
+                                            fw,
+                                            sm.control_h,
+                                            false,
+                                            p,
+                                        );
+                                        if widgets::apple_primary_button(ui, win_ctx, "Add", p).clicked() {
+                                            let h = self.always_active_input.trim().to_ascii_lowercase();
+                                            if !h.is_empty() && !self.state.always_active_sites.contains(&h) {
+                                                self.state.always_active_sites.push(h);
+                                                self.always_active_input.clear();
+                                                self.persist();
+                                            }
+                                        }
+                                    });
+                                    let mut rm_aa: Option<usize> = None;
+                                    for (i, h) in self.state.always_active_sites.iter().enumerate() {
+                                        row_divider(ui);
+                                        ui.horizontal(|ui| {
+                                            ui.label(egui::RichText::new(h).size(ts.label).color(p.ink));
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if widgets::apple_button(ui, win_ctx, "Remove", p).clicked() {
+                                                    rm_aa = Some(i);
+                                                }
+                                            });
+                                        });
+                                    }
+                                    if let Some(i) = rm_aa {
+                                        self.state.always_active_sites.remove(i);
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    let sleeping_cnt = self.state.tabs.iter().filter(|t| t.suspended).count();
+                                    card_header(
+                                        ui,
+                                        "Memory Saver",
+                                        Some("Frees memory from inactive background tabs. Sleeping tabs wake automatically when selected."),
+                                    );
+                                    let mut ms = self.state.memory_saver_enabled;
+                                    if toggle_row(ui, egui::Id::new("tg_mem_saver"), "Enable Memory Saver", Some(&format!("Sleeping tabs: {sleeping_cnt}")), &mut ms) {
+                                        self.state.memory_saver_enabled = ms;
+                                        self.persist();
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    let bat_txt = match self.cached_battery_status {
+                                        Some((on_bat, pct)) => {
+                                            if on_bat {
+                                                format!("On battery · {pct}%")
+                                            } else {
+                                                format!("Plugged in · {pct}%")
+                                            }
+                                        }
+                                        None => "AC power / Desktop".to_string(),
+                                    };
+                                    card_header(
+                                        ui,
+                                        "Power & Energy Saver",
+                                        Some(&format!("Conserves battery by throttling motion and background activity ({bat_txt}).")),
+                                    );
+                                    let mut es = self.state.energy_saver_enabled;
+                                    if toggle_row(ui, egui::Id::new("tg_energy_saver"), "Enable Energy Saver", None, &mut es) {
+                                        self.state.energy_saver_enabled = es;
+                                        self.persist();
+                                    }
+                                    if self.state.energy_saver_enabled {
+                                        ui.add_space(sm.control_gap);
+                                        let cur_es = if self.state.energy_saver_on_battery { 1 } else { 0 };
+                                        if let Some(pick) = widgets::apple_segmented(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("seg_energy_mode"),
+                                            &["Battery 20% or lower", "When unplugged"],
+                                            cur_es,
+                                            p,
+                                        ) {
+                                            self.state.energy_saver_on_battery = pick == 1;
+                                            self.persist();
+                                        }
+                                    }
+                                });
+                                card(ui, &mut |ui| {
+                                    card_header(
+                                        ui,
+                                        "Speed & Preloading",
+                                        Some("Preloads pages so navigation and search feel faster."),
+                                    );
+                                    let mut pl = self.state.preload_pages;
+                                    if toggle_row(ui, egui::Id::new("tg_preload"), "Preload pages", None, &mut pl) {
+                                        self.state.preload_pages = pl;
+                                        self.persist();
+                                    }
+                                    if self.state.preload_pages {
+                                        ui.add_space(sm.control_gap);
+                                        let cur_pl = if self.state.preload_extended { 1 } else { 0 };
+                                        if let Some(pick) = widgets::apple_segmented(
+                                            ui,
+                                            win_ctx,
+                                            egui::Id::new("seg_preload_mode"),
+                                            &["Standard preloading", "Extended preloading"],
+                                            cur_pl,
+                                            p,
+                                        ) {
+                                            self.state.preload_extended = pick == 1;
+                                            self.persist();
+                                        }
+                                    }
+                                });
                                 let native_cnt = self.native_tab_count();
                                 let compat_cnt = self
                                     .state
@@ -15652,6 +16370,93 @@ impl VaneApp {
                             }
 
                             if show_sec(
+                                SettingsSection::System,
+                                "system background apps graphics hardware acceleration gpu notifications proxy reset defaults",
+                            ) {
+                                if searching {
+                                    ui.add_space(8.0);
+                                }
+                                ui.label(
+                                    egui::RichText::new("System")
+                                        .size(ts.title)
+                                        .strong()
+                                        .color(p.ink),
+                                );
+                                ui.add_space(sm.section_gap);
+                                card(ui, &mut |ui| {
+                                    let mut bg_apps = self.state.run_in_background;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sys_bg"),
+                                        "Continue running background apps when Vane is closed",
+                                        None,
+                                        &mut bg_apps,
+                                    ) {
+                                        self.state.run_in_background = bg_apps;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    let mut hw_acc = self.state.hardware_acceleration;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sys_hw"),
+                                        "Use graphics acceleration when available",
+                                        Some("Applies GPU rasterization and video decode (restart Vane to apply)."),
+                                        &mut hw_acc,
+                                    ) {
+                                        self.state.hardware_acceleration = hw_acc;
+                                        self.persist();
+                                        feedback_msg = Some("Restart Vane to apply graphics acceleration change".to_string());
+                                    }
+                                    row_divider(ui);
+                                    let mut sys_n = self.state.show_system_notifications;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_sys_notif"),
+                                        "Show system notifications about Vane features and tips",
+                                        Some("Errors and security alerts are always displayed."),
+                                        &mut sys_n,
+                                    ) {
+                                        self.state.show_system_notifications = sys_n;
+                                        self.persist();
+                                    }
+                                    row_divider(ui);
+                                    ui.horizontal(|ui| {
+                                        ui.label(egui::RichText::new("Open your computer's proxy settings").size(ts.body).color(p.ink));
+                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                            if widgets::apple_button(ui, win_ctx, "Open Proxy Settings", p).clicked() {
+                                                open_windows_proxy_settings();
+                                            }
+                                        });
+                                    });
+                                });
+                                card(ui, &mut |ui| {
+                                    card_header(
+                                        ui,
+                                        "Reset Settings",
+                                        Some("Restore preferences to defaults while keeping your bookmarks, folders, notes, vault, and open tabs."),
+                                    );
+                                    if !self.reset_confirm_open {
+                                        if widgets::apple_button(ui, win_ctx, "Restore Settings to Defaults", p).clicked() {
+                                            self.reset_confirm_open = true;
+                                        }
+                                    } else {
+                                        ui.horizontal(|ui| {
+                                            if widgets::apple_primary_button(ui, win_ctx, "Confirm Reset", p).clicked() {
+                                                self.reset_settings_to_defaults(ctx);
+                                                self.reset_confirm_open = false;
+                                                root_dirty = true;
+                                                feedback_msg = Some("Settings restored to defaults".to_string());
+                                            }
+                                            if widgets::apple_button(ui, win_ctx, "Cancel", p).clicked() {
+                                                self.reset_confirm_open = false;
+                                            }
+                                        });
+                                    }
+                                });
+                            }
+
+                            if show_sec(
                                 SettingsSection::About,
                                 "about vane version koiwaumare github webview2 chromium shortcuts devtools",
                             ) {
@@ -15674,7 +16479,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.29 · Made by koiwaumare",
+                                            "Version 1.6.30 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -15723,7 +16528,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.29 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.30 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -19503,6 +20308,104 @@ fn draw_chrome_zoom_row(
     (zoom_action, toggle_fs)
 }
 
+/// Registers or removes Vane from `HKCU\Software\Microsoft\Windows\CurrentVersion\Run`.
+fn set_windows_startup_enabled(enable: bool) -> Result<(), String> {
+    #[cfg(target_os = "windows")]
+    {
+        use std::os::windows::process::CommandExt;
+        const CREATE_NO_WINDOW: u32 = 0x0800_0000;
+        let status = if enable {
+            let exe = std::env::current_exe()
+                .map_err(|e| format!("Failed to locate Vane.exe: {e}"))?;
+            let val = format!("\"{}\"", exe.to_string_lossy());
+            std::process::Command::new("reg.exe")
+                .args([
+                    "add",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Vane",
+                    "/t",
+                    "REG_SZ",
+                    "/d",
+                    &val,
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status()
+                .map_err(|e| format!("Failed to update Windows startup key: {e}"))?
+        } else {
+            let _ = std::process::Command::new("reg.exe")
+                .args([
+                    "delete",
+                    r"HKCU\Software\Microsoft\Windows\CurrentVersion\Run",
+                    "/v",
+                    "Vane",
+                    "/f",
+                ])
+                .creation_flags(CREATE_NO_WINDOW)
+                .status();
+            return Ok(());
+        };
+        if status.success() {
+            Ok(())
+        } else {
+            Err("Windows denied updating the startup Run key.".to_string())
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        let _ = enable;
+        Ok(())
+    }
+}
+
+/// Returns `(on_battery, battery_percent)` via Win32 `GetSystemPowerStatus`.
+fn query_windows_battery_status() -> Option<(bool, u8)> {
+    #[cfg(target_os = "windows")]
+    {
+        #[repr(C)]
+        struct SystemPowerStatus {
+            ac_line_status: u8,
+            battery_flag: u8,
+            battery_life_percent: u8,
+            system_status_flag: u8,
+            battery_life_time: u32,
+            battery_full_life_time: u32,
+        }
+        extern "system" {
+            fn GetSystemPowerStatus(lp: *mut SystemPowerStatus) -> i32;
+        }
+        let mut sps = SystemPowerStatus {
+            ac_line_status: 255,
+            battery_flag: 255,
+            battery_life_percent: 255,
+            system_status_flag: 0,
+            battery_life_time: u32::MAX,
+            battery_full_life_time: u32::MAX,
+        };
+        unsafe {
+            if GetSystemPowerStatus(&mut sps) != 0 && sps.battery_life_percent <= 100 {
+                return Some((sps.ac_line_status == 0, sps.battery_life_percent));
+            }
+        }
+        None
+    }
+    #[cfg(not(target_os = "windows"))]
+    {
+        None
+    }
+}
+
+/// Opens the native Windows network proxy settings page.
+fn open_windows_proxy_settings() {
+    #[cfg(target_os = "windows")]
+    {
+        let _ = std::process::Command::new("explorer.exe")
+            .arg("ms-settings:network-proxy")
+            .spawn();
+    }
+}
+
 /// Clean macOS / Safari-style animated pill toggle switch (38 x 22).
 fn safari_toggle(
     ui: &mut egui::Ui,
@@ -20484,14 +21387,18 @@ impl VaneApp {
                         }
                     });
                     ui.add_space(velements::GRID_1);
-                    let ram_txt = prev.tab_id.and_then(|id| {
-                        let t = self.state.tabs.iter().find(|x| x.id == id)?;
-                        if t.suspended {
-                            Some("Sleep".to_string())
-                        } else {
-                            self.tab_ram_mb.get(&id).copied().filter(|&m| m >= 1.0).map(|m| format!("{m:.0} MB"))
-                        }
-                    });
+                    let ram_txt = if self.state.show_hover_preview_memory {
+                        prev.tab_id.and_then(|id| {
+                            let t = self.state.tabs.iter().find(|x| x.id == id)?;
+                            if t.suspended {
+                                Some("Sleep".to_string())
+                            } else {
+                                self.tab_ram_mb.get(&id).copied().filter(|&m| m >= 1.0).map(|m| format!("{m:.0} MB"))
+                            }
+                        })
+                    } else {
+                        None
+                    };
                     let sub_line = if let Some(rt) = ram_txt {
                         format!("{} · {rt}", truncate_chars(&prev.subtitle, 24))
                     } else {

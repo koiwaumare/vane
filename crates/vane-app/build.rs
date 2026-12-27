@@ -38,8 +38,8 @@ fn main() {
 1 24 "{manifest_rc_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 1,6,29,0
-PRODUCTVERSION 1,6,29,0
+FILEVERSION 1,6,30,0
+PRODUCTVERSION 1,6,30,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -52,12 +52,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Vane\0"
             VALUE "FileDescription", "Vane Browser\0"
-            VALUE "FileVersion", "1.6.29.0\0"
+            VALUE "FileVersion", "1.6.30.0\0"
             VALUE "InternalName", "Vane\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Vane\0"
             VALUE "OriginalFilename", "Vane.exe\0"
             VALUE "ProductName", "Vane\0"
-            VALUE "ProductVersion", "1.6.29\0"
+            VALUE "ProductVersion", "1.6.30\0"
         END
     END
     BLOCK "VarFileInfo"

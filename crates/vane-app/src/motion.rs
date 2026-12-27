@@ -33,12 +33,12 @@ pub enum VMotionPreset {
 
 impl VMotionPreset {
     pub fn params(self) -> (f32, f32) {
-        // Critically damped (damping >= 2*sqrt(stiffness)): zero bounce, zero overshoot, calm settle.
+        // Tightly critically damped springs (zero bounce, crisp ~60-100ms settle).
         match self {
-            VMotionPreset::Snappy => (400.0, 40.0),
-            VMotionPreset::Fluid => (289.0, 34.0),
-            VMotionPreset::Sweet => (324.0, 36.0),
-            VMotionPreset::Silky => (225.0, 30.0),
+            VMotionPreset::Snappy => (1600.0, 80.0),
+            VMotionPreset::Fluid => (1225.0, 70.0),
+            VMotionPreset::Sweet => (1024.0, 64.0),
+            VMotionPreset::Silky => (784.0, 56.0),
         }
     }
 }
@@ -72,7 +72,7 @@ impl VMotionSpring {
         }
         let dist = (target - self.pos).abs();
         let speed = self.vel.abs();
-        if dist < 0.0012 && speed < 0.004 {
+        if dist < 0.008 && speed < 0.04 {
             self.pos = target;
             self.vel = 0.0;
             false
@@ -143,14 +143,18 @@ pub fn ease_in_out_cubic(t: f32) -> f32 {
     }
 }
 
-/// Smooth C1-continuous hover transition powered by `vMotion` (`Fluid`).
+/// Instant 0ms hover feedback (zero laggy fade trails or idle repaint churn).
 pub fn hover_t(ctx: &egui::Context, id: egui::Id, active: bool) -> f32 {
-    spring_bool(ctx, id, active, VMotionPreset::Fluid)
+    let val = if active { 1.0 } else { 0.0 };
+    ctx.data_mut(|d| d.insert_temp(id, VMotionSpring::new(val)));
+    val
 }
 
-/// Crisp button/toolbar hover transition powered by `vMotion` (`Snappy`).
+/// Instant 0ms button/toolbar hover feedback (zero laggy fade trails).
 pub fn snappy_hover_t(ctx: &egui::Context, id: egui::Id, active: bool) -> f32 {
-    spring_bool(ctx, id, active, VMotionPreset::Snappy)
+    let val = if active { 1.0 } else { 0.0 };
+    ctx.data_mut(|d| d.insert_temp(id, VMotionSpring::new(val)));
+    val
 }
 
 /// Directional popover/reveal transition powered by `vMotion` (`Fluid`).
@@ -238,7 +242,7 @@ mod tests {
     #[test]
     fn mid_flight_reversal_preserves_momentum() {
         let mut s = VMotionSpring::new(0.0);
-        for _ in 0..6 {
+        for _ in 0..2 {
             let _ = s.step(1.0, 1.0 / 60.0, VMotionPreset::Fluid);
         }
         assert!(s.pos > 0.1 && s.pos < 0.9);

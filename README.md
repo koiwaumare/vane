@@ -2,6 +2,13 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.30)
+
+- **Instant 0 ms Hover & Crisp Motion:** Snapped `hover_t` / `snappy_hover_t` to instant response and tightened `vMotion` spring presets (`1600/80`, `1225/70`, `1024/64`, `784/56`) for zero hover lag or fade trails.
+- **Fixed Reload Button Icon:** Rebuilt `NavIcon::Reload` with a clean `281°` clockwise open arc and non-overlapping arrowhead barbs.
+- **On Startup, Performance & System (Chrome-Matched):** Defaulted startup to **New Tab** with **Continue where you left off**, **Specific pages** URL editor, and **Launch Vane when Windows starts**; added **Performance** (Alerts, dotted inactive tab rings, hover preview RAM, Always Active Sites, Memory Saver, Win32 Energy Saver battery polling, Preload) and **System** (Background apps, Hardware Acceleration `--disable-gpu` toggle, System notifications, Windows proxy shortcut, 2-step Reset Settings).
+- **Hardened Anti-Popup & Clickjacking Security Defense:** Added real runtime `SecurityDefenseConfig` JS engine enforcing **Transient User Activation** (single-use gesture token), **Abusive Experience Enforcement**, **First-Party Invisible Overlay Neutralizer**, default **`rel="noopener noreferrer"`**, **Cross-Origin `iframe` redirect guard**, **HTTPS-First** upgrades, **Site Permissions**, **Cookie exceptions**, and time-ranged **Delete Browsing Data** (`15m / 1h / 24h / 7d / All`).
+
 ## Highlights (v1.6.29)
 
 - **Cleaner Hover Mode Tabs:** Removed the bottom accent dot inside active hover-rail tabs and centered their favicons cleanly inside the accent-bordered pill.

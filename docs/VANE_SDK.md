@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.30` (`VaneSDK v0.5.0`)** eliminates hover animation lag (`0ms` snap + tighter `vMotion` springs), fixes the `NavIcon::Reload` arc/arrowhead geometry, defaults startup to **New Tab** (with **Specific pages** + Windows Run key), adds Chrome-matched **Performance** & **System** panels (including Win32 battery Energy Saver polling and `--disable-gpu`), and adds the **`SecurityDefenseConfig`** runtime defense script (Transient User Activation, Abusive Experience Enforcement, First-Party Invisible Overlay Neutralizer, `rel="noopener noreferrer"`, Cross-Origin `iframe` sandbox guard, HTTPS-First, and time-ranged Delete Browsing Data).
+
 **`v1.6.29` (`VaneSDK v0.5.0`)** removes the hover-rail active dot, remodels **Vane PDF Studio** and **Vane Notes** with Liquid Glass surfaces, adds Chrome-style **Zoom + Fullscreen** controls and a native **Bookmarks Popover** to both `...` menus, and wires `vane://settings` to `env!("CARGO_PKG_VERSION")`.
 
 **`v1.6.28` (`VaneSDK v0.5.0`)** tightens sidebar tabs to Chrome/Arc vertical-tab scale (`tab_row_h: 24 / 28 / 32px`, `2px` pitch gap, `~30px` Balanced total pitch down from `~48–52px`, `8px` radius, `14px` favicons, `12px` labels, `18×18` close target, `34×16` RAM badge, `28px`/`24px` folder rows, `28px` `New Tab` / `Veil` row).

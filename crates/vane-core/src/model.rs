@@ -788,30 +788,80 @@ impl DnsProvider {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
 pub enum StartupMode {
     #[default]
-    RestoreSession,
     NewTab,
+    RestoreSession,
+    SpecificPages,
 }
 
 impl StartupMode {
+    pub const ALL: [StartupMode; 3] = [
+        StartupMode::NewTab,
+        StartupMode::RestoreSession,
+        StartupMode::SpecificPages,
+    ];
+
     pub fn label(self) -> &'static str {
         match self {
-            StartupMode::RestoreSession => "Restore previous tabs",
-            StartupMode::NewTab => "Open New Tab page",
+            StartupMode::NewTab => "Open the New Tab page",
+            StartupMode::RestoreSession => "Continue where you left off",
+            StartupMode::SpecificPages => "Open a specific page or set of pages",
+        }
+    }
+
+    pub fn short_label(self) -> &'static str {
+        match self {
+            StartupMode::NewTab => "New Tab",
+            StartupMode::RestoreSession => "Restore",
+            StartupMode::SpecificPages => "Specific pages",
         }
     }
 
     pub fn id(self) -> &'static str {
         match self {
-            StartupMode::RestoreSession => "restore",
             StartupMode::NewTab => "newtab",
+            StartupMode::RestoreSession => "restore",
+            StartupMode::SpecificPages => "specific",
         }
     }
 
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
-            "restore" => Some(StartupMode::RestoreSession),
             "newtab" => Some(StartupMode::NewTab),
+            "restore" => Some(StartupMode::RestoreSession),
+            "specific" => Some(StartupMode::SpecificPages),
             _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default, Serialize, Deserialize)]
+pub enum SecurityLevel {
+    Enhanced,
+    #[default]
+    Standard,
+    Off,
+}
+
+impl SecurityLevel {
+    pub const ALL: [SecurityLevel; 3] = [
+        SecurityLevel::Enhanced,
+        SecurityLevel::Standard,
+        SecurityLevel::Off,
+    ];
+
+    pub fn label(self) -> &'static str {
+        match self {
+            SecurityLevel::Enhanced => "Enhanced",
+            SecurityLevel::Standard => "Standard",
+            SecurityLevel::Off => "Off",
+        }
+    }
+
+    pub fn to_u8(self) -> u8 {
+        match self {
+            SecurityLevel::Off => 0,
+            SecurityLevel::Standard => 1,
+            SecurityLevel::Enhanced => 2,
         }
     }
 }
@@ -1406,6 +1456,68 @@ pub struct AppStateSnapshot {
     pub shield_custom_rules: Vec<String>,
     #[serde(default)]
     pub shield_site_stats: std::collections::BTreeMap<String, [u32; 4]>,
+    // Startup
+    #[serde(default)]
+    pub startup_urls: Vec<String>,
+    #[serde(default)]
+    pub launch_on_windows_startup: bool,
+    // Performance
+    #[serde(default = "default_true")]
+    pub perf_issue_alerts: bool,
+    #[serde(default = "default_true")]
+    pub inactive_tabs_ring: bool,
+    #[serde(default = "default_true")]
+    pub show_hover_preview_memory: bool,
+    #[serde(default)]
+    pub always_active_sites: Vec<String>,
+    #[serde(default = "default_true")]
+    pub memory_saver_enabled: bool,
+    #[serde(default)]
+    pub energy_saver_enabled: bool,
+    #[serde(default)]
+    pub energy_saver_on_battery: bool,
+    #[serde(default = "default_true")]
+    pub preload_pages: bool,
+    #[serde(default)]
+    pub preload_extended: bool,
+    // System
+    #[serde(default)]
+    pub run_in_background: bool,
+    #[serde(default = "default_true")]
+    pub hardware_acceleration: bool,
+    #[serde(default = "default_true")]
+    pub show_system_notifications: bool,
+    // Security & Site Controls
+    #[serde(default)]
+    pub security_level: SecurityLevel,
+    #[serde(default = "default_true")]
+    pub always_use_https: bool,
+    #[serde(default)]
+    pub https_warn_private: bool,
+    #[serde(default = "default_true")]
+    pub enforce_transient_activation: bool,
+    #[serde(default = "default_true")]
+    pub neutralize_invisible_overlays: bool,
+    #[serde(default = "default_true")]
+    pub enforce_noopener: bool,
+    #[serde(default = "default_true")]
+    pub block_cross_origin_iframe_redirects: bool,
+    #[serde(default = "default_true")]
+    pub abusive_experience_enforcement: bool,
+    #[serde(default)]
+    pub abusive_blocked_sites: Vec<String>,
+    #[serde(default)]
+    pub cookie_allowed_sites: Vec<String>,
+    #[serde(default = "default_true")]
+    pub auto_revoke_unused_permissions: bool,
+    #[serde(default = "default_true")]
+    pub site_block_notifications: bool,
+    #[serde(default)]
+    pub site_block_location: bool,
+    #[serde(default = "default_true")]
+    pub site_allow_javascript: bool,
+    #[serde(default = "default_true")]
+    pub site_allow_images: bool,
 }
 
 impl Default for AppStateSnapshot {
@@ -1422,7 +1534,7 @@ impl Default for AppStateSnapshot {
             block_third_party_cookies: true,
             enable_drm: true,
             show_media_pill: true,
-            startup_mode: StartupMode::RestoreSession,
+            startup_mode: StartupMode::NewTab,
             show_newtab_pins: true,
             show_newtab_recent: true,
             download_dir: String::new(),
@@ -1535,6 +1647,35 @@ impl Default for AppStateSnapshot {
             shield_default_mode: default_shield_mode(),
             shield_custom_rules: Vec::new(),
             shield_site_stats: std::collections::BTreeMap::new(),
+            startup_urls: Vec::new(),
+            launch_on_windows_startup: false,
+            perf_issue_alerts: true,
+            inactive_tabs_ring: true,
+            show_hover_preview_memory: true,
+            always_active_sites: Vec::new(),
+            memory_saver_enabled: true,
+            energy_saver_enabled: false,
+            energy_saver_on_battery: false,
+            preload_pages: true,
+            preload_extended: false,
+            run_in_background: false,
+            hardware_acceleration: true,
+            show_system_notifications: true,
+            security_level: SecurityLevel::Standard,
+            always_use_https: true,
+            https_warn_private: false,
+            enforce_transient_activation: true,
+            neutralize_invisible_overlays: true,
+            enforce_noopener: true,
+            block_cross_origin_iframe_redirects: true,
+            abusive_experience_enforcement: true,
+            abusive_blocked_sites: Vec::new(),
+            cookie_allowed_sites: Vec::new(),
+            auto_revoke_unused_permissions: true,
+            site_block_notifications: true,
+            site_block_location: false,
+            site_allow_javascript: true,
+            site_allow_images: true,
         }
     }
 }
@@ -1595,7 +1736,15 @@ mod tests {
         let parsed: AppStateSnapshot = serde_json::from_value(val).unwrap();
         assert_eq!(parsed.accent, AccentTheme::Cloud);
         assert_eq!(parsed.search_engine, SearchEngine::Google);
-        assert_eq!(parsed.startup_mode, StartupMode::RestoreSession);
+        assert_eq!(parsed.startup_mode, StartupMode::NewTab);
+        assert!(parsed.always_use_https);
+        assert!(parsed.enforce_transient_activation);
+        assert!(parsed.neutralize_invisible_overlays);
+        assert!(parsed.enforce_noopener);
+        assert!(parsed.block_cross_origin_iframe_redirects);
+        assert!(parsed.abusive_experience_enforcement);
+        assert!(parsed.hardware_acceleration);
+        assert!(parsed.memory_saver_enabled);
         assert!(parsed.show_newtab_pins);
         assert!(parsed.show_newtab_recent);
         let legacy_folder: BookmarkFolder =
