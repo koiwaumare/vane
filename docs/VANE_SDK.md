@@ -2,6 +2,10 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.24` (`VaneSDK v0.5.0`)** fixes the sidebar/viewport seam and anchors the bottom dock flush:
+- Merges the 6px sidebar resize strip directly into `arc_sidebar`, paints a unified `p.frame_bg` background layer, switches `VaneApp::clear_color` to `theme::palette_with_style`, harmonizes `WindowSurfaceStyle::Glass` light borders, and softens the single-pane viewport outline (`p.hairline * 0.55`).
+- Removes the phantom `+36.0` bottom dock padding in `SidebarLayoutBudget::compute`, aligns bottom stack spacing to `GRID_2` (`8.0`) with zero trailing gap, and binds the active download pill to `ve_tokens.dl_pill_h` so the dock sits flush with the webpage viewport bottom edge.
+
 **`v1.6.23` (`VaneSDK v0.5.0`)** completes the **full `MengTo/Skills` Anti-Slop Design Audit & One-Shot System-Wide Fix**:
 - Normalizes **ALL native UI typography** in `main.rs` from **37 drifting sizes → strict 5-step `VTypeScale`** (`11.0 / 12.0 / 13.0 / 15.0 / 20.0`) and lifts **all 14 sub-`11px` CSS rules** in `internal_pages.rs` to `>= 11px`.
 - Normalizes **all corner radii** across native UI and internal pages onto `VRadius` (`6 / 8 / 12 / 16 / 999`), snaps `add_space` & `Margin::same` onto the 4pt/8pt grid, and adds `paint_elevated_pill_with_stroke` to eliminate double-border stacking.

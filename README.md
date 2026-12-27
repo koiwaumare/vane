@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.24)
+
+- **Seamless Sidebar/Viewport Seam:** Merges the 6px right-edge resize strip into `arc_sidebar`, aligns `VaneApp::clear_color` with `theme::palette_with_style`, paints a full-screen `p.frame_bg` backdrop, harmonizes `WindowSurfaceStyle::Glass` light borders, and softens the single-pane viewport outline.
+- **Flush Bottom Sidebar Container:** Eliminates the unused `+36px` dock gap in `SidebarLayoutBudget::compute`, snaps bottom stack gaps to `8pt` (`GRID_2`), and wires the active download pill to `ve_tokens.dl_pill_h` so the bottom dock aligns flush with the bottom edge of the webpage viewport.
+
 ## Highlights (v1.6.23)
 
 - **System-Wide `MengTo/Skills` Design Consistency Pass:** Collapsed **37 drifting font sizes → 5 strict `VTypeScale` tokens** (`11 / 12 / 13 / 15 / 20px`), unified corner radii onto `VRadius` (`6 / 8 / 12 / 999px`), snapped spacing/margins to the 4pt/8pt grid, and eliminated double-border pill stacking via `paint_elevated_pill_with_stroke`.

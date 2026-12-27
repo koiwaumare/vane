@@ -599,6 +599,8 @@ pub fn palette_with_style(
         WindowSurfaceStyle::Glass => {
             if !dark {
                 p.frame_bg = Color32::from_rgb(0xF1, 0xF4, 0xF9);
+                p.border = Color32::from_rgb(0xD6, 0xDD, 0xE8);
+                p.hairline = Color32::from_rgb(0xE1, 0xE6, 0xF0);
             }
         }
         WindowSurfaceStyle::Opaque | WindowSurfaceStyle::Transparent => {}

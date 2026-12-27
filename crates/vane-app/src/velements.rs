@@ -150,21 +150,21 @@ impl SidebarLayoutBudget {
         tokens: VElementsTokens,
     ) -> Self {
         let media_h = if has_media {
-            tokens.media_card_h + 12.0
+            tokens.media_card_h + GRID_2
         } else {
             0.0
         };
         let acoustics_h = if has_acoustics {
-            tokens.acoustics_bar_h + 12.0
+            tokens.acoustics_bar_h + GRID_2
         } else {
             0.0
         };
         let dl_h = if has_active_dl {
-            tokens.dl_pill_h + 12.0
+            tokens.dl_pill_h + GRID_2
         } else {
             0.0
         };
-        let dock_h = tokens.dock_row_h + 36.0;
+        let dock_h = tokens.dock_row_h;
         let reserved_bottom_h = media_h + acoustics_h + dl_h + dock_h;
         let middle_scroll_h = (avail_h - reserved_bottom_h).max(56.0);
         Self {
@@ -246,10 +246,11 @@ mod tests {
                             } else {
                                 assert_eq!(b.acoustics_h, 0.0);
                             }
+                            assert!((b.dock_h - tokens.dock_row_h).abs() < f32::EPSILON);
                             if avail_h >= b.reserved_bottom_h + 56.0 {
                                 assert!(
-                                    b.middle_scroll_h + b.reserved_bottom_h <= avail_h + 0.5,
-                                    "overflow for {density:?} m={has_media} a={has_acoustics} d={has_dl} h={avail_h}"
+                                    (b.middle_scroll_h + b.reserved_bottom_h - avail_h).abs() < 0.01,
+                                    "gap or overflow for {density:?} m={has_media} a={has_acoustics} d={has_dl} h={avail_h}"
                                 );
                             }
                         }
