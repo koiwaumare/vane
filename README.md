@@ -2,6 +2,12 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.42)
+
+- **Unified 5-Menu Redesign (Sequoia Command Deck + All Vibrant Icons):** Rebuilt the Hover `...` Menu, Sidebar `...` Menu, Extensions popover, Vane Acoustics popover, and New Folder popover onto one cohesive design language with vibrant solid macOS squircles on every row, distinct icons (`Vane PDF Studio`, `Vane Notes`, `Runtime Inspector`, `Developer Tools`), 4-tile quick-action bars, uppercase micro-headers, right-aligned shortcuts (`Ctrl+H`, `Ctrl+J`, `Ctrl+,`, `F12`), and pinned unclipped footers.
+- **Interactive `Presets | 10-Band EQ` Acoustics Popover:** Added a unified 4-column boost segmented bar, a tabbed switcher between a symmetric `3×3` preset grid (zero orphan pills) and 10 interactive vertical EQ sliders, plus a pinned `Auto-PiP / Reset / Open Studio` footer.
+- **Extensions & New Folder Polish:** Replaced clunky `Pin`/`Unpin` text pills with clean `28×28` icon-only Pin buttons in Extensions, gave both Extensions and New Folder pinned headers and unclipped bottom action footers.
+
 ## Highlights (v1.6.41)
 
 - **System Settings Layout Fix, Hybrid Naming & Vibrant Icons:** Fixed the blank right-pane bug by moving the sticky section header into a dedicated `64px` `TopBottomPanel::top` spanning only the right pane (so content cards never get pushed off-screen). Switched the sidebar to vibrant solid squircle icons only (removing the bottom toggle) and hybrid naming (`General`, `Appearance`, `Vane Vault`, `Vane Shield`, `Vane Acoustics`, `Vane Studio`, `Downloads`, `Performance`, `Extensions`, `System`, `About Vane`) with subtle SDK pills inside the sticky header and soft Concept C ambient canvas depth.
