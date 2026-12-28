@@ -2,6 +2,7 @@
 
 mod cef_bridge;
 mod color_wheel;
+mod glass_fx;
 mod icons;
 mod motion;
 mod popups;
@@ -40,12 +41,13 @@ use vane_core::{
     WalletKind, ButtonMaterialStyle, CaptureEntry,
 };
 use vane_engine::{
-    apply_window_surface_style, capture_window_rect, collect_runtime_process_stats, collect_valid_extension_dirs,
+    apply_window_surface_style, capture_screen_rect_physical, capture_window_rect,
+    collect_runtime_process_stats, collect_valid_extension_dirs, configure_borderless_seamless_popup,
     configure_child_popup_frame,
-    configure_capsule_popup_region,
     configure_fullscreen_window_frame, configure_native_window_frame,
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
-    decode_icon_png_rgba, save_rgba_as_pdf, save_rgba_as_png, vane_captures_dir,
+    decode_icon_png_rgba, query_window_screen_rect, save_rgba_as_pdf, save_rgba_as_png,
+    vane_captures_dir,
     copy_image_file_to_clipboard,
     default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
     focus_native_window, init_windows_app_identity, is_drm_only_host, is_heavy_webapp_host,
@@ -73,6 +75,196 @@ use vane_engine::{
 const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
 const GEMINI_URL: &str = "https://gemini.google.com/app";
 const GOOGLE_LENS_URL: &str = "https://lens.google.com/";
+
+#[derive(Clone)]
+struct PopupBackdropCache {
+    raw_tex: egui::TextureHandle,
+    glass_tex: egui::TextureHandle,
+    origin_px: (i32, i32),
+    size_px: (i32, i32),
+    style: WindowSurfaceStyle,
+    material: ButtonMaterialStyle,
+    dark: bool,
+}
+
+fn capture_popup_backdrop_cache(
+    ctx: &egui::Context,
+    key: &str,
+    origin_px: (i32, i32),
+    size_px: (i32, i32),
+    style: WindowSurfaceStyle,
+    material: ButtonMaterialStyle,
+    dark: bool,
+    p: theme::Palette,
+) -> Option<PopupBackdropCache> {
+    let frame = capture_screen_rect_physical(origin_px.0, origin_px.1, size_px.0, size_px.1).ok()?;
+    let raw_img = egui::ColorImage::from_rgba_unmultiplied(
+        [frame.width as usize, frame.height as usize],
+        &frame.rgba,
+    );
+    let raw_tex = ctx.load_texture(format!("{key}_raw"), raw_img, egui::TextureOptions::LINEAR);
+    let (gw, gh, g_rgba) = glass_fx::build_glass_backdrop_rgba(
+        &frame.rgba,
+        frame.width,
+        frame.height,
+        style,
+        material,
+        dark,
+        p,
+    );
+    let glass_img = egui::ColorImage::from_rgba_unmultiplied([gw as usize, gh as usize], &g_rgba);
+    let glass_tex = ctx.load_texture(format!("{key}_glass"), glass_img, egui::TextureOptions::LINEAR);
+    Some(PopupBackdropCache {
+        raw_tex,
+        glass_tex,
+        origin_px,
+        size_px: (frame.width as i32, frame.height as i32),
+        style,
+        material,
+        dark,
+    })
+}
+
+/// Renders a seamless anti-aliased optical glass capsule (and optional detached dropdown sheet)
+/// over the pre-captured live screen backdrop — zero 1-bit GDI jaggies, zero WGL black boxes.
+#[allow(clippy::too_many_arguments)]
+fn paint_optical_capsule_sheet(
+    painter: &egui::Painter,
+    screen_rect: egui::Rect,
+    capsule_r: egui::Rect,
+    sheet_r: Option<egui::Rect>,
+    focused_ring: bool,
+    backdrop: Option<&PopupBackdropCache>,
+    noise_tex: Option<egui::TextureId>,
+    popup_origin_px: (i32, i32),
+    ppp: f32,
+    style: WindowSurfaceStyle,
+    p: theme::Palette,
+) {
+    let dark = p.is_dark();
+    let compute_uv = |rect: egui::Rect, bd: &PopupBackdropCache| -> egui::Rect {
+        let px0 = popup_origin_px.0 as f32 + (rect.min.x - screen_rect.min.x) * ppp;
+        let py0 = popup_origin_px.1 as f32 + (rect.min.y - screen_rect.min.y) * ppp;
+        let px1 = px0 + rect.width() * ppp;
+        let py1 = py0 + rect.height() * ppp;
+        let w = bd.size_px.0.max(1) as f32;
+        let h = bd.size_px.1.max(1) as f32;
+        egui::Rect::from_min_max(
+            egui::pos2(
+                ((px0 - bd.origin_px.0 as f32) / w).clamp(0.0, 1.0),
+                ((py0 - bd.origin_px.1 as f32) / h).clamp(0.0, 1.0),
+            ),
+            egui::pos2(
+                ((px1 - bd.origin_px.0 as f32) / w).clamp(0.0, 1.0),
+                ((py1 - bd.origin_px.1 as f32) / h).clamp(0.0, 1.0),
+            ),
+        )
+    };
+
+    // 1) Paint seamless captured live webpage pixels behind entire popup viewport
+    if let Some(bd) = backdrop {
+        let bg_uv = compute_uv(screen_rect, bd);
+        painter.image(bd.raw_tex.id(), screen_rect, bg_uv, egui::Color32::WHITE);
+    } else {
+        painter.rect_filled(screen_rect, 0.0, p.frame_bg);
+    }
+
+    let is_translucent = matches!(
+        style,
+        WindowSurfaceStyle::LiquidGlass | WindowSurfaceStyle::Transparent | WindowSurfaceStyle::Glass
+    ) || matches!(
+        p.button_material,
+        ButtonMaterialStyle::LiquidGlass
+            | ButtonMaterialStyle::WindowsFluent
+            | ButtonMaterialStyle::WindowsMica
+    );
+    let use_glass_tex = is_translucent
+        && style != WindowSurfaceStyle::Opaque
+        && style != WindowSurfaceStyle::MaterialYou;
+
+    let draw_shape = |r: egui::Rect, rad: f32, is_pill: bool| {
+        // Soft layered GPU drop shadow falling naturally into the 10px outer shadow margin
+        painter.rect_filled(
+            r.translate(egui::vec2(0.0, 4.0)).expand2(egui::vec2(1.5, 1.5)),
+            rad + 1.5,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 72 } else { 26 }),
+        );
+        painter.rect_filled(
+            r.translate(egui::vec2(0.0, 1.5)),
+            rad,
+            egui::Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 52 } else { 18 }),
+        );
+
+        if let (true, Some(bd)) = (use_glass_tex, backdrop) {
+            let uv = compute_uv(r, bd);
+            glass_fx::paint_textured_rounded_rect(painter, r, rad, bd.glass_tex.id(), uv, egui::Color32::WHITE);
+
+            if p.button_material == ButtonMaterialStyle::LiquidGlass
+                || style == WindowSurfaceStyle::LiquidGlass
+            {
+                // Convex Fresnel upper specular dome + grazing chromatic rim shimmer
+                let inset = (rad * 0.65).clamp(10.0, 24.0).min(r.width() * 0.30);
+                painter.line_segment(
+                    [egui::pos2(r.min.x + inset, r.min.y + 1.0), egui::pos2(r.max.x - inset, r.min.y + 1.0)],
+                    egui::Stroke::new(1.3_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 195 } else { 242 })),
+                );
+                painter.line_segment(
+                    [egui::pos2(r.min.x + inset, r.max.y - 1.0), egui::pos2(r.max.x - inset, r.max.y - 1.0)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(125, 211, 252, if dark { 72 } else { 110 })),
+                );
+                let rim_col = if is_pill && focused_ring {
+                    p.accent
+                } else {
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 76 } else { 190 })
+                };
+                painter.rect_stroke(r, rad, egui::Stroke::new(if is_pill && focused_ring { 1.35_f32 } else { 1.0_f32 }, rim_col), egui::StrokeKind::Inside);
+            } else if style == WindowSurfaceStyle::Transparent
+                || p.button_material == ButtonMaterialStyle::WindowsFluent
+            {
+                if let Some(nt) = noise_tex {
+                    let nuv = egui::Rect::from_min_max(
+                        egui::pos2(0.0, 0.0),
+                        egui::pos2((r.width() / 64.0).max(0.2), (r.height() / 64.0).max(0.2)),
+                    );
+                    glass_fx::paint_textured_rounded_rect(
+                        painter,
+                        r,
+                        rad,
+                        nt,
+                        nuv,
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180),
+                    );
+                }
+                let rim_col = if is_pill && focused_ring { p.accent } else { p.border };
+                painter.rect_stroke(r, rad, egui::Stroke::new(if is_pill && focused_ring { 1.25_f32 } else { 1.0_f32 }, rim_col), egui::StrokeKind::Inside);
+                let inset = (rad * 0.6).clamp(8.0, 20.0).min(r.width() * 0.25);
+                painter.line_segment(
+                    [egui::pos2(r.min.x + inset, r.min.y + 1.0), egui::pos2(r.max.x - inset, r.min.y + 1.0)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 48 } else { 215 })),
+                );
+            } else {
+                // Windows Mica: calm quiet layered rim
+                let rim_col = if is_pill && focused_ring { p.accent } else { p.hairline };
+                painter.rect_stroke(r, rad, egui::Stroke::new(if is_pill && focused_ring { 1.2_f32 } else { 1.0_f32 }, rim_col), egui::StrokeKind::Inside);
+                let inset = (rad * 0.6).clamp(8.0, 20.0).min(r.width() * 0.25);
+                painter.line_segment(
+                    [egui::pos2(r.min.x + inset, r.min.y + 1.0), egui::pos2(r.max.x - inset, r.min.y + 1.0)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 185 })),
+                );
+            }
+        } else {
+            theme::paint_material_surface(painter, r, rad, p, false, if is_pill && focused_ring { 0.35 } else { 0.0 }, false);
+            if is_pill && focused_ring {
+                painter.rect_stroke(r, rad, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
+            }
+        }
+    };
+
+    draw_shape(capsule_r, capsule_r.height() * 0.5, true);
+    if let Some(sr) = sheet_r {
+        draw_shape(sr, 16.0, false);
+    }
+}
 
 #[derive(Debug, Clone)]
 enum PendingContextAction {
@@ -485,6 +677,9 @@ struct VaneApp {
     notes_path: PathBuf,
     notes_store: NotesStore,
     surface_style_applied: Option<(WindowSurfaceStyle, bool)>,
+    top_search_backdrop: Option<PopupBackdropCache>,
+    quick_search_backdrop: Option<PopupBackdropCache>,
+    acrylic_noise_tex: Option<egui::TextureHandle>,
     settings_ext_search: String,
     tab_last_used: HashMap<u64, Instant>,
     ext_progress_state: String,
@@ -1125,6 +1320,9 @@ impl VaneApp {
             notes_path,
             notes_store,
             surface_style_applied: None,
+            top_search_backdrop: None,
+            quick_search_backdrop: None,
+            acrylic_noise_tex: None,
             settings_ext_search: String::new(),
             tab_last_used: HashMap::new(),
             ext_progress_state: String::new(),
@@ -6865,6 +7063,19 @@ impl eframe::App for VaneApp {
         let bg_painter = ctx.layer_painter(egui::LayerId::background());
         bg_painter.rect_filled(screen, 0.0, p.frame_bg);
         theme::paint_window_ambient_backdrop(&bg_painter, screen, p, self.state.window_surface_style);
+        if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
+            if self.acrylic_noise_tex.is_none() {
+                let tile = glass_fx::build_acrylic_noise_tile();
+                self.acrylic_noise_tex = Some(ctx.load_texture(
+                    "vane_acrylic_noise_64",
+                    tile,
+                    egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
+                ));
+            }
+            if let Some(ref nt) = self.acrylic_noise_tex {
+                theme::paint_acrylic_noise_overlay(&bg_painter, screen, nt.id());
+            }
+        }
         if sidebar_visible {
             let active_w = self.state.sidebar_width.clamp(220.0, 360.0);
             egui::SidePanel::left("vane_sidebar")
@@ -11939,6 +12150,7 @@ impl VaneApp {
             || !is_vane_process_foreground()
             || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
         {
+            self.top_search_backdrop = None;
             return;
         }
         let root_origin = ctx
@@ -11957,6 +12169,7 @@ impl VaneApp {
         let row_h = 34.0_f32;
         let bar_h = 38.0_f32;
         let gap_h = 6.0_f32;
+        let pad = 10.0_f32;
         let suggest_h = if suggestions.is_empty() {
             0.0
         } else {
@@ -11964,11 +12177,45 @@ impl VaneApp {
         };
         let pill_w = (content_w - 48.0).min(548.0).max(320.0).round();
         let pill_h = (bar_h + suggest_h).round();
-        let popup_w = pill_w;
-        let popup_h = pill_h;
+        let popup_w = pill_w + pad * 2.0;
+        let popup_h = pill_h + pad * 2.0;
         let popup_x =
-            (root_origin.x + (content_left + content_right) * 0.5 - popup_w * 0.5).round();
-        let popup_y = (root_origin.y + 12.0).max(6.0).round();
+            (root_origin.x + (content_left + content_right) * 0.5 - pill_w * 0.5 - pad).round();
+        let popup_y = (root_origin.y + 12.0 - pad).max(2.0).round();
+
+        let dark = self.dark_mode();
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let cap_origin_px = ((popup_x * ppp).round() as i32, (popup_y * ppp).round() as i32);
+        let cap_max_h_px = ((bar_h + gap_h + 260.0 + pad * 2.0) * ppp).round() as i32;
+        let cap_w_px = (popup_w * ppp).round() as i32;
+        let need_top_cap = self.top_search_backdrop.as_ref().is_none_or(|b| {
+            b.style != self.state.window_surface_style
+                || b.material != self.state.button_material_style
+                || b.dark != dark
+                || (b.origin_px.0 - cap_origin_px.0).abs() > 2
+                || (b.origin_px.1 - cap_origin_px.1).abs() > 2
+                || (b.size_px.0 - cap_w_px).abs() > 2
+        });
+        if need_top_cap {
+            self.top_search_backdrop = capture_popup_backdrop_cache(
+                ctx,
+                "vane_top_search_bd",
+                cap_origin_px,
+                (cap_w_px, cap_max_h_px),
+                self.state.window_surface_style,
+                self.state.button_material_style,
+                dark,
+                p,
+            );
+        }
+        if self.acrylic_noise_tex.is_none() {
+            let tile = glass_fx::build_acrylic_noise_tile();
+            self.acrylic_noise_tex = Some(ctx.load_texture(
+                "vane_acrylic_noise_64",
+                tile,
+                egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
+            ));
+        }
 
         let is_bookmarked = self.state.bookmarks.iter().any(|b| b.url == current_url);
         let ublock_idx = self.ublock_extension_index();
@@ -11988,16 +12235,7 @@ impl VaneApp {
         let mut open_history = false;
         let mut popup_hovered = false;
         let mut popup_focused = false;
-        let dark = self.dark_mode();
-        let border_rgb = if self.top_bar_focused {
-            [p.accent.r(), p.accent.g(), p.accent.b()]
-        } else {
-            theme::border_rgb_with_custom(
-                self.state.theme,
-                self.state.accent,
-                &self.state.custom_accent_hex,
-            )
-        };
+        let _ = self.top_bar_focused;
 
         let popup_id = egui::ViewportId::from_hash_of("vane_floating_search_bar");
         let popup_builder = popups::make_popup_viewport_builder(
@@ -12007,20 +12245,17 @@ impl VaneApp {
             self.focus_top_bar,
         );
 
+        let top_bd_clone = self.top_search_backdrop.clone();
+        let top_bd_ref = top_bd_clone.as_ref();
+        let noise_id = self.acrylic_noise_tex.as_ref().map(|t| t.id());
+        let style_now = self.state.window_surface_style;
+
         ctx.show_viewport_immediate(popup_id, popup_builder, |popup_ctx, _class| {
-            let ppp = popup_ctx.pixels_per_point().max(1.0);
-            let _ = border_rgb;
-            configure_capsule_popup_region(
-                frame,
-                "Vane Search",
-                dark,
-                (popup_w * ppp).round() as i32,
-                (popup_h * ppp).round() as i32,
-                (bar_h * ppp).round() as i32,
-                (gap_h * ppp).round() as i32,
-                if suggestions.is_empty() { 0 } else { ((popup_h - bar_h - gap_h).max(0.0) * ppp).round() as i32 },
-                (16.0 * ppp).round() as i32,
-            );
+            let pop_ppp = popup_ctx.pixels_per_point().max(1.0);
+            configure_borderless_seamless_popup(frame, "Vane Search", dark);
+            let live_origin = query_window_screen_rect(frame, "Vane Search")
+                .map(|(x, y, _, _)| (x, y))
+                .unwrap_or(cap_origin_px);
             let (hov, foc, esc, enter, down, up) = popup_ctx.input(|i| {
                 (
                     i.pointer.hover_pos().is_some(),
@@ -12053,14 +12288,32 @@ impl VaneApp {
             }
 
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.frame_bg))
+                .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
                 .show(popup_ctx, |ui| {
-                    let pill_rect = popup_ctx.screen_rect();
+                    let sr = popup_ctx.screen_rect();
+                    let pill_rect = sr.shrink(pad);
                     let capsule_r = egui::Rect::from_min_size(pill_rect.min, egui::vec2(pill_rect.width(), bar_h));
-                    theme::paint_material_surface(ui.painter(), capsule_r, bar_h * 0.5, p, false, if self.top_bar_focused { 0.35 } else { 0.0 }, false);
-                    if self.top_bar_focused {
-                        ui.painter().rect_stroke(capsule_r, bar_h * 0.5, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
-                    }
+                    let sheet_opt = if !suggestions.is_empty() {
+                        Some(egui::Rect::from_min_max(
+                            egui::pos2(pill_rect.min.x, pill_rect.min.y + bar_h + gap_h),
+                            egui::pos2(pill_rect.max.x, pill_rect.max.y),
+                        ))
+                    } else {
+                        None
+                    };
+                    paint_optical_capsule_sheet(
+                        ui.painter(),
+                        sr,
+                        capsule_r,
+                        sheet_opt,
+                        self.top_bar_focused,
+                        top_bd_ref,
+                        noise_id,
+                        live_origin,
+                        pop_ppp,
+                        style_now,
+                        p,
+                    );
                     let top_row = egui::Rect::from_min_size(
                         egui::pos2(pill_rect.min.x + 16.0, pill_rect.min.y),
                         egui::vec2((pill_rect.width() - 32.0).max(160.0), bar_h),
@@ -12209,7 +12462,6 @@ impl VaneApp {
                             egui::pos2(pill_rect.min.x, card_top),
                             egui::pos2(pill_rect.max.x, pill_rect.max.y),
                         );
-                        theme::paint_material_surface(ui.painter(), drop_card, 16.0, p, false, 0.0, false);
                         let list_rect = egui::Rect::from_min_max(
                             egui::pos2(drop_card.min.x + 6.0, drop_card.min.y + 6.0),
                             egui::pos2(drop_card.max.x - 6.0, drop_card.max.y - 6.0),
@@ -14613,6 +14865,19 @@ impl VaneApp {
                         p,
                         self.state.window_surface_style,
                     );
+                    if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
+                        if self.acrylic_noise_tex.is_none() {
+                            let tile = glass_fx::build_acrylic_noise_tile();
+                            self.acrylic_noise_tex = Some(win_ctx.load_texture(
+                                "vane_acrylic_noise_64_s",
+                                tile,
+                                egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
+                            ));
+                        }
+                        if let Some(ref nt) = self.acrylic_noise_tex {
+                            theme::paint_acrylic_noise_overlay(ui.painter(), bg_r, nt.id());
+                        }
+                    }
 
                     let show_sec = |sec: SettingsSection, keywords: &str| -> bool {
                         if !searching {
@@ -14630,6 +14895,12 @@ impl VaneApp {
                                 egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 42 } else { 180 })),
                                 14u8,
                                 egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: egui::Color32::from_rgba_unmultiplied(4, 7, 14, if dark { 64 } else { 20 }) },
+                            ),
+                            ButtonMaterialStyle::WindowsMica => (
+                                if dark { theme::lerp_color(p.surface_elevated, egui::Color32::from_rgb(0x28, 0x2C, 0x35), 0.32) } else { theme::lerp_color(p.surface_elevated, egui::Color32::from_rgb(0xF8, 0xFA, 0xFD), 0.45) },
+                                egui::Stroke::new(1.0_f32, p.hairline),
+                                8u8,
+                                egui::epaint::Shadow { offset: [0, 1], blur: 3, spread: 0, color: egui::Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 30 } else { 10 }) },
                             ),
                             ButtonMaterialStyle::WindowsFluent => (
                                 p.surface_elevated,
@@ -14662,12 +14933,19 @@ impl VaneApp {
                                 body(ui);
                             });
                         let cr = resp.response.rect;
-                        if matches!(p.button_material, ButtonMaterialStyle::LiquidGlass | ButtonMaterialStyle::WindowsFluent) {
+                        if matches!(
+                            p.button_material,
+                            ButtonMaterialStyle::LiquidGlass
+                                | ButtonMaterialStyle::WindowsMica
+                                | ButtonMaterialStyle::WindowsFluent
+                        ) {
                             let top_a = match (p.button_material, dark) {
-                                (ButtonMaterialStyle::LiquidGlass, true) => 90u8,
-                                (ButtonMaterialStyle::LiquidGlass, false) => 220u8,
-                                (_, true) => 36u8,
-                                (_, false) => 190u8,
+                                (ButtonMaterialStyle::LiquidGlass, true) => 96u8,
+                                (ButtonMaterialStyle::LiquidGlass, false) => 228u8,
+                                (ButtonMaterialStyle::WindowsMica, true) => 26u8,
+                                (ButtonMaterialStyle::WindowsMica, false) => 175u8,
+                                (_, true) => 44u8,
+                                (_, false) => 210u8,
                             };
                             ui.painter().line_segment(
                                 [egui::pos2(cr.min.x + corner_r as f32, cr.min.y + 1.0), egui::pos2(cr.max.x - corner_r as f32, cr.min.y + 1.0)],
@@ -14937,10 +15215,10 @@ impl VaneApp {
                                         "Window Surface & Design Style",
                                         Some(match self.state.window_surface_style {
                                             WindowSurfaceStyle::Opaque => "Crisp solid opaque frame (zero translucency overhead).",
-                                            WindowSurfaceStyle::Transparent => "Translucent Acrylic backdrop powered by window-vibrancy.",
-                                            WindowSurfaceStyle::Glass => "Native Windows 11 Mica wallpaper-tinted glass via window-vibrancy.",
-                                            WindowSurfaceStyle::LiquidGlass => "Tabbed Acrylic glass with specular tinted frame highlights.",
-                                            WindowSurfaceStyle::MaterialYou => "Google Material 3 dynamic HCT tonal roles via material-colors.",
+                                            WindowSurfaceStyle::Glass => "Native Windows 11 Mica wallpaper-tinted calm layered backdrop.",
+                                            WindowSurfaceStyle::Transparent => "Native Windows Acrylic frosted glass with luminosity layer and subtle grain.",
+                                            WindowSurfaceStyle::LiquidGlass => "Optical Liquid Glass with convex refraction, Fresnel sheen, and dispersion rim.",
+                                            WindowSurfaceStyle::MaterialYou => "Dynamic Material 3 HCT tonal palette from your active accent.",
                                         }),
                                     );
                                     ui.horizontal_wrapped(|ui| {
@@ -15009,7 +15287,8 @@ impl VaneApp {
                                         preview_p,
                                         match self.state.button_material_style {
                                             ButtonMaterialStyle::LiquidGlass => WindowSurfaceStyle::LiquidGlass,
-                                            ButtonMaterialStyle::WindowsFluent => WindowSurfaceStyle::Glass,
+                                            ButtonMaterialStyle::WindowsMica => WindowSurfaceStyle::Glass,
+                                            ButtonMaterialStyle::WindowsFluent => WindowSurfaceStyle::Transparent,
                                             ButtonMaterialStyle::MaterialYou => WindowSurfaceStyle::MaterialYou,
                                             ButtonMaterialStyle::OpaqueMatte => WindowSurfaceStyle::Opaque,
                                         },
@@ -20715,6 +20994,7 @@ impl VaneApp {
         current_url: &str,
     ) {
         if !self.quick_search_open {
+            self.quick_search_backdrop = None;
             return;
         }
         let root_rect = ctx
@@ -20801,6 +21081,7 @@ impl VaneApp {
         let row_h = 34.0_f32;
         let top_h = 42.0_f32;
         let gap_h = 6.0_f32;
+        let pad = 10.0_f32;
         let cmd_answer = evaluate_command(q_trim, &self.fx_rates_usd);
         let cmd_h = if cmd_answer.is_some() { 64.0_f32 } else { 0.0 };
         let suggest_h = if suggestions.is_empty() {
@@ -20815,19 +21096,47 @@ impl VaneApp {
         };
         let card_w = (root_rect.width() - 80.0).min(568.0).max(360.0).round();
         let card_h = (top_h + sheet_h).round();
-        let pop_w = card_w;
-        let pop_h = card_h;
-        let pop_x = (root_rect.center().x - pop_w * 0.5).round();
-        let pop_y = (root_rect.min.y + root_rect.height() * 0.16)
-            .max(root_rect.min.y + 40.0)
+        let pop_w = card_w + pad * 2.0;
+        let pop_h = card_h + pad * 2.0;
+        let pop_x = (root_rect.center().x - card_w * 0.5 - pad).round();
+        let pop_y = (root_rect.min.y + root_rect.height() * 0.16 - pad)
+            .max(root_rect.min.y + 30.0)
             .round();
 
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb_with_custom(
-            self.state.theme,
-            self.state.accent,
-            &self.state.custom_accent_hex,
-        );
+        let ppp = ctx.pixels_per_point().max(1.0);
+        let cap_origin_px = ((pop_x * ppp).round() as i32, (pop_y * ppp).round() as i32);
+        let cap_max_h_px = ((top_h + gap_h + 310.0 + pad * 2.0) * ppp).round() as i32;
+        let cap_w_px = (pop_w * ppp).round() as i32;
+        let need_qs_cap = self.quick_search_backdrop.as_ref().is_none_or(|b| {
+            b.style != self.state.window_surface_style
+                || b.material != self.state.button_material_style
+                || b.dark != dark
+                || (b.origin_px.0 - cap_origin_px.0).abs() > 2
+                || (b.origin_px.1 - cap_origin_px.1).abs() > 2
+                || (b.size_px.0 - cap_w_px).abs() > 2
+        });
+        if need_qs_cap {
+            self.quick_search_backdrop = capture_popup_backdrop_cache(
+                ctx,
+                "vane_quick_search_bd",
+                cap_origin_px,
+                (cap_w_px, cap_max_h_px),
+                self.state.window_surface_style,
+                self.state.button_material_style,
+                dark,
+                p,
+            );
+        }
+        if self.acrylic_noise_tex.is_none() {
+            let tile = glass_fx::build_acrylic_noise_tile();
+            self.acrylic_noise_tex = Some(ctx.load_texture(
+                "vane_acrylic_noise_64",
+                tile,
+                egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
+            ));
+        }
+
         let in_grace = self
             .quick_search_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(160));
@@ -20850,20 +21159,17 @@ impl VaneApp {
             true,
         );
 
+        let qs_bd_clone = self.quick_search_backdrop.clone();
+        let qs_bd_ref = qs_bd_clone.as_ref();
+        let noise_id = self.acrylic_noise_tex.as_ref().map(|t| t.id());
+        let style_now = self.state.window_surface_style;
+
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
-            let ppp = pop_ctx.pixels_per_point().max(1.0);
-            let _ = border_rgb;
-            configure_capsule_popup_region(
-                frame,
-                "Vane Quick Search",
-                dark,
-                (pop_w * ppp).round() as i32,
-                (pop_h * ppp).round() as i32,
-                (top_h * ppp).round() as i32,
-                (gap_h * ppp).round() as i32,
-                if sheet_h > 0.0 { ((pop_h - top_h - gap_h).max(0.0) * ppp).round() as i32 } else { 0 },
-                (16.0 * ppp).round() as i32,
-            );
+            let pop_ppp = pop_ctx.pixels_per_point().max(1.0);
+            configure_borderless_seamless_popup(frame, "Vane Quick Search", dark);
+            let live_origin = query_window_screen_rect(frame, "Vane Quick Search")
+                .map(|(x, y, _, _)| (x, y))
+                .unwrap_or(cap_origin_px);
             let (esc, enter, tab_key, down, up, mod_new_tab, shift_del, focused) = pop_ctx.input(|i| {
                 (
                     i.key_pressed(egui::Key::Escape),
@@ -20915,19 +21221,32 @@ impl VaneApp {
             }
 
             egui::CentralPanel::default()
-                .frame(egui::Frame::new().fill(p.frame_bg))
+                .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
                 .show(pop_ctx, |ui| {
-                    let card_rect = pop_ctx.screen_rect();
+                    let sr = pop_ctx.screen_rect();
+                    let card_rect = sr.shrink(pad);
                     let pill_bar = egui::Rect::from_min_size(card_rect.min, egui::vec2(card_rect.width(), top_h));
-                    theme::paint_material_surface(ui.painter(), pill_bar, top_h * 0.5, p, false, 0.35, false);
-                    ui.painter().rect_stroke(pill_bar, top_h * 0.5, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
-                    if sheet_h > 0.0 {
-                        let sheet_rect = egui::Rect::from_min_max(
+                    let sheet_opt = if sheet_h > 0.0 {
+                        Some(egui::Rect::from_min_max(
                             egui::pos2(card_rect.min.x, card_rect.min.y + top_h + gap_h),
                             card_rect.max,
-                        );
-                        theme::paint_material_surface(ui.painter(), sheet_rect, 16.0, p, false, 0.0, false);
-                    }
+                        ))
+                    } else {
+                        None
+                    };
+                    paint_optical_capsule_sheet(
+                        ui.painter(),
+                        sr,
+                        pill_bar,
+                        sheet_opt,
+                        true,
+                        qs_bd_ref,
+                        noise_id,
+                        live_origin,
+                        pop_ppp,
+                        style_now,
+                        p,
+                    );
                     let row = egui::Rect::from_min_size(
                         egui::pos2(card_rect.min.x + 18.0, card_rect.min.y),
                         egui::vec2((card_rect.width() - 36.0).max(200.0), top_h),

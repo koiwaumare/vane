@@ -310,6 +310,7 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
     );
     let theme_attr = if data.dark_mode { "dark" } else { "light" };
     let mat_attr = match data.button_material_id.as_str() {
+        "windows_mica" => "windows_mica",
         "windows_fluent" => "windows_fluent",
         "opaque_matte" => "opaque_matte",
         "material_you" => "material_you",
@@ -3411,7 +3412,7 @@ button.row:hover {{
   border-radius: 999px !important;
 }}
 
-/* Liquid Glass: optical Fresnel dome sheen + live pointer specular + deep frosted refraction */
+/* Liquid Glass: convex lens Fresnel dome sheen + live pointer specular + deep frosted refraction */
 html[data-material="liquid_glass"] .btn-primary,
 html[data-material="liquid_glass"] .btn-ghost,
 html[data-material="liquid_glass"] .chip,
@@ -3422,22 +3423,60 @@ html[data-material="liquid_glass"] .nt-glance-chip,
 html[data-material="liquid_glass"] .customize-btn,
 html[data-material="liquid_glass"] .vane-go {{
   border-radius: 999px !important;
-  -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.06) !important;
-  backdrop-filter: blur(22px) saturate(195%) brightness(1.06) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), inset 0 -1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.22) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(195%) brightness(1.08) !important;
+  backdrop-filter: blur(18px) saturate(195%) brightness(1.08) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58), inset 0 -1px 0 rgba(255, 255, 255, 0.16), 0 8px 24px rgba(0, 0, 0, 0.22) !important;
   background-image:
-    radial-gradient(120% 85% at var(--mx, 30%) var(--my, 0%), rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.06) 46%, transparent 74%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(0, 0, 0, 0.08) 100%) !important;
+    radial-gradient(125% 90% at var(--mx, 30%) var(--my, 0%), rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.08) 46%, transparent 74%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(0, 0, 0, 0.09) 100%) !important;
 }}
 html[data-material="liquid_glass"] .group,
 html[data-material="liquid_glass"] .privacy-card,
 html[data-material="liquid_glass"] .cap-card {{
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 12px 32px rgba(0, 0, 0, 0.22) !important;
-  -webkit-backdrop-filter: blur(24px) saturate(185%) !important;
-  backdrop-filter: blur(24px) saturate(185%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 14px 36px rgba(0, 0, 0, 0.24) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(1.05) !important;
+  backdrop-filter: blur(22px) saturate(190%) brightness(1.05) !important;
+}}
+@media (prefers-reduced-motion: no-preference) {{
+  html[data-material="liquid_glass"] .customize-btn,
+  html[data-material="liquid_glass"] .nt-glance-chip {{
+    backdrop-filter: url(#vane-lg-refract) blur(14px) saturate(195%) brightness(1.08) !important;
+  }}
 }}
 
-/* Windows Fluent: crisp 6px bevel on rectangular controls; circular icon buttons keep 999px */
+/* Windows Mica: calm wallpaper-tinted LayerFill cards, crisp 6px rectangular controls, low GPU cost */
+html[data-material="windows_mica"] .btn-primary,
+html[data-material="windows_mica"] .btn-ghost,
+html[data-material="windows_mica"] .chip,
+html[data-material="windows_mica"] .seg-btn,
+html[data-material="windows_mica"] .news-region-btn,
+html[data-material="windows_mica"] .nt-glance-chip {{
+  border-radius: 6px !important;
+}}
+html[data-material="windows_mica"] .btn-primary,
+html[data-material="windows_mica"] .btn-ghost,
+html[data-material="windows_mica"] .chip,
+html[data-material="windows_mica"] .seg-btn,
+html[data-material="windows_mica"] .news-ctrl-btn,
+html[data-material="windows_mica"] .news-region-btn,
+html[data-material="windows_mica"] .nt-glance-chip,
+html[data-material="windows_mica"] .customize-btn,
+html[data-material="windows_mica"] .vane-go {{
+  background-image: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14), 0 1px 2px rgba(0, 0, 0, 0.12) !important;
+}}
+html[data-material="windows_mica"] .group,
+html[data-material="windows_mica"] .privacy-card,
+html[data-material="windows_mica"] .cap-card {{
+  border-radius: 8px !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 2px 8px rgba(0, 0, 0, 0.10) !important;
+}}
+
+/* Windows Acrylic: frosted translucency + luminosity + subtle 2% micro-noise grain + crisp bevel */
 html[data-material="windows_fluent"] .btn-primary,
 html[data-material="windows_fluent"] .btn-ghost,
 html[data-material="windows_fluent"] .chip,
@@ -3455,10 +3494,21 @@ html[data-material="windows_fluent"] .news-region-btn,
 html[data-material="windows_fluent"] .nt-glance-chip,
 html[data-material="windows_fluent"] .customize-btn,
 html[data-material="windows_fluent"] .vane-go {{
-  background-image: none !important;
-  border-top-color: rgba(255, 255, 255, 0.24) !important;
-  border-bottom-color: rgba(0, 0, 0, 0.32) !important;
-  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18) !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.10) 0%, rgba(255, 255, 255, 0.02) 100%) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(145%) !important;
+  backdrop-filter: blur(26px) saturate(145%) !important;
+  border-top-color: rgba(255, 255, 255, 0.26) !important;
+  border-bottom-color: rgba(0, 0, 0, 0.34) !important;
+  box-shadow: 0 2px 6px rgba(0, 0, 0, 0.18) !important;
+}}
+html[data-material="windows_fluent"] .group,
+html[data-material="windows_fluent"] .privacy-card,
+html[data-material="windows_fluent"] .cap-card {{
+  border-radius: 8px !important;
+  -webkit-backdrop-filter: blur(30px) saturate(140%) !important;
+  backdrop-filter: blur(30px) saturate(140%) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='64' height='64' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E") !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 24px rgba(0, 0, 0, 0.18) !important;
 }}
 
 /* Opaque Matte: flat hairline on rectangular controls; circular icon buttons keep 999px */
@@ -3518,6 +3568,14 @@ html[data-material="material_you"] .nt-glance-chip {{
 </style>
 </head>
 <body>
+<svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none;overflow:hidden">
+  <defs>
+    <filter id="vane-lg-refract" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
+      <feTurbulence type="fractalNoise" baseFrequency="0.015" numOctaves="2" seed="7" result="noise"/>
+      <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    </filter>
+  </defs>
+</svg>
 {body_html}
 <script>
 (function() {{
@@ -8841,8 +8899,8 @@ mod tests {
                 );
             }
         }
-        // Circular icon controls must stay 999px across ALL 4 material themes
-        for mat in ["liquid_glass", "windows_fluent", "opaque_matte", "material_you"] {
+        // Circular icon controls must stay 999px across ALL 5 material themes
+        for mat in ["liquid_glass", "windows_mica", "windows_fluent", "opaque_matte", "material_you"] {
             let mut d = sample_data();
             d.button_material_id = mat.to_string();
             let (_t, html) = build_internal_page_html("vane://newtab", &d);
@@ -8850,9 +8908,15 @@ mod tests {
                 html.contains(".vane-go,\n.customize-btn,\n.news-ctrl-btn {\n  border-radius: 999px !important;"),
                 "circular controls rule missing for {mat}"
             );
+            assert!(html.contains("vane-lg-refract"), "missing SVG optical filter hook for {mat}");
+            assert!(html.contains("html[data-material=\"windows_mica\"]"), "missing windows_mica rules for {mat}");
             assert!(
                 !html.contains("html[data-material=\"windows_fluent\"] .vane-go {\n  border-radius: 6px"),
                 "windows_fluent must not square .vane-go"
+            );
+            assert!(
+                !html.contains("html[data-material=\"windows_mica\"] .vane-go {\n  border-radius: 6px"),
+                "windows_mica must not square .vane-go"
             );
             assert!(
                 !html.contains("html[data-material=\"opaque_matte\"] .vane-go {\n  border-radius: 8px"),

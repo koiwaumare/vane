@@ -11,6 +11,182 @@ pub struct CapturedFrame {
     pub rgba: Vec<u8>,
 }
 
+/// Captures exact physical screen pixels `(x, y, width, height)` via Win32 GDI `BitBlt`
+/// for real-time optical refraction/blur backdrops behind floating glass capsules.
+pub fn capture_screen_rect_physical(
+    x: i32,
+    y: i32,
+    width: i32,
+    height: i32,
+) -> Result<CapturedFrame, String> {
+    #[cfg(windows)]
+    {
+        use core::mem::{size_of, zeroed};
+        use windows_sys::Win32::Graphics::Gdi::{
+            BitBlt, CreateCompatibleBitmap, CreateCompatibleDC, DeleteDC, DeleteObject, GetDC,
+            GetDIBits, ReleaseDC, SelectObject, BITMAPINFO, BITMAPINFOHEADER, BI_RGB,
+            DIB_RGB_COLORS, SRCCOPY,
+        };
+
+        let w = width.max(1);
+        let h = height.max(1);
+        unsafe {
+            let screen_dc = GetDC(core::ptr::null_mut());
+            if screen_dc.is_null() {
+                return Err("GetDC failed".to_string());
+            }
+            let mem_dc = CreateCompatibleDC(screen_dc);
+            if mem_dc.is_null() {
+                ReleaseDC(core::ptr::null_mut(), screen_dc);
+                return Err("CreateCompatibleDC failed".to_string());
+            }
+            let bmp = CreateCompatibleBitmap(screen_dc, w, h);
+            if bmp.is_null() {
+                DeleteDC(mem_dc);
+                ReleaseDC(core::ptr::null_mut(), screen_dc);
+                return Err("CreateCompatibleBitmap failed".to_string());
+            }
+            let old = SelectObject(mem_dc, bmp);
+            let blt_ok = BitBlt(mem_dc, 0, 0, w, h, screen_dc, x, y, SRCCOPY);
+
+            let mut bi: BITMAPINFO = zeroed();
+            bi.bmiHeader.biSize = size_of::<BITMAPINFOHEADER>() as u32;
+            bi.bmiHeader.biWidth = w;
+            bi.bmiHeader.biHeight = -h;
+            bi.bmiHeader.biPlanes = 1;
+            bi.bmiHeader.biBitCount = 32;
+            bi.bmiHeader.biCompression = BI_RGB;
+
+            let mut bgra = vec![0u8; (w as usize) * (h as usize) * 4];
+            let got = if blt_ok != 0 {
+                GetDIBits(
+                    mem_dc,
+                    bmp,
+                    0,
+                    h as u32,
+                    bgra.as_mut_ptr() as *mut core::ffi::c_void,
+                    &mut bi,
+                    DIB_RGB_COLORS,
+                )
+            } else {
+                0
+            };
+
+            SelectObject(mem_dc, old);
+            DeleteObject(bmp);
+            DeleteDC(mem_dc);
+            ReleaseDC(core::ptr::null_mut(), screen_dc);
+
+            if got == 0 {
+                return Err("Screen capture failed".to_string());
+            }
+
+            let mut rgba = Vec::with_capacity(bgra.len());
+            for chunk in bgra.chunks_exact(4) {
+                rgba.push(chunk[2]);
+                rgba.push(chunk[1]);
+                rgba.push(chunk[0]);
+                rgba.push(255);
+            }
+            Ok(CapturedFrame {
+                width: w as u32,
+                height: h as u32,
+                rgba,
+            })
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (x, y, width, height);
+        Err("Screen backdrop capture is supported on Windows".to_string())
+    }
+}
+
+/// Queries the exact physical screen rectangle `(left, top, width, height)` of a child popup
+/// window belonging to `parent`'s PID so backdrop UVs align pixel-perfectly at any DPI.
+pub fn query_window_screen_rect<W: HasWindowHandle>(
+    parent: &W,
+    title: &str,
+) -> Option<(i32, i32, i32, i32)> {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, FindWindowW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+        };
+
+        #[repr(C)]
+        struct EnumCtx<'a> {
+            target_pid: u32,
+            target_title: &'a [u16],
+            found: HWND,
+        }
+
+        unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam as *mut EnumCtx<'_>);
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != ctx.target_pid {
+                return 1;
+            }
+            let mut buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 && &buf[..len as usize] == ctx.target_title {
+                ctx.found = hwnd;
+                return 0;
+            }
+            1
+        }
+
+        let mut target_pid: u32 = 0;
+        if let Ok(wh) = parent.window_handle() {
+            if let raw_window_handle::RawWindowHandle::Win32(h) = wh.as_raw() {
+                let phwnd = h.hwnd.get() as HWND;
+                if !phwnd.is_null() {
+                    unsafe { GetWindowThreadProcessId(phwnd, &mut target_pid); }
+                }
+            }
+        }
+        if target_pid == 0 {
+            return None;
+        }
+
+        let mut hwnd: HWND = core::ptr::null_mut();
+        let title_w_null: Vec<u16> = title.encode_utf16().chain(core::iter::once(0)).collect();
+        let fast = unsafe { FindWindowW(core::ptr::null(), title_w_null.as_ptr()) };
+        if !fast.is_null() {
+            let mut fp: u32 = 0;
+            unsafe { GetWindowThreadProcessId(fast, &mut fp); }
+            if fp == target_pid {
+                hwnd = fast;
+            }
+        }
+        if hwnd.is_null() {
+            let title_utf16: Vec<u16> = title.encode_utf16().collect();
+            let mut ectx = EnumCtx {
+                target_pid,
+                target_title: &title_utf16,
+                found: core::ptr::null_mut(),
+            };
+            unsafe { EnumWindows(Some(enum_cb), &mut ectx as *mut EnumCtx<'_> as LPARAM); }
+            hwnd = ectx.found;
+        }
+        if hwnd.is_null() {
+            return None;
+        }
+        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+        if unsafe { GetWindowRect(hwnd, &mut rc) } == 0 {
+            return None;
+        }
+        Some((rc.left, rc.top, (rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1)))
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (parent, title);
+        None
+    }
+}
+
 /// Captures a client-space rectangle of the parent browser window (including child
 /// Chromium viewport pixels) via Win32 GDI BitBlt.
 pub fn capture_window_rect<W: HasWindowHandle>(

@@ -980,14 +980,16 @@ pub struct DownloadEntry {
 pub enum ButtonMaterialStyle {
     #[default]
     LiquidGlass,
+    WindowsMica,
     WindowsFluent,
     OpaqueMatte,
     MaterialYou,
 }
 
 impl ButtonMaterialStyle {
-    pub const ALL: [ButtonMaterialStyle; 4] = [
+    pub const ALL: [ButtonMaterialStyle; 5] = [
         ButtonMaterialStyle::LiquidGlass,
+        ButtonMaterialStyle::WindowsMica,
         ButtonMaterialStyle::WindowsFluent,
         ButtonMaterialStyle::OpaqueMatte,
         ButtonMaterialStyle::MaterialYou,
@@ -996,6 +998,7 @@ impl ButtonMaterialStyle {
     pub fn id(self) -> &'static str {
         match self {
             ButtonMaterialStyle::LiquidGlass => "liquid_glass",
+            ButtonMaterialStyle::WindowsMica => "windows_mica",
             ButtonMaterialStyle::WindowsFluent => "windows_fluent",
             ButtonMaterialStyle::OpaqueMatte => "opaque_matte",
             ButtonMaterialStyle::MaterialYou => "material_you",
@@ -1005,7 +1008,8 @@ impl ButtonMaterialStyle {
     pub fn label(self) -> &'static str {
         match self {
             ButtonMaterialStyle::LiquidGlass => "Liquid Glass",
-            ButtonMaterialStyle::WindowsFluent => "Windows Fluent",
+            ButtonMaterialStyle::WindowsMica => "Windows Mica",
+            ButtonMaterialStyle::WindowsFluent => "Windows Acrylic",
             ButtonMaterialStyle::OpaqueMatte => "Opaque Matte",
             ButtonMaterialStyle::MaterialYou => "Material You",
         }
@@ -1013,17 +1017,21 @@ impl ButtonMaterialStyle {
 
     pub fn description(self) -> &'static str {
         match self {
-            ButtonMaterialStyle::LiquidGlass => "Specular glass bevel, dome sheen, and click-origin press wave.",
-            ButtonMaterialStyle::WindowsFluent => "Crisp Windows translucent elevation with subtle top highlight rim.",
-            ButtonMaterialStyle::OpaqueMatte => "Calm matte Vane surfaces with crisp hairline borders.",
-            ButtonMaterialStyle::MaterialYou => "Soft tonal containers tinted by your active accent.",
+            ButtonMaterialStyle::LiquidGlass => "Convex lens refraction, subtle chromatic rim dispersion, Fresnel specular sheen, and press wave.",
+            ButtonMaterialStyle::WindowsMica => "Calm wallpaper-tinted layered surface with crisp top highlight and subtle elevation.",
+            ButtonMaterialStyle::WindowsFluent => "Frosted translucent glass with luminosity layer, micro-noise grain, and directional bevel.",
+            ButtonMaterialStyle::OpaqueMatte => "Clean flat surfaces with sharp hairline borders and zero translucency overhead.",
+            ButtonMaterialStyle::MaterialYou => "Soft dynamic tonal containers tinted by your active accent.",
         }
     }
 
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "liquid_glass" | "liquid" | "glass" => Some(ButtonMaterialStyle::LiquidGlass),
-            "windows_fluent" | "fluent" | "mica" => Some(ButtonMaterialStyle::WindowsFluent),
+            "windows_mica" | "mica" => Some(ButtonMaterialStyle::WindowsMica),
+            "windows_fluent" | "windows_acrylic" | "acrylic" | "fluent" => {
+                Some(ButtonMaterialStyle::WindowsFluent)
+            }
             "opaque_matte" | "opaque" | "matte" => Some(ButtonMaterialStyle::OpaqueMatte),
             "material_you" | "m3" => Some(ButtonMaterialStyle::MaterialYou),
             _ => None,
@@ -1059,8 +1067,8 @@ pub enum WindowSurfaceStyle {
 impl WindowSurfaceStyle {
     pub const ALL: [WindowSurfaceStyle; 5] = [
         WindowSurfaceStyle::Opaque,
-        WindowSurfaceStyle::Transparent,
         WindowSurfaceStyle::Glass,
+        WindowSurfaceStyle::Transparent,
         WindowSurfaceStyle::LiquidGlass,
         WindowSurfaceStyle::MaterialYou,
     ];
@@ -1068,8 +1076,8 @@ impl WindowSurfaceStyle {
     pub fn label(self) -> &'static str {
         match self {
             WindowSurfaceStyle::Opaque => "Opaque",
-            WindowSurfaceStyle::Transparent => "Transparent",
-            WindowSurfaceStyle::Glass => "Windows Glass",
+            WindowSurfaceStyle::Glass => "Windows Mica",
+            WindowSurfaceStyle::Transparent => "Windows Acrylic",
             WindowSurfaceStyle::LiquidGlass => "Liquid Glass",
             WindowSurfaceStyle::MaterialYou => "Material You",
         }
@@ -1078,8 +1086,8 @@ impl WindowSurfaceStyle {
     pub fn short_label(self) -> &'static str {
         match self {
             WindowSurfaceStyle::Opaque => "Opaque",
-            WindowSurfaceStyle::Transparent => "Translucent",
-            WindowSurfaceStyle::Glass => "Mica Glass",
+            WindowSurfaceStyle::Glass => "Mica",
+            WindowSurfaceStyle::Transparent => "Acrylic",
             WindowSurfaceStyle::LiquidGlass => "Liquid",
             WindowSurfaceStyle::MaterialYou => "Material U",
         }
@@ -1098,10 +1106,14 @@ impl WindowSurfaceStyle {
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "opaque" | "solid" => Some(WindowSurfaceStyle::Opaque),
-            "transparent" | "translucent" => Some(WindowSurfaceStyle::Transparent),
-            "glass" | "mica" | "windows_glass" => Some(WindowSurfaceStyle::Glass),
-            "liquid_glass" | "liquid" | "acrylic" => Some(WindowSurfaceStyle::LiquidGlass),
-            "material_you" | "material_u" | "material" | "m3" => Some(WindowSurfaceStyle::MaterialYou),
+            "transparent" | "acrylic" | "windows_acrylic" | "translucent" => {
+                Some(WindowSurfaceStyle::Transparent)
+            }
+            "glass" | "mica" | "windows_mica" | "windows_glass" => Some(WindowSurfaceStyle::Glass),
+            "liquid_glass" | "liquid" => Some(WindowSurfaceStyle::LiquidGlass),
+            "material_you" | "material_u" | "material" | "m3" => {
+                Some(WindowSurfaceStyle::MaterialYou)
+            }
             _ => None,
         }
     }

@@ -64,8 +64,9 @@ pub use cef_osr::{
     VaneShieldEngine, VeilNetworkConfig,
 };
 pub use capture::{
-    capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,
-    copy_image_file_to_clipboard, crop_captured_to_png_bytes, read_image_dims_from_bytes, save_rgba_as_pdf, save_rgba_as_png,
+    capture_screen_rect_physical, capture_window_rect, copy_image_file_to_clipboard,
+    copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
+    query_window_screen_rect, read_image_dims_from_bytes, save_rgba_as_pdf, save_rgba_as_png,
     vane_captures_dir, CapturedFrame,
 };
 pub use cws::{
@@ -707,6 +708,150 @@ pub fn configure_child_popup_frame<W: HasWindowHandle>(
     #[cfg(not(windows))]
     {
         let _ = (parent, title, dark_mode, border_rgb);
+    }
+}
+
+/// Removes DWM rounding/borders and clears any 1-bit GDI window region on floating
+/// search popups (`Vane Search`, `Vane Quick Search`) so all rounded pill/sheet curves
+/// and drop shadows are rendered with razor-smooth GPU anti-aliasing over a captured backdrop.
+pub fn configure_borderless_seamless_popup<W: HasWindowHandle>(
+    parent: &W,
+    title: &str,
+    dark_mode: bool,
+) {
+    #[cfg(windows)]
+    {
+        use core::ffi::c_void;
+        use core::mem::size_of;
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
+        use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, FindWindowW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+        };
+
+        #[repr(C)]
+        struct EnumCtx<'a> {
+            target_pid: u32,
+            target_title: &'a [u16],
+            found: HWND,
+        }
+
+        unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam as *mut EnumCtx<'_>);
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != ctx.target_pid {
+                return 1;
+            }
+            let mut buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 && &buf[..len as usize] == ctx.target_title {
+                ctx.found = hwnd;
+                return 0;
+            }
+            1
+        }
+
+        static SEAMLESS_CACHE: OnceLock<Mutex<HashMap<String, (isize, bool)>>> = OnceLock::new();
+        let cache = SEAMLESS_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = cache.lock() {
+            if let Some(&(hwnd_raw, d)) = guard.get(title) {
+                let cand = hwnd_raw as HWND;
+                if !cand.is_null() && unsafe { IsWindow(cand) } != 0 {
+                    if d == dark_mode {
+                        return;
+                    }
+                    unsafe {
+                        let dark: i32 = if dark_mode { 1 } else { 0 };
+                        let _ = DwmSetWindowAttribute(
+                            cand,
+                            DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                            &dark as *const i32 as *const c_void,
+                            size_of::<i32>() as u32,
+                        );
+                    }
+                    guard.insert(title.to_string(), (hwnd_raw, dark_mode));
+                    return;
+                }
+                guard.remove(title);
+            }
+        }
+
+        let mut target_pid: u32 = 0;
+        if let Ok(wh) = parent.window_handle() {
+            if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+                let parent_hwnd = handle.hwnd.get() as HWND;
+                if !parent_hwnd.is_null() {
+                    unsafe { GetWindowThreadProcessId(parent_hwnd, &mut target_pid); }
+                }
+            }
+        }
+        if target_pid == 0 {
+            return;
+        }
+        let mut hwnd: HWND = core::ptr::null_mut();
+        let title_w_null: Vec<u16> = title.encode_utf16().chain(core::iter::once(0)).collect();
+        let fast = unsafe { FindWindowW(core::ptr::null(), title_w_null.as_ptr()) };
+        if !fast.is_null() {
+            let mut found_pid: u32 = 0;
+            unsafe { GetWindowThreadProcessId(fast, &mut found_pid); }
+            if found_pid == target_pid {
+                hwnd = fast;
+            }
+        }
+        if hwnd.is_null() {
+            let title_utf16: Vec<u16> = title.encode_utf16().collect();
+            let mut ectx = EnumCtx { target_pid, target_title: &title_utf16, found: core::ptr::null_mut() };
+            unsafe { EnumWindows(Some(enum_cb), &mut ectx as *mut EnumCtx<'_> as LPARAM); }
+            hwnd = ectx.found;
+        }
+        if hwnd.is_null() {
+            return;
+        }
+
+        unsafe {
+            let corner: i32 = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &corner as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+            let no_border: u32 = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR as u32,
+                &no_border as *const u32 as *const c_void,
+                size_of::<u32>() as u32,
+            );
+            let dark: i32 = if dark_mode { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &dark as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+            let no_anim: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                3 /* DWMWA_TRANSITIONS_FORCEDISABLED */,
+                &no_anim as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+            // Explicitly clear any 1-bit GDI pixel clipping region so GPU AA curves render smoothly.
+            let _ = SetWindowRgn(hwnd, core::ptr::null_mut(), 1);
+        }
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(title.to_string(), (hwnd as isize, dark_mode));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (parent, title, dark_mode);
     }
 }
 
@@ -2458,12 +2603,9 @@ pub fn apply_window_surface_style<W: HasWindowHandle>(
                 size_of::<i32>() as u32,
             );
 
-            // Reset layered window alpha unless Transparent mode is explicitly chosen
+            // Never apply whole-window WS_EX_LAYERED alpha fade (keeps text/icons crisp in Windows Acrylic).
             let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if style == WindowSurfaceStyle::Transparent {
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex | (WS_EX_LAYERED as isize));
-                let _ = SetLayeredWindowAttributes(hwnd, 0, 236, LWA_ALPHA);
-            } else if (ex & (WS_EX_LAYERED as isize)) != 0 {
+            if (ex & (WS_EX_LAYERED as isize)) != 0 {
                 let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
                 SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
             }
@@ -2472,7 +2614,8 @@ pub fn apply_window_surface_style<W: HasWindowHandle>(
             let backdrop: i32 = match style {
                 WindowSurfaceStyle::Opaque | WindowSurfaceStyle::MaterialYou => 1,
                 WindowSurfaceStyle::Glass => 2,
-                WindowSurfaceStyle::Transparent | WindowSurfaceStyle::LiquidGlass => 3,
+                WindowSurfaceStyle::Transparent => 3,
+                WindowSurfaceStyle::LiquidGlass => 4,
             };
             let _ = DwmSetWindowAttribute(
                 hwnd,

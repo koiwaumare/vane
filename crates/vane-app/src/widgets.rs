@@ -63,13 +63,15 @@ pub fn vane_segmented(
 ) -> Option<usize> {
     let track_r_val = match p.button_material {
         vane_core::ButtonMaterialStyle::MaterialYou => 999.0_f32,
-        vane_core::ButtonMaterialStyle::WindowsFluent => 6.0_f32,
+        vane_core::ButtonMaterialStyle::WindowsMica
+        | vane_core::ButtonMaterialStyle::WindowsFluent => 6.0_f32,
         vane_core::ButtonMaterialStyle::LiquidGlass => 10.0_f32,
         vane_core::ButtonMaterialStyle::OpaqueMatte => 8.0_f32,
     };
     let thumb_r_val = match p.button_material {
         vane_core::ButtonMaterialStyle::MaterialYou => 999.0_f32,
-        vane_core::ButtonMaterialStyle::WindowsFluent => 4.0_f32,
+        vane_core::ButtonMaterialStyle::WindowsMica
+        | vane_core::ButtonMaterialStyle::WindowsFluent => 4.0_f32,
         vane_core::ButtonMaterialStyle::LiquidGlass => 8.0_f32,
         vane_core::ButtonMaterialStyle::OpaqueMatte => 6.0_f32,
     };
@@ -326,7 +328,8 @@ pub fn vane_field_input(
     let dark = ui.visuals().dark_mode;
     let r = match p.button_material {
         vane_core::ButtonMaterialStyle::MaterialYou => h * 0.5,
-        vane_core::ButtonMaterialStyle::WindowsFluent => 6.0,
+        vane_core::ButtonMaterialStyle::WindowsMica
+        | vane_core::ButtonMaterialStyle::WindowsFluent => 6.0,
         vane_core::ButtonMaterialStyle::LiquidGlass => 10.0,
         vane_core::ButtonMaterialStyle::OpaqueMatte => crate::velements::VRadius::default().md,
     };

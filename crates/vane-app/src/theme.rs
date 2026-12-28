@@ -705,8 +705,39 @@ pub fn paint_window_ambient_backdrop(
             let bot = lerp_color(p.frame_bg, p.accent, if dark { 0.05 } else { 0.03 });
             paint_vertical_gradient_mesh(&cp, rect, top, p.frame_bg, bot);
         }
-        WindowSurfaceStyle::Opaque | WindowSurfaceStyle::Transparent => {}
+        WindowSurfaceStyle::Transparent => {
+            // Authentic Windows Acrylic frosted depth wash + luminosity tint
+            let top = if dark {
+                lerp_color(p.frame_bg, Color32::from_rgb(0x2F, 0x35, 0x42), 0.34)
+            } else {
+                lerp_color(p.frame_bg, Color32::WHITE, 0.56)
+            };
+            let bot = if dark {
+                lerp_color(p.frame_bg, Color32::from_rgb(0x16, 0x1A, 0x22), 0.38)
+            } else {
+                lerp_color(p.frame_bg, Color32::from_rgb(0xE6, 0xEC, 0xF5), 0.32)
+            };
+            paint_vertical_gradient_mesh(&cp, rect, top, p.frame_bg, bot);
+            cp.line_segment(
+                [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 150 })),
+            );
+        }
+        WindowSurfaceStyle::Opaque => {}
     }
+}
+
+/// Optional subtle tiled physical noise pass for Windows Acrylic surfaces.
+pub fn paint_acrylic_noise_overlay(
+    painter: &egui::Painter,
+    rect: Rect,
+    noise_tex: egui::TextureId,
+) {
+    let uv = Rect::from_min_max(
+        egui::pos2(0.0, 0.0),
+        egui::pos2((rect.width() / 64.0).max(0.1), (rect.height() / 64.0).max(0.1)),
+    );
+    painter.image(noise_tex, rect, uv, Color32::from_rgba_unmultiplied(255, 255, 255, 200));
 }
 
 /// System-wide button & floating capsule material shader driven by `p.button_material`.
@@ -729,7 +760,7 @@ pub fn paint_material_surface(
     let max_r = rect.height() * 0.5;
     let is_capsule = radius >= max_r - 0.5 || radius >= 18.0;
     let r = match p.button_material {
-        ButtonMaterialStyle::WindowsFluent => {
+        ButtonMaterialStyle::WindowsMica | ButtonMaterialStyle::WindowsFluent => {
             if is_capsule { max_r } else { 6.0_f32.min(max_r) }
         }
         ButtonMaterialStyle::OpaqueMatte => {
@@ -862,23 +893,49 @@ pub fn paint_material_surface(
             };
             painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
         }
-        ButtonMaterialStyle::WindowsFluent => {
-            // Crisp WinUI elevation: flat neutral fill, sharp directional top/bottom bevel, zero dome sheen
+        ButtonMaterialStyle::WindowsMica => {
+            // Microsoft Learn Mica LayerFill control: calm wallpaper-tinted neutral surface, crisp subtle top rim
             let body = if primary {
-                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.11);
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.10);
+                if pressed { lerp_color(b, Color32::BLACK, 0.09) } else { b }
+            } else {
+                let base = if dark {
+                    lerp_color(p.surface, Color32::from_rgb(0x2D, 0x31, 0x3B), 0.50)
+                } else {
+                    lerp_color(p.canvas, Color32::from_rgb(0xF6, 0xF8, 0xFB), 0.55)
+                };
+                let hov = lerp_color(base, p.surface_hover, ht);
+                if pressed { lerp_color(hov, p.frame_bg, 0.18) } else { hov }
+            };
+            painter.rect_filled(rect, r, body);
+            let rim = if primary {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+            } else {
+                lerp_color(p.hairline, p.border, 0.6 + ht * 0.4)
+            };
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h * 0.6, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h * 0.6, rect.min.y + 1.0)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 32 } else { 195 })),
+            );
+        }
+        ButtonMaterialStyle::WindowsFluent => {
+            // Authentic Windows Acrylic control: frosted luminosity fill, crisp directional bevel
+            let body = if primary {
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.13);
                 if pressed { lerp_color(b, Color32::BLACK, 0.10) } else { b }
             } else {
                 let base = if dark {
-                    Color32::from_rgb(0x2B, 0x2F, 0x38)
+                    Color32::from_rgb(0x2D, 0x32, 0x3E)
                 } else {
-                    Color32::from_rgb(0xFB, 0xFB, 0xFD)
+                    Color32::from_rgb(0xFC, 0xFC, 0xFE)
                 };
                 let hov = lerp_color(base, p.surface_hover, ht);
                 if pressed { lerp_color(hov, p.canvas, 0.16) } else { hov }
             };
             painter.rect_filled(rect, r, body);
             let rim = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 58)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 64)
             } else {
                 lerp_color(p.border, p.accent.gamma_multiply(0.60), ht * 0.65)
             };
@@ -888,7 +945,7 @@ pub fn paint_material_surface(
                 [egui::pos2(rect.min.x + inset_h * 0.7, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h * 0.7, rect.min.y + 1.0)],
                 Stroke::new(
                     1.0_f32,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 52 } else { 220 }),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 58 } else { 228 }),
                 ),
             );
             // Deeper bottom elevation bevel
@@ -896,7 +953,7 @@ pub fn paint_material_surface(
                 [egui::pos2(rect.min.x + inset_h * 0.7, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h * 0.7, rect.max.y - 1.0)],
                 Stroke::new(
                     1.2_f32,
-                    Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 90 } else { 45 }),
+                    Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 96 } else { 48 }),
                 ),
             );
         }
@@ -961,7 +1018,7 @@ pub fn paint_material_card(
     let dark = p.is_dark();
     let base_fill = if elevated { p.surface_elevated } else { p.surface };
     let r = match p.button_material {
-        ButtonMaterialStyle::WindowsFluent => radius.min(8.0),
+        ButtonMaterialStyle::WindowsMica | ButtonMaterialStyle::WindowsFluent => radius.min(8.0),
         ButtonMaterialStyle::MaterialYou => radius.max(14.0),
         ButtonMaterialStyle::OpaqueMatte => radius.min(12.0),
         ButtonMaterialStyle::LiquidGlass => radius.max(12.0),
@@ -993,6 +1050,19 @@ pub fn paint_material_card(
             painter.line_segment(
                 [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
                 Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 90 } else { 220 })),
+            );
+        }
+        ButtonMaterialStyle::WindowsMica => {
+            let fill = if dark {
+                lerp_color(base_fill, Color32::from_rgb(0x28, 0x2C, 0x35), 0.35)
+            } else {
+                lerp_color(base_fill, Color32::from_rgb(0xF8, 0xFA, 0xFD), 0.45)
+            };
+            painter.rect_filled(rect, r, fill);
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 24 } else { 185 })),
             );
         }
         ButtonMaterialStyle::WindowsFluent => {
