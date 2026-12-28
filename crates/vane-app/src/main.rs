@@ -375,6 +375,8 @@ struct VaneApp {
     capture_format: u8,
     capture_auto_copy: bool,
     pending_capture_run: Option<(u64, u8, u8, Instant)>,
+    material_preview_chip_on: bool,
+    material_preview_last: String,
     capture_region_tex: Option<egui::TextureHandle>,
     capture_region_frame: Option<CapturedFrame>,
     capture_region_drag_start: Option<egui::Pos2>,
@@ -992,6 +994,8 @@ impl VaneApp {
             capture_format: 0,
             capture_auto_copy: true,
             pending_capture_run: None,
+            material_preview_chip_on: true,
+            material_preview_last: String::new(),
             capture_region_tex: None,
             capture_region_frame: None,
             capture_region_drag_start: None,
@@ -6709,8 +6713,9 @@ impl eframe::App for VaneApp {
 
         // Unified seamless left sidebar with invisible right-edge resize strip (zero panel seam)
         let margin_bottom: i8 = if is_maximized { 4 } else { 8 };
-        ctx.layer_painter(egui::LayerId::background())
-            .rect_filled(screen, 0.0, p.frame_bg);
+        let bg_painter = ctx.layer_painter(egui::LayerId::background());
+        bg_painter.rect_filled(screen, 0.0, p.frame_bg);
+        theme::paint_window_ambient_backdrop(&bg_painter, screen, p, self.state.window_surface_style);
         if sidebar_visible {
             let active_w = self.state.sidebar_width.clamp(220.0, 360.0);
             egui::SidePanel::left("vane_sidebar")
@@ -6719,7 +6724,7 @@ impl eframe::App for VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(p.frame_bg)
+                        .fill(egui::Color32::TRANSPARENT)
                         .stroke(egui::Stroke::NONE)
                         .inner_margin(egui::Margin {
                             left: 11,
@@ -6781,7 +6786,7 @@ impl eframe::App for VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(p.frame_bg)
+                        .fill(egui::Color32::TRANSPARENT)
                         .stroke(egui::Stroke::NONE)
                         .inner_margin(egui::Margin {
                             left: 5,
@@ -11803,8 +11808,8 @@ impl VaneApp {
                         ui.painter().rect_stroke(capsule_r, bar_h * 0.5, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
                     }
                     let top_row = egui::Rect::from_min_size(
-                        egui::pos2(pill_rect.min.x + 12.0, pill_rect.min.y),
-                        egui::vec2((pill_rect.width() - 24.0).max(160.0), bar_h),
+                        egui::pos2(pill_rect.min.x + 16.0, pill_rect.min.y),
+                        egui::vec2((pill_rect.width() - 32.0).max(160.0), bar_h),
                     );
                     let builder = egui::UiBuilder::new().max_rect(top_row);
                     ui.scope_builder(builder, |ui| {
@@ -14330,17 +14335,13 @@ impl VaneApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sf_bg).inner_margin(egui::Margin::ZERO))
                 .show(win_ctx, |ui| {
-                    // Subtle Concept C ambient radial tint so frosted cards lift gently
+                    // Unified GPU-shaded ambient light backdrop responding live to Window Surface style
                     let bg_r = ui.max_rect();
-                    ui.painter().circle_filled(
-                        egui::pos2(bg_r.min.x + 110.0, bg_r.min.y + 80.0),
-                        240.0,
-                        p.accent.gamma_multiply(if dark { 0.06 } else { 0.05 }),
-                    );
-                    ui.painter().circle_filled(
-                        egui::pos2(bg_r.max.x - 100.0, bg_r.max.y - 70.0),
-                        260.0,
-                        egui::Color32::from_rgb(0x3B, 0x82, 0xF6).gamma_multiply(if dark { 0.06 } else { 0.05 }),
+                    theme::paint_window_ambient_backdrop(
+                        ui.painter(),
+                        bg_r,
+                        p,
+                        self.state.window_surface_style,
                     );
 
                     let show_sec = |sec: SettingsSection, keywords: &str| -> bool {
@@ -14718,6 +14719,7 @@ impl VaneApp {
                                             };
                                             if clicked {
                                                 self.state.button_material_style = bm;
+                                                self.material_preview_last = format!("Selected {} material", bm.label());
                                                 ctx.request_repaint();
                                                 win_ctx.request_repaint();
                                                 self.refresh_open_internal_tabs();
@@ -14726,14 +14728,60 @@ impl VaneApp {
                                             }
                                         }
                                     });
-                                    ui.add_space(10.0);
+                                    ui.add_space(12.0);
+                                    // Interactive Optical Material Preview Stage (shows rim lighting, refraction & press wave)
                                     let preview_p = p.with_button_material(self.state.button_material_style);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(8.0, 6.0);
-                                        let _ = widgets::vane_primary_button(ui, win_ctx, "Primary", preview_p);
-                                        let _ = widgets::vane_button(ui, win_ctx, "Secondary", preview_p);
-                                        let _ = widgets::vane_accent_pill_button(ui, win_ctx, "Glass Pill", false, preview_p);
-                                        let _ = widgets::vane_chip_button(ui, win_ctx, "Chip", true, preview_p);
+                                    let stage_h = 84.0_f32;
+                                    let (stage_r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_h), egui::Sense::hover());
+                                    theme::paint_window_ambient_backdrop(
+                                        ui.painter(),
+                                        stage_r,
+                                        preview_p,
+                                        match self.state.button_material_style {
+                                            ButtonMaterialStyle::LiquidGlass => WindowSurfaceStyle::LiquidGlass,
+                                            ButtonMaterialStyle::WindowsFluent => WindowSurfaceStyle::Glass,
+                                            ButtonMaterialStyle::MaterialYou => WindowSurfaceStyle::MaterialYou,
+                                            ButtonMaterialStyle::OpaqueMatte => WindowSurfaceStyle::Opaque,
+                                        },
+                                    );
+                                    ui.painter().rect_stroke(stage_r, 12.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+                                    let stage_in = stage_r.shrink2(egui::vec2(14.0, 10.0));
+                                    ui.scope_builder(egui::UiBuilder::new().max_rect(stage_in), |ui| {
+                                        ui.vertical(|ui| {
+                                            ui.spacing_mut().item_spacing.y = 8.0;
+                                            ui.horizontal(|ui| {
+                                                ui.label(egui::RichText::new("Interactive Preview").size(11.5).strong().color(p.ink));
+                                                let hint_txt = if self.material_preview_last.is_empty() {
+                                                    "Click any control to test rim light & press wave"
+                                                } else {
+                                                    self.material_preview_last.as_str()
+                                                };
+                                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                    ui.label(egui::RichText::new(hint_txt).size(11.0).color(p.ink_muted));
+                                                });
+                                            });
+                                            ui.horizontal_wrapped(|ui| {
+                                                ui.spacing_mut().item_spacing = egui::vec2(10.0, 6.0);
+                                                if widgets::vane_primary_button(ui, win_ctx, "Primary", preview_p).clicked() {
+                                                    self.material_preview_last = format!("Pressed Primary · {}", self.state.button_material_style.label());
+                                                }
+                                                if widgets::vane_button(ui, win_ctx, "Secondary", preview_p).clicked() {
+                                                    self.material_preview_last = format!("Pressed Secondary · {}", self.state.button_material_style.label());
+                                                }
+                                                if widgets::vane_accent_pill_button(ui, win_ctx, "Glass Pill", false, preview_p).clicked() {
+                                                    self.material_preview_last = format!("Pressed Glass Pill · {}", self.state.button_material_style.label());
+                                                }
+                                                let chip_lbl = if self.material_preview_chip_on { "Chip: On" } else { "Chip: Off" };
+                                                if widgets::vane_chip_button(ui, win_ctx, chip_lbl, self.material_preview_chip_on, preview_p).clicked() {
+                                                    self.material_preview_chip_on = !self.material_preview_chip_on;
+                                                    self.material_preview_last = format!(
+                                                        "Toggled Chip {} · {}",
+                                                        if self.material_preview_chip_on { "On" } else { "Off" },
+                                                        self.state.button_material_style.label()
+                                                    );
+                                                }
+                                            });
+                                        });
                                     });
                                 });
                                 card(ui, &mut |ui| {
@@ -17531,9 +17579,9 @@ impl VaneApp {
                             let alpha = if age > FADE_START {
                                 ((SHOW_SECS - age) / (SHOW_SECS - FADE_START)).clamp(0.0, 1.0)
                             } else {
-                                (age / 0.14).clamp(0.0, 1.0)
+                                (age / 0.10).clamp(0.0, 1.0)
                             };
-                            let slide_y = (1.0 - (age / 0.18).clamp(0.0, 1.0)) * -10.0;
+                            let slide_y = (1.0 - (age / 0.14).clamp(0.0, 1.0)) * -8.0;
                             let content_rect = ui.max_rect();
                             let max_toast_w = (content_rect.width() - 48.0).clamp(240.0, 440.0);
                             let font = egui::FontId::proportional(ts.label);
@@ -17551,18 +17599,18 @@ impl VaneApp {
                             );
                             let trect = egui::Rect::from_min_size(anchor, egui::vec2(tw, th));
                             let layer = egui::LayerId::new(
-                                egui::Order::Foreground,
+                                egui::Order::Tooltip,
                                 egui::Id::new("settings_feedback_toast"),
                             );
                             let painter = win_ctx.layer_painter(layer);
                             let bg = if dark {
-                                p.surface_elevated
+                                egui::Color32::from_rgb(0x23, 0x27, 0x30)
                             } else {
                                 p.canvas
                             }
                             .gamma_multiply(alpha);
-                            let border = p.border.gamma_multiply(alpha);
-                            let shadow = egui::Color32::from_black_alpha((if dark { 76.0 } else { 24.0 } * alpha) as u8);
+                            let border = theme::lerp_color(p.border, p.accent, 0.35).gamma_multiply(alpha);
+                            let shadow = egui::Color32::from_black_alpha((if dark { 112.0 } else { 38.0 } * alpha) as u8);
                             painter.rect_filled(trect.translate(egui::vec2(0.0, 4.0)), 12.0, shadow);
                             painter.rect_filled(trect, 12.0, bg);
                             painter.rect_stroke(trect, 12.0, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
@@ -20316,8 +20364,8 @@ impl VaneApp {
                         theme::paint_material_surface(ui.painter(), sheet_rect, 16.0, p, false, 0.0, false);
                     }
                     let row = egui::Rect::from_min_size(
-                        egui::pos2(card_rect.min.x + 14.0, card_rect.min.y),
-                        egui::vec2((card_rect.width() - 28.0).max(200.0), top_h),
+                        egui::pos2(card_rect.min.x + 18.0, card_rect.min.y),
+                        egui::vec2((card_rect.width() - 36.0).max(200.0), top_h),
                     );
                     let b = egui::UiBuilder::new().max_rect(row);
                     ui.scope_builder(b, |ui| {
@@ -20376,9 +20424,9 @@ impl VaneApp {
                             } else {
                                 format!("Search {} or enter URL...", self.state.search_engine.label())
                             };
-                            let text_w = (ui.available_width()
-                                - if self.quick_search_query.is_empty() { 58.0 } else { 80.0 })
-                                .max(100.0);
+                            let right_reserve = 8.0 + 22.0 + 8.0 + 36.0
+                                + if self.quick_search_query.is_empty() { 0.0 } else { 8.0 + 20.0 };
+                            let text_w = (ui.available_width() - right_reserve).max(90.0);
                             let resp = ui.add_sized(
                                 [text_w, 24.0],
                                 egui::TextEdit::singleline(&mut self.quick_search_query)
@@ -20440,7 +20488,7 @@ impl VaneApp {
                             }
 
                             let (esc_r, esc_resp) = ui.allocate_exact_size(
-                                egui::vec2(32.0, 20.0),
+                                egui::vec2(34.0, 22.0),
                                 egui::Sense::click(),
                             );
                             if esc_resp.hovered() {
@@ -20448,7 +20496,7 @@ impl VaneApp {
                             }
                             ui.painter().rect_filled(
                                 esc_r,
-                                6.0,
+                                11.0,
                                 if esc_resp.hovered() {
                                     p.surface_hover
                                 } else {
@@ -20457,7 +20505,7 @@ impl VaneApp {
                             );
                             ui.painter().rect_stroke(
                                 esc_r,
-                                6.0,
+                                11.0,
                                 egui::Stroke::new(0.8_f32, p.border),
                                 egui::StrokeKind::Inside,
                             );

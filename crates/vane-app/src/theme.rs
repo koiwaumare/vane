@@ -612,9 +612,106 @@ pub fn paint_elevated_pill(
     paint_elevated_pill_with_stroke(painter, rect, radius, fill, border, 1.0, shadow_alpha);
 }
 
+/// GPU-interpolated vertical 3-stop gradient quad using `egui::Mesh` (zero stepped bands).
+fn paint_vertical_gradient_mesh(
+    painter: &egui::Painter,
+    rect: Rect,
+    top_col: Color32,
+    mid_col: Color32,
+    bot_col: Color32,
+) {
+    if rect.width() <= 0.5 || rect.height() <= 0.5 {
+        return;
+    }
+    let mid_y = rect.center().y;
+    let mut mesh = egui::Mesh::default();
+    let idx = mesh.vertices.len() as u32;
+    mesh.colored_vertex(rect.left_top(), top_col);
+    mesh.colored_vertex(rect.right_top(), top_col);
+    mesh.colored_vertex(egui::pos2(rect.left(), mid_y), mid_col);
+    mesh.colored_vertex(egui::pos2(rect.right(), mid_y), mid_col);
+    mesh.colored_vertex(rect.left_bottom(), bot_col);
+    mesh.colored_vertex(rect.right_bottom(), bot_col);
+    mesh.add_triangle(idx, idx + 1, idx + 2);
+    mesh.add_triangle(idx + 1, idx + 3, idx + 2);
+    mesh.add_triangle(idx + 2, idx + 3, idx + 4);
+    mesh.add_triangle(idx + 3, idx + 5, idx + 4);
+    painter.add(egui::Shape::mesh(mesh));
+}
+
+/// GPU-shaded atmospheric ambient backdrop for Sidebar, Hover Rail, and Settings chrome.
+/// Brings genuine optical depth to `Liquid Glass` and authentic luminance drift to `Windows Glass (Mica)`.
+pub fn paint_window_ambient_backdrop(
+    painter: &egui::Painter,
+    rect: Rect,
+    p: Palette,
+    style: WindowSurfaceStyle,
+) {
+    let dark = p.is_dark();
+    let cp = painter.with_clip_rect(rect);
+    match style {
+        WindowSurfaceStyle::LiquidGlass => {
+            let top = if dark {
+                lerp_color(p.frame_bg, Color32::from_rgb(0x28, 0x35, 0x4E), 0.42)
+            } else {
+                lerp_color(p.frame_bg, Color32::WHITE, 0.55)
+            };
+            let mid = p.frame_bg;
+            let bot = if dark {
+                lerp_color(p.frame_bg, Color32::from_rgb(0x0B, 0x0F, 0x18), 0.55)
+            } else {
+                lerp_color(p.frame_bg, Color32::from_rgb(0xD8, 0xE2, 0xF2), 0.35)
+            };
+            paint_vertical_gradient_mesh(&cp, rect, top, mid, bot);
+            // Soft directional top-left key-light bloom
+            cp.circle_filled(
+                egui::pos2(rect.min.x + rect.width() * 0.18, rect.min.y + 42.0),
+                rect.width().max(240.0) * 0.72,
+                Color32::from_rgba_unmultiplied(180, 215, 255, if dark { 20 } else { 42 }),
+            );
+            // Subtle bottom-right accent caustic counter-light
+            cp.circle_filled(
+                egui::pos2(rect.max.x - rect.width() * 0.12, rect.max.y - 36.0),
+                rect.width().max(220.0) * 0.62,
+                p.accent.gamma_multiply(if dark { 0.085 } else { 0.06 }),
+            );
+            // Crisp top specular edge
+            cp.line_segment(
+                [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 42 } else { 185 })),
+            );
+        }
+        WindowSurfaceStyle::Glass => {
+            // Authentic Windows 11 Mica tonal luminance drift + upper key-light wash
+            let top = if dark {
+                lerp_color(p.frame_bg, Color32::from_rgb(0x2B, 0x31, 0x3E), 0.36)
+            } else {
+                lerp_color(p.frame_bg, Color32::WHITE, 0.42)
+            };
+            let bot = if dark {
+                lerp_color(p.frame_bg, Color32::from_rgb(0x10, 0x13, 0x1A), 0.36)
+            } else {
+                lerp_color(p.frame_bg, Color32::from_rgb(0xE0, 0xE6, 0xEF), 0.28)
+            };
+            paint_vertical_gradient_mesh(&cp, rect, top, p.frame_bg, bot);
+            cp.circle_filled(
+                egui::pos2(rect.center().x, rect.min.y + 20.0),
+                rect.width().max(220.0) * 0.85,
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 12 } else { 32 }),
+            );
+        }
+        WindowSurfaceStyle::MaterialYou => {
+            let top = lerp_color(p.frame_bg, p.accent, if dark { 0.14 } else { 0.08 });
+            let bot = lerp_color(p.frame_bg, p.accent, if dark { 0.05 } else { 0.03 });
+            paint_vertical_gradient_mesh(&cp, rect, top, p.frame_bg, bot);
+        }
+        WindowSurfaceStyle::Opaque | WindowSurfaceStyle::Transparent => {}
+    }
+}
+
 /// System-wide button & floating capsule material shader driven by `p.button_material`.
 /// Renders 4 unmistakably distinct finishes across Light and Dark modes:
-/// - `LiquidGlass`: dual-layer elevation, 3-band feathered dome sheen, top specular lip, bottom caustic rim
+/// - `LiquidGlass`: GPU-interpolated refractive dome mesh, Fresnel key-light sweep, chromatic rim shimmer
 /// - `WindowsFluent`: crisp 6px WinUI elevation with directional top highlight & deeper bottom bevel
 /// - `OpaqueMatte`: quiet matte surface with zero shadow/sheen and sharp hairline border
 /// - `MaterialYou`: softened pill-rounded tonal container tinted by active accent, zero harsh resting stroke
@@ -689,50 +786,66 @@ pub fn paint_material_surface(
             };
             painter.rect_filled(rect, r, body);
 
-            // 3) 3-band feathered upper curved dome gradient (top 48%)
+            // 3) True GPU-interpolated vertical refractive dome mesh (smooth meniscus, zero stepping)
             let cp = painter.with_clip_rect(rect.shrink(0.5));
-            let dome_top_a = if primary {
-                if dark { 76u8 } else { 92u8 }
-            } else if dark {
-                34u8
+            let dome_rect = Rect::from_min_max(
+                egui::pos2(rect.min.x + 1.0, rect.min.y + 1.0),
+                egui::pos2(rect.max.x - 1.0, rect.min.y + rect.height() * 0.56),
+            );
+            let dome_top = if primary {
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 96 } else { 116 })
             } else {
-                148u8
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 52 } else { 168 })
             };
-            let bands = [
-                (0.0_f32, 0.16_f32, 1.0_f32),
-                (0.16_f32, 0.32_f32, 0.52_f32),
-                (0.32_f32, 0.48_f32, 0.18_f32),
-            ];
-            for (y0, y1, factor) in bands {
-                let br = Rect::from_min_max(
-                    egui::pos2(rect.min.x + 1.0, rect.min.y + rect.height() * y0),
-                    egui::pos2(rect.max.x - 1.0, rect.min.y + rect.height() * y1),
-                );
-                let ba = (dome_top_a as f32 * factor).round() as u8;
-                cp.rect_filled(
-                    br,
-                    (r * (1.0 - y0 * 0.45)).max(0.0),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, ba),
-                );
-            }
-
-            // 4) Luminous top specular lip + accent-tinted bottom caustic rim
-            let lip_a = if primary {
-                if dark { 185u8 } else { 220u8 }
-            } else if dark {
-                (165.0 + ht * 55.0).min(245.0) as u8
+            let dome_mid = if primary {
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 42 })
             } else {
-                245u8
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 14 } else { 54 })
+            };
+            paint_vertical_gradient_mesh(&cp, dome_rect, dome_top, dome_mid, Color32::TRANSPARENT);
+
+            // Subtle lower smoked-glass Fresnel depth
+            let bot_rect = Rect::from_min_max(
+                egui::pos2(rect.min.x + 1.0, rect.center().y),
+                egui::pos2(rect.max.x - 1.0, rect.max.y - 1.0),
+            );
+            paint_vertical_gradient_mesh(
+                &cp,
+                bot_rect,
+                Color32::TRANSPARENT,
+                Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 18 } else { 8 }),
+                Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 42 } else { 16 }),
+            );
+
+            // 4) Directional Fresnel top specular lip + subtle chromatic dispersion shoulder shimmer
+            let lip_a = if primary {
+                if dark { 205u8 } else { 235u8 }
+            } else if dark {
+                (175.0 + ht * 55.0).min(248.0) as u8
+            } else {
+                250u8
             };
             painter.line_segment(
                 [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
-                Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, lip_a)),
+                Stroke::new(1.25_f32, Color32::from_rgba_unmultiplied(255, 255, 255, lip_a)),
             );
+            if primary || ht > 0.12 {
+                let da = if primary { if dark { 72u8 } else { 48u8 } } else { (ht * 56.0).round() as u8 };
+                // Cool cyan inner left rim + warm highlight inner right rim (grazing dispersion)
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + 1.5, rect.min.y + inset_h * 0.8), egui::pos2(rect.min.x + 1.5, rect.max.y - inset_h * 0.8)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(125, 211, 252, da)),
+                );
+                painter.line_segment(
+                    [egui::pos2(rect.max.x - 1.5, rect.min.y + inset_h * 0.8), egui::pos2(rect.max.x - 1.5, rect.max.y - inset_h * 0.8)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(253, 224, 71, da / 2 + 8)),
+                );
+            }
             let caustic_col = if primary || ht > 0.15 {
-                let a = if primary { 110u8 } else { (ht * 96.0).round() as u8 };
+                let a = if primary { 126u8 } else { (ht * 108.0).round() as u8 };
                 Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), a)
             } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 115 })
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 38 } else { 130 })
             };
             painter.line_segment(
                 [egui::pos2(rect.min.x + inset_h, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h, rect.max.y - 1.0)],
@@ -944,22 +1057,47 @@ pub fn paint_press_wave(
             return;
         }
         let t = (elapsed / dur).clamp(0.0, 1.0);
-        let ease = 1.0 - (1.0 - t).powf(2.1);
-        let max_r = rect.width().hypot(rect.height()) * 0.78;
-        let cur_r = (max_r * ease).max(4.0);
-        let alpha = ((1.0 - t).powf(1.5) * 92.0).round() as u8;
-        let cp = painter.with_clip_rect(rect.shrink(1.0));
+        // Crest + wake physics from shade-glass-button-press
+        let reach = (origin.x - rect.min.x).max(rect.max.x - origin.x).hypot((origin.y - rect.min.y).max(rect.max.y - origin.y));
+        let band_w = (rect.height() * 0.45).clamp(12.0, 28.0);
+        let travel = (1.0 - (1.0 - t).powf(1.7)) * (reach + band_w);
+        let fade = (1.0 - t).powf(1.45);
+        let crest_a = (fade * 108.0).round() as u8;
+        let wake_r = (travel - band_w * 0.85).max(2.0);
+        let wake_a = (fade * 52.0).round() as u8;
+        let cp = painter.with_clip_rect(rect.shrink(0.8));
+        // Soft wake interior wash
         cp.circle_filled(
             origin,
-            cur_r,
-            Color32::from_rgba_unmultiplied(255, 255, 255, alpha / 3),
+            wake_r,
+            Color32::from_rgba_unmultiplied(255, 255, 255, wake_a / 2),
+        );
+        // Brief spectral RGB fringe along expanding crest
+        cp.circle_stroke(
+            origin,
+            (travel + 1.8).max(3.0),
+            Stroke::new(1.6_f32, Color32::from_rgba_unmultiplied(125, 211, 252, crest_a / 2)),
         );
         cp.circle_stroke(
             origin,
-            cur_r,
-            Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, alpha)),
+            travel.max(3.0),
+            Stroke::new(2.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, crest_a)),
         );
-        let _ = radius;
+        cp.circle_stroke(
+            origin,
+            (travel - 1.8).max(2.0),
+            Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(253, 224, 71, crest_a / 3)),
+        );
+        // Rim-arrival highlight shimmer as wave reaches button edge
+        let rim_a = ((1.0 - (t - 0.55).abs() * 2.4).clamp(0.0, 1.0) * 90.0).round() as u8;
+        if rim_a > 6 {
+            painter.rect_stroke(
+                rect,
+                radius.min(rect.height() * 0.5),
+                Stroke::new(1.4_f32, Color32::from_rgba_unmultiplied(255, 255, 255, rim_a)),
+                egui::StrokeKind::Inside,
+            );
+        }
         ctx.request_repaint_after(std::time::Duration::from_millis(16));
     }
 }

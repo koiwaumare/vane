@@ -2446,10 +2446,13 @@ pub fn apply_window_surface_style<W: HasWindowHandle>(
                 size_of::<i32>() as u32,
             );
 
-            // Specular tinted frame border on Liquid Glass / Material You
+            // Luminous top-lit frame border tuned per surface material
             let b_rgb = match style {
                 WindowSurfaceStyle::LiquidGlass => {
-                    if dark_mode { [120, 165, 235] } else { [205, 224, 250] }
+                    if dark_mode { [138, 184, 248] } else { [214, 232, 255] }
+                }
+                WindowSurfaceStyle::Glass => {
+                    if dark_mode { [96, 108, 128] } else { [218, 226, 238] }
                 }
                 WindowSurfaceStyle::MaterialYou => accent_rgb,
                 _ => {
@@ -3601,14 +3604,22 @@ impl VaneEngine {
         dark_mode: bool,
     ) {
         if self.views.is_empty()
-            || self.last_tab_activity.elapsed() < std::time::Duration::from_millis(850)
+            || self.last_tab_activity.elapsed() < std::time::Duration::from_millis(2400)
             || self
                 .last_spare_warm
-                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(650))
+                .is_some_and(|t| t.elapsed() < std::time::Duration::from_millis(1800))
             || (self.spare_web.is_some() && self.spare_internal.is_some())
         {
             return;
         }
+        // Build spare WebView2 HWNDs strictly offscreen so creation never flashes a black box over active sites.
+        let _ = rect;
+        let offscreen_rect = ContentRect {
+            x: -32000,
+            y: -32000,
+            width: 1,
+            height: 1,
+        };
         if !self.extensions_synced {
             match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
                 Ok((gen_dir, count)) => {
@@ -3632,7 +3643,7 @@ impl VaneEngine {
                 0,
                 "about:blank",
                 parent,
-                rect,
+                offscreen_rect,
                 false,
                 false,
                 use_ext,
@@ -3657,7 +3668,7 @@ impl VaneEngine {
                 0,
                 "about:blank",
                 parent,
-                rect,
+                offscreen_rect,
                 true,
                 false,
                 false,

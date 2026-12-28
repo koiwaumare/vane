@@ -3404,6 +3404,14 @@ button.row:hover {{
 }}
 
 /* --- Unified Button & Control Material Overrides (cascade-final) --- */
+/* Circular icon controls ALWAYS stay circular regardless of material */
+.vane-go,
+.customize-btn,
+.news-ctrl-btn {{
+  border-radius: 999px !important;
+}}
+
+/* Liquid Glass: optical Fresnel dome sheen + live pointer specular + deep frosted refraction */
 html[data-material="liquid_glass"] .btn-primary,
 html[data-material="liquid_glass"] .btn-ghost,
 html[data-material="liquid_glass"] .chip,
@@ -3414,10 +3422,29 @@ html[data-material="liquid_glass"] .nt-glance-chip,
 html[data-material="liquid_glass"] .customize-btn,
 html[data-material="liquid_glass"] .vane-go {{
   border-radius: 999px !important;
-  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
-  backdrop-filter: blur(20px) saturate(185%) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.18) !important;
-  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(255, 255, 255, 0.0) 100%) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(195%) brightness(1.06) !important;
+  backdrop-filter: blur(22px) saturate(195%) brightness(1.06) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.48), inset 0 -1px 0 rgba(255, 255, 255, 0.14), 0 8px 24px rgba(0, 0, 0, 0.22) !important;
+  background-image:
+    radial-gradient(120% 85% at var(--mx, 30%) var(--my, 0%), rgba(255, 255, 255, 0.34), rgba(255, 255, 255, 0.06) 46%, transparent 74%),
+    linear-gradient(180deg, rgba(255, 255, 255, 0.20) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(0, 0, 0, 0.08) 100%) !important;
+}}
+html[data-material="liquid_glass"] .group,
+html[data-material="liquid_glass"] .privacy-card,
+html[data-material="liquid_glass"] .cap-card {{
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24), 0 12px 32px rgba(0, 0, 0, 0.22) !important;
+  -webkit-backdrop-filter: blur(24px) saturate(185%) !important;
+  backdrop-filter: blur(24px) saturate(185%) !important;
+}}
+
+/* Windows Fluent: crisp 6px bevel on rectangular controls; circular icon buttons keep 999px */
+html[data-material="windows_fluent"] .btn-primary,
+html[data-material="windows_fluent"] .btn-ghost,
+html[data-material="windows_fluent"] .chip,
+html[data-material="windows_fluent"] .seg-btn,
+html[data-material="windows_fluent"] .news-region-btn,
+html[data-material="windows_fluent"] .nt-glance-chip {{
+  border-radius: 6px !important;
 }}
 html[data-material="windows_fluent"] .btn-primary,
 html[data-material="windows_fluent"] .btn-ghost,
@@ -3428,11 +3455,20 @@ html[data-material="windows_fluent"] .news-region-btn,
 html[data-material="windows_fluent"] .nt-glance-chip,
 html[data-material="windows_fluent"] .customize-btn,
 html[data-material="windows_fluent"] .vane-go {{
-  border-radius: 6px !important;
   background-image: none !important;
-  border-top-color: rgba(255, 255, 255, 0.22) !important;
-  border-bottom-color: rgba(0, 0, 0, 0.30) !important;
+  border-top-color: rgba(255, 255, 255, 0.24) !important;
+  border-bottom-color: rgba(0, 0, 0, 0.32) !important;
   box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18) !important;
+}}
+
+/* Opaque Matte: flat hairline on rectangular controls; circular icon buttons keep 999px */
+html[data-material="opaque_matte"] .btn-primary,
+html[data-material="opaque_matte"] .btn-ghost,
+html[data-material="opaque_matte"] .chip,
+html[data-material="opaque_matte"] .seg-btn,
+html[data-material="opaque_matte"] .news-region-btn,
+html[data-material="opaque_matte"] .nt-glance-chip {{
+  border-radius: 8px !important;
 }}
 html[data-material="opaque_matte"] .btn-primary,
 html[data-material="opaque_matte"] .btn-ghost,
@@ -3443,12 +3479,13 @@ html[data-material="opaque_matte"] .news-region-btn,
 html[data-material="opaque_matte"] .nt-glance-chip,
 html[data-material="opaque_matte"] .customize-btn,
 html[data-material="opaque_matte"] .vane-go {{
-  border-radius: 8px !important;
   background-image: none !important;
   box-shadow: none !important;
   -webkit-backdrop-filter: none !important;
   backdrop-filter: none !important;
 }}
+
+/* Material You: pill tonal accent fill, zero resting border */
 html[data-material="material_you"] .btn-primary,
 html[data-material="material_you"] .btn-ghost,
 html[data-material="material_you"] .chip,
@@ -3488,6 +3525,18 @@ html[data-material="material_you"] .nt-glance-chip {{
     if (window.ipc && window.ipc.postMessage) {{
       window.ipc.postMessage(msg);
     }}
+  }}
+  // Live pointer-tracking Fresnel specular highlight for Liquid Glass controls
+  if (window.matchMedia && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {{
+    document.addEventListener('pointermove', function(ev) {{
+      if (document.documentElement.getAttribute('data-material') !== 'liquid_glass') return;
+      const el = ev.target && ev.target.closest ? ev.target.closest('.btn-primary, .btn-ghost, .chip, .seg-btn, .news-ctrl-btn, .news-region-btn, .nt-glance-chip, .customize-btn, .vane-go') : null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      el.style.setProperty('--mx', (((ev.clientX - r.left) / r.width) * 100).toFixed(1) + '%');
+      el.style.setProperty('--my', (((ev.clientY - r.top) / r.height) * 100).toFixed(1) + '%');
+    }}, {{ passive: true }});
   }}
   window.vaneCmd = function(cmd) {{
     post("vane_cmd:" + cmd);
@@ -8791,6 +8840,24 @@ mod tests {
                     "{url} contains sub-11px font-size ({pat})"
                 );
             }
+        }
+        // Circular icon controls must stay 999px across ALL 4 material themes
+        for mat in ["liquid_glass", "windows_fluent", "opaque_matte", "material_you"] {
+            let mut d = sample_data();
+            d.button_material_id = mat.to_string();
+            let (_t, html) = build_internal_page_html("vane://newtab", &d);
+            assert!(
+                html.contains(".vane-go,\n.customize-btn,\n.news-ctrl-btn {\n  border-radius: 999px !important;"),
+                "circular controls rule missing for {mat}"
+            );
+            assert!(
+                !html.contains("html[data-material=\"windows_fluent\"] .vane-go {\n  border-radius: 6px"),
+                "windows_fluent must not square .vane-go"
+            );
+            assert!(
+                !html.contains("html[data-material=\"opaque_matte\"] .vane-go {\n  border-radius: 8px"),
+                "opaque_matte must not square .vane-go"
+            );
         }
     }
 }
