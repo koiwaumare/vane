@@ -2,6 +2,10 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.41)
+
+- **System Settings Layout Fix, Hybrid Naming & Vibrant Icons:** Fixed the blank right-pane bug by moving the sticky section header into a dedicated `64px` `TopBottomPanel::top` spanning only the right pane (so content cards never get pushed off-screen). Switched the sidebar to vibrant solid squircle icons only (removing the bottom toggle) and hybrid naming (`General`, `Appearance`, `Vane Vault`, `Vane Shield`, `Vane Acoustics`, `Vane Studio`, `Downloads`, `Performance`, `Extensions`, `System`, `About Vane`) with subtle SDK pills inside the sticky header and soft Concept C ambient canvas depth.
+
 ## Highlights (v1.6.40)
 
 - **System Settings Revamp (macOS Sequoia + Frosted Glass Hybrid):** Moved the Settings search bar inside the top of a full-height frosted left sidebar, added uppercase group headers (`CORE`, `SECURITY`, `WORKSPACE`, `SYSTEM`) over Vane SDK module names, added a sticky right-pane Section Title header (`Open in Tab` + `Close` aligned right), gave scrollable cards proper right-gutter clearance so the scrollbar never touches borders, and added crisp top specular highlights on layered cards.
