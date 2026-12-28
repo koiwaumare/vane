@@ -1422,7 +1422,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     }
   }
   function presetEqFor(mode){
-    if(mode === 'dolby_cinema') return [5.0, 4.2, 2.0, -1.2, -0.4, 1.2, 2.4, 3.2, 3.4, 3.0];
+    if(mode === 'spatial_3d') return [5.0, 4.2, 2.0, -1.2, -0.4, 1.2, 2.4, 3.2, 3.4, 3.0];
     if(mode === 'concert_hall') return [3.8, 3.0, 1.6, 0.4, 0.0, 1.2, 2.2, 3.0, 3.2, 2.8];
     if(mode === 'studio_clarity') return [-2.0, -1.2, -0.8, 0.0, 1.8, 3.6, 4.4, 3.8, 3.0, 2.2];
     if(mode === 'live_stage') return [4.5, 3.5, 1.5, -0.8, 0.8, 2.2, 3.0, 3.4, 3.6, 2.8];
@@ -1515,19 +1515,19 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     chain.flGain.gain.setTargetAtTime(chFL, now, smooth);
     chain.frGain.gain.setTargetAtTime(chFR, now, smooth);
     chain.vocalGain.gain.setTargetAtTime(0.86 * chC, now, smooth);
-    const rearLevel = (mode === 'live_stage' || mode === 'concert_hall') ? 0.36 : (mode === 'dolby_cinema' ? 0.30 : 0.18);
+    const rearLevel = (mode === 'live_stage' || mode === 'concert_hall') ? 0.36 : (mode === 'spatial_3d' ? 0.30 : 0.18);
     chain.slGain.gain.setTargetAtTime(rearLevel * chSL, now, smooth);
     chain.srGain.gain.setTargetAtTime(rearLevel * chSR, now, smooth);
 
     // Sub driver gain (linear dB + warm contour)
-    const subExtra = mode === 'bass_boost' ? 3.5 : mode === 'dolby_cinema' ? 2.0 : mode === 'live_stage' ? 1.2 : 0.0;
+    const subExtra = mode === 'bass_boost' ? 3.5 : mode === 'spatial_3d' ? 2.0 : mode === 'live_stage' ? 1.2 : 0.0;
     const subLin = ((subBass === 0 && subExtra === 0 && mode === 'off') || chSUB === 0) ? 0.0 : Math.pow(10, (subBass + subExtra) / 20.0) * 0.34;
     chain.subGain.gain.setTargetAtTime(subLin, now, smooth);
 
     let dryW = surroundMask !== 63 ? 0.22 : 1.0, stgW = surroundMask !== 63 ? 0.86 : 0.0, wet = 0.0, amb = ambPct / 100.0 * 0.34, mk = 1.02, vocPres = 0.0;
     chain.glueComp.threshold.setTargetAtTime(-10.0, now, smooth);
     chain.limiter.threshold.setTargetAtTime(-1.0, now, smooth);
-    if(mode === 'dolby_cinema'){ dryW = 0.56; stgW = 0.72; wet = 0.20; amb = Math.max(amb, 0.16); mk = 1.12; vocPres = 1.1; }
+    if(mode === 'spatial_3d'){ dryW = 0.56; stgW = 0.72; wet = 0.20; amb = Math.max(amb, 0.16); mk = 1.12; vocPres = 1.1; }
     else if(mode === 'concert_hall'){ dryW = 0.50; stgW = 0.80; wet = 0.24; amb = Math.max(amb, 0.26); mk = 1.15; vocPres = 1.0; }
     else if(mode === 'live_stage'){ dryW = 0.48; stgW = 0.84; wet = 0.26; amb = Math.max(amb, 0.22); mk = 1.16; vocPres = 1.2; }
     else if(mode === 'acoustic_lounge'){ dryW = 0.68; stgW = 0.58; wet = 0.14; amb = Math.max(amb, 0.14); mk = 1.08; vocPres = 1.0; }

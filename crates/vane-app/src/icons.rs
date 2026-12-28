@@ -93,7 +93,7 @@ pub fn paint_vane_logo(painter: &egui::Painter, c: Pos2, size: f32, _p: Palette)
     painter.add(Shape::convex_polygon(compass_fin, cobalt, Stroke::NONE));
 }
 
-/// Arc-style logo-only site emblem for pinned favorites tiles and the new tab page.
+/// Compact logo-only site emblem for pinned favorites tiles and the new tab page.
 #[allow(dead_code)]
 pub fn draw_site_emblem(
     painter: &egui::Painter,
@@ -631,7 +631,7 @@ pub fn draw_more_dots_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
     }
 }
 
-/// Apple-style concentric acoustic soundwave logo for Vane Acoustics / Spatial Audio.
+/// Concentric acoustic soundwave logo for Vane Acoustics / Spatial Audio.
 pub fn draw_acoustics_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32) {
     let s = size / 12.0;
     let st = Stroke::new((1.45_f32 * s).max(1.1), color);
@@ -665,7 +665,7 @@ pub fn draw_audio_mode_icon(
         AudioSpatialMode::Off => {
             painter.line_segment([Pos2::new(c.x - 5.0, c.y), Pos2::new(c.x + 5.0, c.y)], st);
         }
-        AudioSpatialMode::DolbyCinema => {
+        AudioSpatialMode::Spatial3D => {
             painter.circle_stroke(c, 5.2, st);
             painter.add(egui::Shape::closed_line(
                 (0..12)

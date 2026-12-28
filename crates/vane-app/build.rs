@@ -5,6 +5,7 @@ use std::process::Command;
 
 fn main() {
     println!("cargo:rerun-if-changed=build.rs");
+    println!("cargo:rerun-if-changed=../../Cargo.toml");
     if env::var("CARGO_CFG_TARGET_OS").as_deref() != Ok("windows") {
         return;
     }
@@ -33,13 +34,20 @@ fn main() {
 
     let ico_rc_escaped = ico_path.to_string_lossy().replace('\\', "\\\\");
     let manifest_rc_escaped = manifest_path.to_string_lossy().replace('\\', "\\\\");
+    let pkg_ver = env::var("CARGO_PKG_VERSION").unwrap_or_else(|_| "0.0.0".to_string());
+    let mut ver_parts = pkg_ver.split('.').map(|s| s.parse::<u32>().unwrap_or(0));
+    let (v_maj, v_min, v_pat) = (
+        ver_parts.next().unwrap_or(0),
+        ver_parts.next().unwrap_or(0),
+        ver_parts.next().unwrap_or(0),
+    );
     let rc_content = format!(
         r#"1 ICON "{ico_rc_escaped}"
 1 24 "{manifest_rc_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 1,6,45,0
-PRODUCTVERSION 1,6,45,0
+FILEVERSION {v_maj},{v_min},{v_pat},0
+PRODUCTVERSION {v_maj},{v_min},{v_pat},0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -52,12 +60,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Vane\0"
             VALUE "FileDescription", "Vane Browser\0"
-            VALUE "FileVersion", "1.6.45.0\0"
+            VALUE "FileVersion", "{v_maj}.{v_min}.{v_pat}.0\0"
             VALUE "InternalName", "Vane\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Vane\0"
             VALUE "OriginalFilename", "Vane.exe\0"
             VALUE "ProductName", "Vane\0"
-            VALUE "ProductVersion", "1.6.45\0"
+            VALUE "ProductVersion", "{v_maj}.{v_min}.{v_pat}\0"
         END
     END
     BLOCK "VarFileInfo"

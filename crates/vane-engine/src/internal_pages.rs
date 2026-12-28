@@ -828,7 +828,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent .mg-brief-card {{
   line-height: 1.47;
   letter-spacing: -0.01em;
 }}
-/* Clean solid Apple pill search input (no glassmorphism) */
+/* Clean solid Vane pill search input */
 .search-form {{
   width: 100%;
   max-width: 760px;
@@ -871,7 +871,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent .mg-brief-card {{
 .search-input::placeholder {{
   color: var(--nt-muted);
 }}
-.safari-go {{
+.vane-go {{
   width: 36px;
   height: 36px;
   border-radius: 9999px;
@@ -886,19 +886,19 @@ html[data-theme="dark"] .newtab-wrap.card-translucent .mg-brief-card {{
   flex-shrink: 0;
   transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), filter 110ms ease, box-shadow 120ms ease;
 }}
-.safari-go:hover {{
+.vane-go:hover {{
   filter: brightness(1.07);
   box-shadow: inset 0 1px 0 rgba(255,255,255,0.34), 0 6px 16px var(--accent-soft);
 }}
-.safari-go:active {{
+.vane-go:active {{
   transform: scale(0.95);
 }}
-.safari-section {{
+.vane-section {{
   width: 100%;
   margin-top: 32px;
   text-align: left;
 }}
-.safari-section-title {{
+.vane-section-title {{
   font-size: 15px;
   font-weight: 600;
   letter-spacing: -0.018em;
@@ -906,7 +906,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent .mg-brief-card {{
   margin: 0 0 12px;
   padding: 0 2px;
 }}
-/* Crisp solid Apple utility tiles (no blur, no shadow spam) */
+/* Crisp solid Vane utility tiles (no blur, no shadow spam) */
 .fav-grid {{
   display: grid;
   grid-template-columns: repeat(auto-fill, minmax(84px, 1fr));
@@ -1218,7 +1218,7 @@ html[data-theme="dark"] .glass-pill:hover {{
 .glass-pill:active {{
   transform: scale(0.96);
 }}
-/* Apple grouped/inset list for Recently Visited (per ios.md) */
+/* Grouped/inset list for Recently Visited */
 .recent-list {{
   background: var(--nt-tile);
   border: 1px solid var(--nt-line);
@@ -1337,11 +1337,11 @@ html[data-theme="dark"] .glass-pill:hover {{
   margin: 0 auto;
   padding: 40px 28px 64px;
 }}
-body.safari-page {{
+body.vane-page {{
   background: #F5F5F7;
   color: #1D1D1F;
 }}
-html[data-theme="dark"] body.safari-page {{
+html[data-theme="dark"] body.vane-page {{
   background: #1D1D1F;
   color: #F5F5F7;
 }}
@@ -2257,7 +2257,7 @@ html[data-theme="dark"] .news-region-menu {{
   pointer-events: none;
   z-index: 1;
 }}
-.newtab-wrap.has-wp .safari-section-title,
+.newtab-wrap.has-wp .vane-section-title,
 .newtab-wrap.has-wp .fav-label,
 .newtab-wrap.has-wp .wordmark,
 .newtab-wrap.has-wp .quiet-link,
@@ -4353,10 +4353,10 @@ pub fn build_media_insights_html(data: &InternalPageData) -> String {
         format!("{} &middot; {} stories", html_escape(region_label), story_count)
     };
     format!(
-        r#"<section class="safari-section" aria-label="Media Insights">
+        r#"<section class="vane-section" aria-label="Media Insights">
       <div class="news-head-row">
         <div class="news-head-left">
-          <h2 class="safari-section-title news-heading">Media Insights</h2>
+          <h2 class="vane-section-title news-heading">Media Insights</h2>
           <span class="news-sub-meta">{meta_txt}</span>
         </div>
         <div class="news-head-controls">
@@ -4432,7 +4432,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         fav_entries.push(("ThePornDudes".to_string(), "https://theporndudes.com/".to_string()));
     }
     if !fav_entries.is_empty() && (data.show_newtab_pins || data.is_private) {
-        favs_html.push_str(r#"<section class="safari-section" aria-label="Favorites"><h2 class="safari-section-title">Favorites</h2><div class="fav-grid">"#);
+        favs_html.push_str(r#"<section class="vane-section" aria-label="Favorites"><h2 class="vane-section-title">Favorites</h2><div class="fav-grid">"#);
         for (title, url) in &fav_entries {
             let short = html_escape(title);
             favs_html.push_str(&format!(
@@ -4519,8 +4519,8 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             data.shield_ads_blocked, data.shield_trackers_blocked, data.shield_popups_blocked
         );
         format!(
-            r##"<section class="safari-section" aria-label="Privacy Report">
-      <h2 class="safari-section-title">Privacy Report</h2>
+            r##"<section class="vane-section" aria-label="Privacy Report">
+      <h2 class="vane-section-title">Privacy Report</h2>
       <div class="privacy-card">
         <div class="priv-top">
           <div class="privacy-left">
@@ -4563,7 +4563,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
 
     let mut recent_html = String::new();
     if !data.is_private && data.show_newtab_recent && !data.history.is_empty() {
-        recent_html.push_str(r#"<section class="safari-section" aria-label="Recently Visited"><h2 class="safari-section-title">Recently Visited</h2><div class="recent-list">"#);
+        recent_html.push_str(r#"<section class="vane-section" aria-label="Recently Visited"><h2 class="vane-section-title">Recently Visited</h2><div class="recent-list">"#);
         let mut seen = std::collections::HashSet::new();
         let mut count = 0usize;
         for (title, url, _) in &data.history {
@@ -4686,7 +4686,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
           </svg>
         </span>
         <input id="vane-search-input" class="search-input" type="text" placeholder="{placeholder}" aria-label="{placeholder}">
-        <button type="submit" class="safari-go" aria-label="Search">
+        <button type="submit" class="vane-go" aria-label="Search">
           <svg width="16" height="16" viewBox="0 0 24 24" fill="none">
             <path d="M5 12h14m-6-6l6 6-6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/>
           </svg>
@@ -5498,7 +5498,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
     let mut spatial_html = String::from(r#"<div class="controls-row">"#);
     for (lbl, id) in [
         ("Off", "off"),
-        ("Spatial 3D", "dolby_cinema"),
+        ("Spatial 3D", "spatial_3d"),
         ("Studio Clarity", "studio_clarity"),
         ("Bass Boost", "bass_boost"),
     ] {
@@ -5721,7 +5721,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       <div class="sf-row"><div><p class="row-title">Vane AI Assistant</p><p class="row-sub">Hovering AI capsule &amp; Circle-to-Search</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:vane_ai">{}</button></div>
       <div class="sf-row"><div><p class="row-title">Vane Acoustics DSP</p><p class="row-sub">Volume boost, 10-band EQ &amp; 3D soundstage</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:vane_acoustics">{}</button></div>
       <div class="sf-row"><div><p class="row-title">Tab Hover Previews</p><p class="row-sub">Live visual thumbnails when hovering tabs</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:tab_previews">{}</button></div>
-      <div class="sf-row"><div><p class="row-title">Start Page Privacy Dashboard</p><p class="row-sub">Safari-style blocked tracker &amp; uBOL stats card</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:privacy_report">{}</button></div>
+      <div class="sf-row"><div><p class="row-title">Start Page Privacy Dashboard</p><p class="row-sub">Blocked tracker &amp; content-shield stats card</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:privacy_report">{}</button></div>
       <div class="sf-row"><div><p class="row-title">Vane Command (Ctrl+Space)</p><p class="row-sub">Universal search, math, currency &amp; unit conversions</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:universal_search">{}</button></div>
       <div class="sf-row"><div><p class="row-title">Smart Tab Memory</p><p class="row-sub">Keeps recently used &amp; media tabs warm in RAM so switching never reloads</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:smart_memory">{}</button></div>
       <div class="sf-row"><div><p class="row-title">Vane PDF Studio</p><p class="row-sub">Built-in PDF reader, annotator &amp; editor</p></div><button type="button" class="btn-ghost {}" data-cmd="feature_toggle:pdf_studio">{}</button></div>
@@ -8306,7 +8306,7 @@ mod tests {
             ask_download_location: false,
             auto_pip_on_switch: true,
             audio_boost_pct: 150,
-            audio_spatial_mode_id: "dolby_cinema".to_string(),
+            audio_spatial_mode_id: "spatial_3d".to_string(),
             quick_search_show_history: true,
             quick_search_site_default: true,
             adblock_update_status: "Up to date (v2026.1201.0)".to_string(),
@@ -8474,7 +8474,7 @@ mod tests {
     }
 
     #[test]
-    fn internal_pages_meet_mengto_design_invariants() {
+    fn internal_pages_meet_vane_design_invariants() {
         let data = sample_data();
         for url in [
             "vane://newtab",

@@ -1,0 +1,74 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-publish:
+    name: Build & Publish Windows x64 Portable
+    runs-on: windows-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Setup Rust stable
+        uses: dtolnay/rust-toolchain@stable
+
+      - name: Cache Cargo registry & target
+        uses: Swatinem/rust-cache@v2
+
+      - name: Run workspace unit tests
+        run: cargo test --workspace
+
+      - name: Build release binaries
+        run: cargo build --release -p vane-app -p vane-worker
+
+      - name: Package portable release
+        shell: pwsh
+        run: |
+          $tag = "${{ github.ref_name }}"
+          $stage = "release-stage"
+          New-Item -ItemType Directory -Force -Path $stage | Out-Null
+          Copy-Item "target/release/vane-app.exe" "$stage/Vane.exe" -Force
+          if (Test-Path "target/release/vEngineWorker.exe") {
+            Copy-Item "target/release/vEngineWorker.exe" "$stage/vEngineWorker.exe" -Force
+          }
+          if (Test-Path "crates/vane-app/assets/vane.ico") {
+            Copy-Item "crates/vane-app/assets/vane.ico" "$stage/vane.ico" -Force
+          }
+          Copy-Item "LICENSE" "$stage/LICENSE" -Force
+          Copy-Item "THIRD_PARTY_NOTICES.md" "$stage/THIRD_PARTY_NOTICES.md" -Force
+
+          # Optional Authenticode signing hook (configure repository secrets to enable)
+          if ($env:WINDOWS_CERT_PFX_BASE64 -and $env:WINDOWS_CERT_PASSWORD) {
+            $pfx = Join-Path $env:RUNNER_TEMP "codesign.pfx"
+            [IO.File]::WriteAllBytes($pfx, [Convert]::FromBase64String($env:WINDOWS_CERT_PFX_BASE64))
+            $signtool = Get-ChildItem "C:\Program Files (x86)\Windows Kits\10\bin" -Recurse -Filter "signtool.exe" |
+              Where-Object { $_.FullName -match "\\x64\\" } | Sort-Object FullName -Descending | Select-Object -First 1 -ExpandProperty FullName
+            if ($signtool) {
+              $filesToSign = Get-ChildItem $stage -Filter "*.exe" | Select-Object -ExpandProperty FullName
+              & $signtool sign /f $pfx /p $env:WINDOWS_CERT_PASSWORD /fd SHA256 /tr http://timestamp.digicert.com /td SHA256 $filesToSign
+            }
+            Remove-Item $pfx -Force -ErrorAction SilentlyContinue
+          }
+
+          $zipName = "Vane-$tag-win64-portable.zip"
+          Compress-Archive -Path "$stage/*" -DestinationPath $zipName -Force
+          $hash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLower()
+          "$hash  $zipName" | Set-Content -Path "SHA256SUMS.txt" -Encoding ASCII
+        env:
+          WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
+          WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
+
+      - name: Upload release assets
+        uses: softprops/action-gh-release@v2
+        with:
+          files: |
+            Vane-${{ github.ref_name }}-win64-portable.zip
+            SHA256SUMS.txt
+          generate_release_notes: true

@@ -173,7 +173,7 @@ pub fn spring_back_t(ctx: &egui::Context, id: egui::Id, active: bool) -> f32 {
     spring_float(ctx, id, if active { 1.0 } else { 0.0 }, VMotionPreset::Sweet)
 }
 
-/// Mature quintic deceleration curve for crisp macOS/iOS transitions (zero bounce).
+/// Mature quintic deceleration curve for crisp native desktop transitions (zero bounce).
 #[allow(dead_code)]
 pub fn ease_out_quint(t: f32) -> f32 {
     let u = t.clamp(0.0, 1.0);

@@ -1,0 +1,41 @@
+name: Bug Report
+description: Report a crash, rendering defect, or unexpected behavior in Vane.
+title: "[Bug]: "
+labels: ["bug"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: What happened?
+      description: Describe the bug clearly and concisely.
+    validations:
+      required: true
+  - type: textarea
+    id: repro
+    attributes:
+      label: Steps to reproduce
+      placeholder: |
+        1. Open Vane
+        2. Navigate to ...
+        3. Click ...
+    validations:
+      required: true
+  - type: input
+    id: version
+    attributes:
+      label: Vane version
+      placeholder: "e.g. 1.6.46"
+    validations:
+      required: true
+  - type: input
+    id: os
+    attributes:
+      label: Windows version
+      placeholder: "e.g. Windows 11 24H2 x64"
+    validations:
+      required: true
+  - type: textarea
+    id: extra
+    attributes:
+      label: Additional context or screenshots
+      description: Include backend mode (WebView2 or vEngine CEF), theme, or material setting if relevant.

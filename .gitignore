@@ -8,4 +8,8 @@
 vane_state.json
 vane_state.json.bak
 vane_state.json.tmp
-Vane_Browser_Deck.pdf
+Vane_Browser_Deck*.pdf
+AGENTS.md
+docs/decks/
+docs/VANE_PITCH_AND_COMPARISON.md
+SHA256SUMS.txt

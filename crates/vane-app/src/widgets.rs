@@ -1,4 +1,4 @@
-//! Native macOS / Apple-grade widget kit for Vane Settings & popovers.
+//! Native Vane widget kit for Settings & popovers.
 //! Replaces generic grey immediate-mode buttons with crisp, balanced surfaces,
 //! proper hover states, and contrast-guarded primary actions.
 
@@ -6,7 +6,7 @@ use crate::motion;
 use crate::theme::{self, lerp_color};
 use eframe::egui::{self, Color32, Response, Sense, Stroke, Ui, Vec2};
 
-pub fn apple_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Palette) -> Response {
+pub fn vane_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Palette) -> Response {
     let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
     let size = Vec2::new((text_w + 28.0).max(64.0), 32.0);
@@ -27,7 +27,7 @@ pub fn apple_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Pal
     resp
 }
 
-pub fn apple_primary_button(
+pub fn vane_primary_button(
     ui: &mut Ui,
     ctx: &egui::Context,
     label: &str,
@@ -53,7 +53,7 @@ pub fn apple_primary_button(
     resp
 }
 
-pub fn apple_segmented(
+pub fn vane_segmented(
     ui: &mut Ui,
     ctx: &egui::Context,
     id: egui::Id,
@@ -111,9 +111,9 @@ pub fn apple_segmented(
     picked
 }
 
-/// Clean macOS System Settings sidebar row with switchable soft-tinted or vibrant
+/// Clean Vane Settings sidebar row with switchable soft-tinted or vibrant
 /// rounded-square squircle vector icon badge and Vane accent active selection pill.
-pub fn apple_sidebar_row(
+pub fn vane_sidebar_row(
     ui: &mut Ui,
     ctx: &egui::Context,
     icon_bg: Color32,
@@ -158,8 +158,8 @@ pub fn apple_sidebar_row(
     resp
 }
 
-/// Crisp Apple-grade custom horizontal slider (rounded track, accent fill, white thumb).
-pub fn apple_slider(
+/// Crisp Vane custom horizontal slider (rounded track, accent fill, white thumb).
+pub fn vane_slider(
     ui: &mut Ui,
     ctx: &egui::Context,
     id: egui::Id,
@@ -290,7 +290,7 @@ pub fn vane_rail_pill_button(
 
 /// Calibrated 8px rounded field input matching Settings buttons and active Palette.
 #[allow(clippy::too_many_arguments)]
-pub fn apple_field_input(
+pub fn vane_field_input(
     ui: &mut Ui,
     _ctx: &egui::Context,
     id: egui::Id,

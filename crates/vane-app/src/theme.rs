@@ -77,7 +77,7 @@ pub fn tab_group_color(color: TabGroupColor, dark: bool) -> Color32 {
 pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
     let bm = ButtonMaterialStyle::LiquidGlass;
     match (mode, accent) {
-        // Light mode Arc-inspired tinted frames with hue-tinted ink_muted (>= 4.5:1 contrast)
+        // Light mode tinted frames with hue-tinted ink_muted (>= 4.5:1 contrast)
         (ThemeMode::Paper, AccentTheme::Cloud) => Palette {
             frame_bg: Color32::from_rgb(0xE6, 0xEE, 0xFA),
             canvas: Color32::from_rgb(0xFF, 0xFF, 0xFF),
@@ -188,7 +188,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
         },
-        // Dark mode: Apple Pro Graphite + OLED Obsidian Hybrid (neutral matte, focused accents)
+        // Dark mode: Obsidian-Graphite Hybrid (neutral matte, focused accents)
         (ThemeMode::Ink, AccentTheme::Cloud) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
             canvas: Color32::from_rgb(0x0E, 0x10, 0x13),
@@ -614,7 +614,7 @@ pub fn paint_elevated_pill(
 
 /// System-wide button & floating capsule material painter driven by `p.button_material`.
 /// Supports Liquid Glass (curved dome sheen + specular lip + rim), Windows Fluent
-/// (WinUI Acrylic/Mica elevation), Opaque Matte (Sequoia hairline), and Material You (tonal).
+/// (Windows translucent elevation), Opaque Matte (crisp hairline), and Material You (tonal).
 pub fn paint_material_surface(
     painter: &egui::Painter,
     rect: Rect,

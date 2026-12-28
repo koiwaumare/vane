@@ -1,20 +1,22 @@
 # Vane
 
-Vane is a lightweight Windows desktop web browser written in Rust. Its unified browser core (**Vane Engine**) runs every webpage and internal page on Microsoft Edge WebView2 (Chromium) so modern websites, logins, media, web apps, and unpacked Chromium extensions work reliably out of the box without engine switching.
+Vane is a lightweight, privacy-focused Windows desktop web browser written in Rust on the modular **VaneOS -> vEngine -> vModulo** architecture.
+
+By default, Vane renders webpages on the OS **WebView2** runtime for broad website compatibility, DRM playback, and MV3 extensions, while keeping an opt-in native **`vEngine` (CEF 158 OSR) + `VaneSDK v0.5.0`** backend ready in the same workspace.
 
 ## Core Capabilities
 
-- **Single Reliable Web Engine:** Every web URL and `vane://` internal page renders on Microsoft Edge WebView2 (Chromium) managed by Vane's Rust engine (`vane-engine`). No manual engine switching and no degraded fallback renderer.
-- **Unpacked Chromium Extensions (MV2/MV3):** Discovers unpacked plugin folders in `extensions/`, validates `manifest.json`, evaluates Chrome match patterns, stages enabled plugins into `profiles/active-extensions/`, and supports per-plugin enable/disable toggles.
-- **Vane Shield:** Built-in ad and tracker blocker written in Rust that intercepts `fetch`, `XMLHttpRequest`, and `sendBeacon` requests for built-in tracker domains, common ad paths, and user-defined custom blocklists, reporting live counts back to the toolbar.
-- **Popup-to-Tab Interception:** Captures `target="_blank"` and `window.open()` requests and opens them as Vane tabs instead of spawning separate OS windows.
-- **Tab Memory Suspension:** Unloads idle background WebView2 instances (`ZZZ` badge) to reclaim RAM and restores them cleanly on click.
-- **Split View:** Hosts two live WebView2 panes side by side inside one window with explicit pane focus headers.
-- **Everyday Browser Tools:** `F12` DevTools, per-tab zoom (`Ctrl+=`, `Ctrl+-`, `Ctrl+0`), bookmarks, browsing history, `vane://newtab`, `vane://extensions`, `vane://history`, and `vane://settings`.
-- **Atomic Session Persistence:** Saves tabs, bookmarks, history, Shield config, zoom levels, theme preference, and disabled plugins atomically with `.tmp`/`.bak` backup recovery and schema version guarding.
+- **Vertical Tabs, Hover Rail & Split View:** Compact vertical tab sidebar (`24 / 28 / 32px` density), `40px` collapsible hover rail with responsive window controls, color-coded emoji folders, and side-by-side Split View.
+- **Capsule Search Bars & Quick Search (`Ctrl+Space`):** Ultra-slim floating pill address bar and universal search launcher with detached suggestion sheets, real website favicons, and instant inline unit, currency, and math answers.
+- **Vane Shield & Security Defense:** Built-in ad and tracker blocker with element picker/zapper, encrypted DoH options, transient user-activation pop-up blocking, abusive-experience guards, invisible overlay neutralizer, cross-origin iframe redirect guards, default `rel="noopener noreferrer"`, and private **Vane Veil** tabs.
+- **MV3 Extension Support:** Discovers unpacked extensions in `extensions/`, validates `manifest.json`, supports permission review, staging, pinning, updates, and optional Chrome Web Store installation.
+- **Vane Acoustics & Auto-PiP:** Integrated media dock with 3D spatial DSP (`24 Hz` subsonic high-pass filter, glue compressor, `-1.0 dB` true-peak safety limiter), 10-band EQ, real-time FFT spectrum visualization, volume boost up to 400%, and automatic Picture-in-Picture on tab switch.
+- **Vane Capture (`Ctrl+Shift+S`):** Capture visible viewport, interactive region crop, or full page to `PNG`, `JPEG`, or `PDF` and browse captures inside `vane://captures`.
+- **Built-In Productivity Suite:** Local-only **Vane Notes** (`vane://notes`), **Vane PDF Studio** (`vane://pdf`), and **Vane Vault** (`vane://vault` with Windows DPAPI encryption and RFC 6238 TOTP 2FA).
+- **Zero Telemetry & Atomic Persistence:** Session state, bookmarks, folders, history, and preferences save locally with atomic `.tmp`/`.bak` writes and schema guards.
 
 ## Non-Goals
 
-- Shipping or maintaining a secondary HTML/CSS layout engine.
-- Embedding external browser chrome (double toolbars or duplicate tab strips).
-- Supporting non-Windows platforms in v0.3.0.
+- Collecting user telemetry or monetizing browsing history.
+- Forcing cloud accounts for bookmarks, notes, or vault credentials.
+- Supporting non-Windows targets in the `v1.6.x` desktop shell.

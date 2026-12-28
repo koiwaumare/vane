@@ -373,7 +373,7 @@ impl NewsFeedMode {
 pub enum AudioSpatialMode {
     #[default]
     Off,
-    DolbyCinema,
+    Spatial3D,
     ConcertHall,
     StudioClarity,
     LiveStage,
@@ -383,10 +383,24 @@ pub enum AudioSpatialMode {
     Custom,
 }
 
+fn deserialize_spatial_mode<'de, D>(deserializer: D) -> Result<AudioSpatialMode, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    let val = serde_json::Value::deserialize(deserializer)?;
+    if let Ok(mode) = serde_json::from_value::<AudioSpatialMode>(val.clone()) {
+        return Ok(mode);
+    }
+    if let Some(raw) = val.as_str() {
+        return Ok(AudioSpatialMode::from_id(raw).unwrap_or(AudioSpatialMode::Spatial3D));
+    }
+    Ok(AudioSpatialMode::Off)
+}
+
 impl AudioSpatialMode {
     pub const ALL: [AudioSpatialMode; 9] = [
         AudioSpatialMode::Off,
-        AudioSpatialMode::DolbyCinema,
+        AudioSpatialMode::Spatial3D,
         AudioSpatialMode::ConcertHall,
         AudioSpatialMode::StudioClarity,
         AudioSpatialMode::LiveStage,
@@ -399,7 +413,7 @@ impl AudioSpatialMode {
     pub fn label(self) -> &'static str {
         match self {
             AudioSpatialMode::Off => "Flat",
-            AudioSpatialMode::DolbyCinema => "Spatial 3D",
+            AudioSpatialMode::Spatial3D => "Spatial 3D",
             AudioSpatialMode::ConcertHall => "Concert Hall",
             AudioSpatialMode::StudioClarity => "Studio Clarity",
             AudioSpatialMode::LiveStage => "Live Stage",
@@ -413,7 +427,7 @@ impl AudioSpatialMode {
     pub fn short_label(self) -> &'static str {
         match self {
             AudioSpatialMode::Off => "Flat",
-            AudioSpatialMode::DolbyCinema => "3D",
+            AudioSpatialMode::Spatial3D => "3D",
             AudioSpatialMode::ConcertHall => "Hall",
             AudioSpatialMode::StudioClarity => "Clarity",
             AudioSpatialMode::LiveStage => "Stage",
@@ -427,7 +441,7 @@ impl AudioSpatialMode {
     pub fn id(self) -> &'static str {
         match self {
             AudioSpatialMode::Off => "off",
-            AudioSpatialMode::DolbyCinema => "dolby_cinema",
+            AudioSpatialMode::Spatial3D => "spatial_3d",
             AudioSpatialMode::ConcertHall => "concert_hall",
             AudioSpatialMode::StudioClarity => "studio_clarity",
             AudioSpatialMode::LiveStage => "live_stage",
@@ -441,7 +455,7 @@ impl AudioSpatialMode {
     pub fn from_id(raw: &str) -> Option<Self> {
         match raw.trim().to_ascii_lowercase().as_str() {
             "off" | "normal" | "flat" => Some(AudioSpatialMode::Off),
-            "dolby_cinema" | "dolby" | "3d" | "cinema_3d" => Some(AudioSpatialMode::DolbyCinema),
+            "spatial_3d" | "3d" | "cinema_3d" | "cinema_spatial" => Some(AudioSpatialMode::Spatial3D),
             "concert_hall" | "hall" => Some(AudioSpatialMode::ConcertHall),
             "studio_clarity" | "clarity" => Some(AudioSpatialMode::StudioClarity),
             "live_stage" | "stage" => Some(AudioSpatialMode::LiveStage),
@@ -456,7 +470,7 @@ impl AudioSpatialMode {
     pub fn preset_eq_bands(self) -> Option<[f32; 10]> {
         match self {
             AudioSpatialMode::Off => Some([0.0; 10]),
-            AudioSpatialMode::DolbyCinema => Some([6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5.0, 6.0, 6.5]),
+            AudioSpatialMode::Spatial3D => Some([6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5.0, 6.0, 6.5]),
             AudioSpatialMode::ConcertHall => Some([4.5, 3.5, 2.0, 0.5, 0.0, 1.5, 3.0, 4.5, 5.5, 5.0]),
             AudioSpatialMode::StudioClarity => Some([-2.5, -1.5, -1.0, 0.0, 2.0, 4.5, 6.0, 5.5, 4.5, 3.5]),
             AudioSpatialMode::LiveStage => Some([5.5, 4.0, 1.5, -1.0, 1.0, 3.0, 4.5, 5.5, 6.0, 5.0]),
@@ -1000,9 +1014,9 @@ impl ButtonMaterialStyle {
     pub fn description(self) -> &'static str {
         match self {
             ButtonMaterialStyle::LiquidGlass => "Specular glass bevel, dome sheen, and click-origin press wave.",
-            ButtonMaterialStyle::WindowsFluent => "Crisp WinUI Acrylic/Mica elevation with subtle top highlight rim.",
-            ButtonMaterialStyle::OpaqueMatte => "Calm matte Apple Sequoia surfaces with hairline borders.",
-            ButtonMaterialStyle::MaterialYou => "Soft Material 3 tonal containers tinted by your active accent.",
+            ButtonMaterialStyle::WindowsFluent => "Crisp Windows translucent elevation with subtle top highlight rim.",
+            ButtonMaterialStyle::OpaqueMatte => "Calm matte Vane surfaces with crisp hairline borders.",
+            ButtonMaterialStyle::MaterialYou => "Soft tonal containers tinted by your active accent.",
         }
     }
 
@@ -1369,7 +1383,7 @@ pub struct AppStateSnapshot {
     pub auto_pip_on_switch: bool,
     #[serde(default = "default_audio_boost")]
     pub audio_boost_pct: u16,
-    #[serde(default)]
+    #[serde(default, deserialize_with = "deserialize_spatial_mode")]
     pub audio_spatial_mode: AudioSpatialMode,
     #[serde(default = "default_eq_bands")]
     pub audio_eq_bands: [f32; 10],
@@ -1980,8 +1994,16 @@ mod tests {
         assert!(parsed.custom_sidebar_hex.is_empty());
         assert!(parsed.custom_tab_hex.is_empty());
         assert!(parsed.custom_handle_hex.is_empty());
-        assert_eq!(AudioSpatialMode::DolbyCinema.label(), "Spatial 3D");
-        assert_eq!(AudioSpatialMode::DolbyCinema.short_label(), "3D");
+        assert_eq!(AudioSpatialMode::Spatial3D.label(), "Spatial 3D");
+        assert_eq!(AudioSpatialMode::Spatial3D.short_label(), "3D");
+    }
+
+    #[test]
+    fn legacy_unknown_spatial_mode_string_deserializes_to_spatial_3d() {
+        let mut val = serde_json::to_value(AppStateSnapshot::default()).unwrap();
+        val["audio_spatial_mode"] = serde_json::Value::String("legacy_cinema_preset".to_string());
+        let parsed: AppStateSnapshot = serde_json::from_value(val).unwrap();
+        assert_eq!(parsed.audio_spatial_mode, AudioSpatialMode::Spatial3D);
     }
 
     #[test]

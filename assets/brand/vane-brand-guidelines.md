@@ -1,13 +1,13 @@
 # Vane Brand Guidelines — Compass Cut
 
-Approved mark: **Concept B — Compass Cut** (bold geometric `60°` `"V"` monogram sliced by a perpendicular `30°` airflow channel separating a directional Apple Cobalt compass fin).
+Approved mark: **Concept B — Compass Cut** (bold geometric `60°` `"V"` monogram sliced by a perpendicular `30°` airflow channel separating a directional Vane Cobalt compass fin).
 
 ## Color Tokens
 
 | Role | Name | Hex |
 |---|---|---|
 | Primary `"V"` body | Deep Slate | `#151D33` |
-| Compass tip fin | Apple Cobalt | `#2563EB` |
+| Compass tip fin | Vane Cobalt | `#2563EB` |
 | App icon ground | Pure Porcelain | `#FFFFFF` |
 | App icon hairline | Slate Rim | `#CBD5E1` |
 
