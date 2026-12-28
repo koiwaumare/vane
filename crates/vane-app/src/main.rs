@@ -16725,7 +16725,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.33 · Made by koiwaumare",
+                                            "Version 1.6.34 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -16774,7 +16774,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.33 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.34 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -22107,8 +22107,8 @@ impl VaneApp {
         let root_origin = root_rect.min;
         let root_w = root_rect.width();
         let root_h = root_rect.height();
-        let pop_w = 324.0_f32;
-        let pop_h = 418.0_f32;
+        let pop_w = 328.0_f32;
+        let pop_h = 476.0_f32;
         let raw_x = if self.state.sidebar_open {
             root_origin.x + 14.0
         } else {
@@ -22177,18 +22177,19 @@ impl VaneApp {
                         .inner_margin(egui::Margin::same(16)),
                 )
                 .show(sp_ctx, |ui| {
+                    ui.spacing_mut().item_spacing.y = 0.0;
                     let ts = velements::VTypeScale::default();
                     let avail_w = ui.available_width();
                     let shield_on = mode > 0;
 
-                    // Hero status card with emblem, host, blocked count, and power toggle
+                    // Hero status card (62px total: 12px pad + 38px row + 12px pad)
                     let hero_fill = if shield_on {
-                        p.shield_green.gamma_multiply(if dark { 0.14 } else { 0.09 })
+                        p.shield_green.gamma_multiply(if dark { 0.13 } else { 0.08 })
                     } else {
                         p.surface
                     };
                     let hero_stroke = if shield_on {
-                        p.shield_green.gamma_multiply(0.32)
+                        p.shield_green.gamma_multiply(0.28)
                     } else {
                         p.hairline
                     };
@@ -22199,89 +22200,110 @@ impl VaneApp {
                         .inner_margin(egui::Margin::same(12))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 10.0;
-                                let (badge_r, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
-                                ui.painter().rect_filled(
-                                    badge_r,
-                                    10.0,
-                                    if shield_on { p.shield_green.gamma_multiply(0.18) } else { p.surface_hover },
-                                );
-                                draw_shield_icon(ui.painter(), badge_r.center(), shield_on, p);
-                                ui.vertical(|ui| {
-                                    ui.spacing_mut().item_spacing.y = 2.0;
-                                    ui.label(egui::RichText::new("vShield").size(14.0).strong().color(p.ink));
-                                    ui.label(
-                                        egui::RichText::new(truncate_chars(&host_label, 24))
-                                            .size(ts.caption)
-                                            .color(p.ink_muted),
+                            let hero_row = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover()).0;
+                            let h_ui = egui::UiBuilder::new().max_rect(hero_row);
+                            ui.scope_builder(h_ui, |ui| {
+                                ui.horizontal_centered(|ui| {
+                                    ui.spacing_mut().item_spacing.x = 10.0;
+                                    let (badge_r, _) = ui.allocate_exact_size(egui::vec2(36.0, 36.0), egui::Sense::hover());
+                                    ui.painter().rect_filled(
+                                        badge_r,
+                                        10.0,
+                                        if shield_on { p.shield_green.gamma_multiply(0.16) } else { p.surface_hover },
                                     );
-                                    let status_txt = if shield_on {
-                                        format!("Active · {site_total} blocked")
-                                    } else {
-                                        "Paused on this site".to_string()
-                                    };
-                                    ui.label(
-                                        egui::RichText::new(status_txt)
-                                            .size(ts.caption)
-                                            .strong()
-                                            .color(if shield_on { p.shield_green } else { p.ink_muted }),
-                                    );
-                                });
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    let mut enabled_toggle = shield_on;
-                                    if safari_toggle(ui, sp_ctx, egui::Id::new("pop_sh_master"), &mut enabled_toggle, p) {
-                                        mode = if enabled_toggle {
-                                            self.state.shield_default_mode.max(2)
+                                    draw_shield_icon(ui.painter(), badge_r.center(), shield_on, p);
+                                    ui.vertical(|ui| {
+                                        ui.spacing_mut().item_spacing.y = 2.0;
+                                        ui.horizontal(|ui| {
+                                            ui.spacing_mut().item_spacing.x = 6.0;
+                                            ui.label(egui::RichText::new("vShield").size(ts.heading).strong().color(p.ink));
+                                            let (pill_txt, pill_bg, pill_fg) = if shield_on {
+                                                ("Active", p.shield_green.gamma_multiply(0.16), p.shield_green)
+                                            } else {
+                                                ("Paused", p.surface_hover, p.ink_muted)
+                                            };
+                                            let pf = egui::FontId::proportional(ts.caption);
+                                            let pw = ui.painter().layout_no_wrap(pill_txt.to_string(), pf.clone(), pill_fg).size().x + 12.0;
+                                            let (pr, _) = ui.allocate_exact_size(egui::vec2(pw, 18.0), egui::Sense::hover());
+                                            ui.painter().rect_filled(pr, 6.0, pill_bg);
+                                            ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER, pill_txt, pf, pill_fg);
+                                        });
+                                        let sub_txt = if shield_on {
+                                            format!("{} · {} blocked", truncate_chars(&host_label, 18), site_total)
                                         } else {
-                                            0
+                                            format!("{} · Filtering paused", truncate_chars(&host_label, 16))
                                         };
-                                        mode_changed = true;
-                                    }
+                                        ui.label(egui::RichText::new(sub_txt).size(ts.label).color(p.ink_muted));
+                                    });
+                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                        let mut enabled_toggle = shield_on;
+                                        if safari_toggle(ui, sp_ctx, egui::Id::new("pop_sh_master"), &mut enabled_toggle, p) {
+                                            mode = if enabled_toggle {
+                                                self.state.shield_default_mode.max(2)
+                                            } else {
+                                                0
+                                            };
+                                            mode_changed = true;
+                                        }
+                                    });
                                 });
                             });
                         });
                     ui.add_space(12.0);
 
-                    // 3-column metric cards (Ads, Trackers, Popups)
+                    // 3-column metrics strip (54px tall, flush edge-to-edge alignment, no top rainbow bars)
                     let m_gap = 8.0_f32;
-                    let m_w = ((avail_w - m_gap * 2.0) / 3.0).floor().max(72.0);
+                    let m_w0 = ((avail_w - m_gap * 2.0) / 3.0).floor().max(72.0);
+                    let m_w2 = (avail_w - m_gap * 2.0 - m_w0 * 2.0).max(m_w0);
                     ui.horizontal(|ui| {
                         ui.spacing_mut().item_spacing.x = m_gap;
-                        for (lbl, cnt, bar_col) in [
-                            ("Ads", site_counts[0], p.accent),
-                            ("Trackers", site_counts[1], p.warning),
-                            ("Popups", site_counts[2], p.shield_green),
-                        ] {
-                            let (mr, _) = ui.allocate_exact_size(egui::vec2(m_w, 52.0), egui::Sense::hover());
+                        for (idx, (lbl, cnt)) in [
+                            ("Ads", site_counts[0]),
+                            ("Trackers", site_counts[1]),
+                            ("Popups", site_counts[2]),
+                        ]
+                        .into_iter()
+                        .enumerate()
+                        {
+                            let mw = if idx == 2 { m_w2 } else { m_w0 };
+                            let (mr, _) = ui.allocate_exact_size(egui::vec2(mw, 54.0), egui::Sense::hover());
                             ui.painter().rect_filled(mr, 10.0, p.surface);
                             ui.painter().rect_stroke(mr, 10.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
-                            let cap = egui::Rect::from_min_size(
-                                egui::pos2(mr.min.x + 12.0, mr.min.y + 4.0),
-                                egui::vec2((mr.width() - 24.0).max(16.0), 2.5),
-                            );
-                            ui.painter().rect_filled(cap, 1.5, bar_col.gamma_multiply(0.85));
                             ui.painter().text(
-                                egui::pos2(mr.center().x, mr.min.y + 23.0),
+                                egui::pos2(mr.center().x, mr.min.y + 20.0),
                                 egui::Align2::CENTER_CENTER,
                                 format!("{cnt}"),
                                 egui::FontId::proportional(16.0),
-                                p.ink,
+                                if cnt > 0 { p.ink } else { p.ink_muted },
                             );
                             ui.painter().text(
-                                egui::pos2(mr.center().x, mr.min.y + 40.0),
+                                egui::pos2(mr.center().x, mr.min.y + 39.0),
                                 egui::Align2::CENTER_CENTER,
                                 lbl,
-                                egui::FontId::proportional(11.0),
+                                egui::FontId::proportional(ts.caption),
                                 p.ink_muted,
                             );
                         }
                     });
-                    ui.add_space(12.0);
+                    ui.add_space(16.0);
 
-                    // 4-segment protection mode pill
-                    ui.label(egui::RichText::new("Protection level").size(ts.caption).color(p.ink_muted));
-                    ui.add_space(4.0);
+                    // Protection Level section (16 + 6 + 32 + 6 + 15 = 75px)
+                    let hdr_r = ui.allocate_exact_size(egui::vec2(avail_w, 16.0), egui::Sense::hover()).0;
+                    ui.painter().text(
+                        egui::pos2(hdr_r.min.x, hdr_r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        "Protection Level",
+                        egui::FontId::proportional(ts.label),
+                        p.ink,
+                    );
+                    ui.painter().text(
+                        egui::pos2(hdr_r.max.x, hdr_r.center().y),
+                        egui::Align2::RIGHT_CENTER,
+                        ShieldMode::from_u8(mode).label(),
+                        egui::FontId::proportional(ts.caption),
+                        if mode > 0 { p.accent } else { p.ink_muted },
+                    );
+                    ui.add_space(6.0);
                     let (seg_box, _) = ui.allocate_exact_size(egui::vec2(avail_w, 32.0), egui::Sense::hover());
                     ui.painter().rect_filled(seg_box, 10.0, p.surface);
                     ui.painter().rect_stroke(seg_box, 10.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
@@ -22310,7 +22332,7 @@ impl VaneApp {
                             sr.center(),
                             egui::Align2::CENTER_CENTER,
                             lbl,
-                            egui::FontId::proportional(11.0),
+                            egui::FontId::proportional(ts.caption),
                             if active_seg {
                                 if idx == 0 { p.ink } else { p.accent_on }
                             } else {
@@ -22322,33 +22344,47 @@ impl VaneApp {
                             mode_changed = true;
                         }
                     }
-                    ui.add_space(4.0);
+                    ui.add_space(6.0);
                     let mode_desc = match mode {
                         0 => "Filtering paused on this site.",
                         1 => "Blocks major ad networks and known pop-ups.",
                         3 => "Maximum rules, scriptlets, and anti-overlay shields.",
                         _ => "Balanced ad, tracker, and overlay protection.",
                     };
-                    ui.label(egui::RichText::new(mode_desc).size(ts.caption).color(p.ink_muted));
-                    ui.add_space(12.0);
+                    let desc_r = ui.allocate_exact_size(egui::vec2(avail_w, 15.0), egui::Sense::hover()).0;
+                    ui.painter().text(
+                        egui::pos2(desc_r.min.x, desc_r.center().y),
+                        egui::Align2::LEFT_CENTER,
+                        mode_desc,
+                        egui::FontId::proportional(ts.caption),
+                        p.ink_muted,
+                    );
+                    ui.add_space(16.0);
 
-                    // Site Controls Card
+                    // Site Controls Card (4 uniform 36px rows + 3x 1px inset dividers = 155px total)
                     egui::Frame::new()
                         .fill(p.surface)
                         .stroke(egui::Stroke::new(1.0_f32, p.hairline))
-                        .corner_radius(egui::CornerRadius::same(10))
+                        .corner_radius(egui::CornerRadius::same(12))
                         .inner_margin(egui::Margin::symmetric(6, 4))
                         .show(ui, |ui| {
                             ui.set_width(ui.available_width());
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = 0.0;
                             let row_w = ui.available_width();
-                            let draw_action_row = |ui: &mut egui::Ui, label: &str, badge: Option<String>, kind: u8| -> bool {
-                                let (rr, rresp) = ui.allocate_exact_size(egui::vec2(row_w, 34.0), egui::Sense::click());
+                            let draw_divider = |ui: &mut egui::Ui| {
+                                let (dr, _) = ui.allocate_exact_size(egui::vec2(row_w, 1.0), egui::Sense::hover());
+                                ui.painter().line_segment(
+                                    [egui::pos2(dr.min.x + 10.0, dr.center().y), egui::pos2(dr.max.x - 10.0, dr.center().y)],
+                                    egui::Stroke::new(1.0_f32, p.hairline),
+                                );
+                            };
+                            let draw_action_row = |ui: &mut egui::Ui, label: &str, badge: Option<(String, egui::Color32)>, kind: u8| -> bool {
+                                let (rr, rresp) = ui.allocate_exact_size(egui::vec2(row_w, 36.0), egui::Sense::click());
                                 if rresp.hovered() {
                                     sp_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                     ui.painter().rect_filled(rr, 8.0, p.surface_hover);
                                 }
-                                let ic = egui::pos2(rr.min.x + 15.0, rr.center().y);
+                                let ic = egui::pos2(rr.min.x + 18.0, rr.center().y);
                                 let icol = if rresp.hovered() { p.accent } else { p.ink_muted };
                                 match kind {
                                     0 => {
@@ -22366,19 +22402,19 @@ impl VaneApp {
                                     }
                                 }
                                 ui.painter().text(
-                                    egui::pos2(rr.min.x + 30.0, rr.center().y),
+                                    egui::pos2(rr.min.x + 36.0, rr.center().y),
                                     egui::Align2::LEFT_CENTER,
                                     label,
                                     egui::FontId::proportional(ts.label),
                                     p.ink,
                                 );
-                                if let Some(b) = badge {
+                                if let Some((b, bcol)) = badge {
                                     ui.painter().text(
                                         egui::pos2(rr.max.x - 22.0, rr.center().y),
                                         egui::Align2::RIGHT_CENTER,
                                         b,
                                         egui::FontId::proportional(ts.caption),
-                                        p.accent,
+                                        bcol,
                                     );
                                 }
                                 let ch = egui::pos2(rr.max.x - 10.0, rr.center().y);
@@ -22388,49 +22424,56 @@ impl VaneApp {
                             };
 
                             let rule_badge = if custom_rules_count > 0 {
-                                Some(format!("{custom_rules_count} rules"))
+                                Some((format!("{custom_rules_count} rules"), p.accent))
                             } else {
                                 None
                             };
                             if draw_action_row(ui, "Pick Element", rule_badge, 0) {
                                 do_pick = true;
                             }
-                            if draw_action_row(ui, "Zap Element", Some("Temp".to_string()), 1) {
+                            draw_divider(ui);
+                            if draw_action_row(ui, "Zap Element", Some(("Temp".to_string(), p.ink_muted)), 1) {
                                 do_zap = true;
                             }
-                            let (pr, _) = ui.allocate_exact_size(egui::vec2(row_w, 34.0), egui::Sense::hover());
-                            ui.painter().line_segment(
-                                [egui::pos2(pr.min.x + 10.0, pr.min.y), egui::pos2(pr.max.x - 10.0, pr.min.y)],
-                                egui::Stroke::new(1.0_f32, p.hairline),
+                            draw_divider(ui);
+                            let (pr, _) = ui.allocate_exact_size(egui::vec2(row_w, 36.0), egui::Sense::hover());
+                            let pic = egui::pos2(pr.min.x + 18.0, pr.center().y);
+                            let back_r = egui::Rect::from_center_size(pic + egui::vec2(-1.6, -1.6), egui::vec2(7.6, 6.2));
+                            let front_r = egui::Rect::from_center_size(pic + egui::vec2(1.8, 1.8), egui::vec2(7.6, 6.2));
+                            ui.painter().rect_stroke(back_r, 1.6, egui::Stroke::new(1.2_f32, p.ink_muted), egui::StrokeKind::Middle);
+                            ui.painter().rect_filled(front_r, 1.6, p.surface);
+                            ui.painter().rect_stroke(front_r, 1.6, egui::Stroke::new(1.2_f32, p.ink_muted), egui::StrokeKind::Middle);
+                            ui.painter().text(
+                                egui::pos2(pr.min.x + 36.0, pr.center().y),
+                                egui::Align2::LEFT_CENTER,
+                                "Block Pop-ups & Overlays",
+                                egui::FontId::proportional(ts.label),
+                                p.ink,
                             );
-                            let p_ui = egui::UiBuilder::new().max_rect(pr);
-                            ui.scope_builder(p_ui, |ui| {
-                                ui.horizontal_centered(|ui| {
-                                    ui.add_space(10.0);
-                                    ui.label(egui::RichText::new("Block Pop-ups & Overlays").size(ts.label).color(p.ink));
-                                    ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                        ui.add_space(8.0);
-                                        let mut bp = self.state.block_ad_popups;
-                                        if safari_toggle(ui, sp_ctx, egui::Id::new("pop_sh_popup_blk"), &mut bp, p) {
-                                            self.state.block_ad_popups = bp;
-                                            self.sync_vane_shield_engine();
-                                            self.persist();
-                                        }
-                                    });
+                            let tg_r = egui::Rect::from_min_max(
+                                egui::pos2(pr.max.x - 48.0, pr.min.y),
+                                egui::pos2(pr.max.x - 10.0, pr.max.y),
+                            );
+                            let tg_ui = egui::UiBuilder::new().max_rect(tg_r);
+                            ui.scope_builder(tg_ui, |ui| {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    let mut bp = self.state.block_ad_popups;
+                                    if safari_toggle(ui, sp_ctx, egui::Id::new("pop_sh_popup_blk"), &mut bp, p) {
+                                        self.state.block_ad_popups = bp;
+                                        self.sync_vane_shield_engine();
+                                        self.persist();
+                                    }
                                 });
                             });
-                            ui.painter().line_segment(
-                                [egui::pos2(pr.min.x + 10.0, pr.max.y), egui::pos2(pr.max.x - 10.0, pr.max.y)],
-                                egui::Stroke::new(1.0_f32, p.hairline),
-                            );
+                            draw_divider(ui);
                             if draw_action_row(ui, "vShield Security Settings", None, 2) {
                                 open_settings_priv = true;
                             }
                         });
-                    ui.add_space(12.0);
+                    ui.add_space(16.0);
 
-                    // Footer full-width primary action
-                    let (btn_r, btn_resp) = ui.allocate_exact_size(egui::vec2(avail_w, 34.0), egui::Sense::click());
+                    // Footer full-width primary action (36px tall, fully visible with 16px bottom margin)
+                    let (btn_r, btn_resp) = ui.allocate_exact_size(egui::vec2(avail_w, 36.0), egui::Sense::click());
                     if btn_resp.hovered() {
                         sp_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                     }

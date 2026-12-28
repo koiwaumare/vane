@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.34` (`VaneSDK v0.5.0`)** recalibrates the **vShield** popover (`328×476`) with exact `item_spacing.y = 0.0` vertical rhythm, a compact 2-line hero status card with inline `Active`/`Paused` pill, neutral edge-aligned 3-column metrics, a labeled **Protection Level** pill selector, uniform `36px` site-control rows (identical icon/label/right-edge alignment + inset `1px` dividers), and an unclipped `36px` **Open vShield Dashboard** primary button.
+
 **`v1.6.33` (`VaneSDK v0.5.0`)** updates `NavIcon::Reload` to a `324°` clockwise open circle ending at 12 o'clock with a right-pointing `>` chevron arrowhead.
 
 **`v1.6.32` (`VaneSDK v0.5.0`)** upgrades `NavIcon::Reload` to a crisp circle with a solid clockwise triangle arrowhead and eliminates the Favorite / Bookmark pause-until-reload stall by loading WebView2 profile extensions once per context instead of on every tab, dropping stale views before raising reclaimed `SpareWebView`s synchronously (`wake_and_raise_webview` + `core.Stop()` on reused WebViews), and reconciling `visible_panes` after popovers before `sync_panes_smart()`.

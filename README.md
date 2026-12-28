@@ -2,6 +2,10 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.34)
+
+- **Calibrated vShield Popover Hierarchy & Spacing:** Sized the floating **vShield** popover to `328×476` with zero hidden `egui` vertical double-spacing, a compact 2-line hero card with an inline `Active`/`Paused` pill, clean neutral 3-column metrics aligned flush edge-to-edge, a labeled **Protection Level** section, uniform `36px` site-control rows with identical icon/label/right-edge alignment and inset hairline dividers, and a fully visible `36px` **Open vShield Dashboard** footer button.
+
 ## Highlights (v1.6.33)
 
 - **12 O'Clock Chevron Reload Icon:** Redrew `NavIcon::Reload` as a crisp `324°` clockwise open circle ending at 12 o'clock with a clean right-pointing `>` chevron arrowhead matching the requested sketch.
