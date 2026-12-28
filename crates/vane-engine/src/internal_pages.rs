@@ -134,6 +134,8 @@ pub struct InternalPageData {
     /// `(host, url, category_label, rule)`
     pub shield_recent_blocks: Vec<(String, String, String, String)>,
     pub cef_extensions_restart_needed: bool,
+    pub button_material_id: String,
+    pub captures: Vec<vane_core::CaptureEntry>,
 }
 
 impl InternalPageData {
@@ -307,15 +309,58 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
         news_blur_css,
     );
     let theme_attr = if data.dark_mode { "dark" } else { "light" };
+    let mat_attr = match data.button_material_id.as_str() {
+        "windows_fluent" => "windows_fluent",
+        "opaque_matte" => "opaque_matte",
+        "material_you" => "material_you",
+        _ => "liquid_glass",
+    };
     format!(
         r#"<!DOCTYPE html>
-<html lang="en" data-theme="{theme_attr}">
+<html lang="en" data-theme="{theme_attr}" data-material="{mat_attr}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
 <title>{escaped_title}</title>
 <style>
 :root {{ {vars} }}
+html[data-material="liquid_glass"] .btn-primary,
+html[data-material="liquid_glass"] .btn-ghost,
+html[data-material="liquid_glass"] .chip {{
+  border-radius: 999px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 12px rgba(0,0,0,0.14);
+  backdrop-filter: blur(18px) saturate(180%);
+}}
+html[data-material="windows_fluent"] .btn-primary,
+html[data-material="windows_fluent"] .btn-ghost {{
+  border-radius: 8px;
+  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.12);
+}}
+html[data-material="opaque_matte"] .btn-primary,
+html[data-material="opaque_matte"] .btn-ghost {{
+  border-radius: 8px;
+  box-shadow: none;
+  backdrop-filter: none;
+}}
+html[data-material="material_you"] .btn-primary,
+html[data-material="material_you"] .btn-ghost,
+html[data-material="material_you"] .chip {{
+  border-radius: 999px;
+  box-shadow: none;
+}}
+.cap-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 14px; margin-top: 14px; }}
+.cap-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; transition: transform 140ms ease, border-color 140ms ease; }}
+.cap-card:hover {{ transform: translateY(-2px); border-color: var(--accent); }}
+.cap-thumb {{ height: 112px; display: flex; align-items: flex-start; justify-content: flex-end; padding: 10px; background: linear-gradient(145deg, rgba(37,99,235,0.26), rgba(15,23,42,0.52)); }}
+.cap-badge {{ padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(0,0,0,0.58); color: #FFFFFF; letter-spacing: 0.04em; }}
+.cap-body {{ padding: 12px; display: flex; flex-direction: column; gap: 6px; }}
+.cap-title {{ font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
+.cap-meta {{ font-size: 11px; color: var(--muted); }}
+.cap-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }}
+@media (prefers-reduced-motion: reduce) {{
+  .cap-card {{ transition: none; }}
+  .cap-card:hover {{ transform: none; }}
+}}
 * {{ box-sizing: border-box; }}
 ::selection {{ background: var(--accent-soft); color: var(--ink); }}
 ::-webkit-scrollbar {{ width: 6px; height: 6px; }}
@@ -3972,6 +4017,7 @@ fn page_nav(active: &str) -> String {
         ("Shield", "vane://shield"),
         ("History", "vane://history"),
         ("Downloads", "vane://downloads"),
+        ("Captures", "vane://captures"),
         ("Extensions", "vane://extensions"),
         ("Notes", "vane://notes"),
         ("Inspector", "vane://inspector"),
@@ -8013,12 +8059,126 @@ fn build_shield_dashboard(data: &InternalPageData) -> (String, String) {
     ("Vane Shield".to_string(), page_shell("Vane Shield", data, &body))
 }
 
+fn build_captures(data: &InternalPageData) -> (String, String) {
+    let mut cards = String::new();
+    for cap in data.captures.iter().rev() {
+        let fmt_up = cap.format.to_ascii_uppercase();
+        let mode_lbl = match cap.mode.as_str() {
+            "full" => "Full Page",
+            "region" => "Region",
+            _ => "Visible",
+        };
+        let dims = if cap.width > 0 && cap.height > 0 {
+            format!("{} × {}", cap.width, cap.height)
+        } else {
+            mode_lbl.to_string()
+        };
+        let kb = (cap.size_bytes as f64 / 1024.0).max(1.0);
+        let sz = if kb >= 1024.0 {
+            format!("{:.1} MB", kb / 1024.0)
+        } else {
+            format!("{:.0} KB", kb)
+        };
+        let host = host_label(&cap.source_url);
+        let title = html_escape(&cap.title);
+        let path_esc = html_escape(&cap.file_path);
+        let id_esc = html_escape(&cap.id);
+        let grad = match cap.format.as_str() {
+            "jpeg" => "linear-gradient(145deg, rgba(225,29,72,0.34), rgba(180,83,9,0.28), rgba(15,23,42,0.58))",
+            "pdf" => "linear-gradient(145deg, rgba(16,185,129,0.30), rgba(15,118,110,0.34), rgba(15,23,42,0.58))",
+            _ => "linear-gradient(145deg, rgba(14,165,233,0.34), rgba(37,99,235,0.30), rgba(15,23,42,0.58))",
+        };
+        let studio_btn = if cap.format == "pdf" {
+            format!(r#"<button type="button" class="btn-ghost" data-cmd="vane:capture_pdf_studio:{path_esc}">PDF Studio</button>"#)
+        } else {
+            String::new()
+        };
+        cards.push_str(&format!(
+            r#"<article class="cap-card" data-fmt="{fmt_lc}" data-search="{search_lc}">
+  <div class="cap-thumb" style="background:{grad};">
+    <span class="cap-badge">{fmt_up}</span>
+  </div>
+  <div class="cap-body">
+    <div class="cap-title">{title}</div>
+    <div class="cap-meta">{dims} · {sz} · {host}</div>
+    <div class="cap-actions">
+      <button type="button" class="btn-primary" data-cmd="vane:capture_open:{path_esc}">Open</button>
+      <button type="button" class="btn-ghost" data-cmd="vane:capture_folder:{path_esc}">Folder</button>
+      {studio_btn}
+      <button type="button" class="btn-ghost" data-cmd="vane:capture_delete:{id_esc}">Delete</button>
+    </div>
+  </div>
+</article>"#,
+            fmt_lc = html_escape(&cap.format.to_ascii_lowercase()),
+            search_lc = html_escape(&format!("{} {} {}", cap.title, cap.source_url, cap.format).to_ascii_lowercase()),
+        ));
+    }
+    if cards.is_empty() {
+        cards.push_str(
+            r#"<div class="empty-state" style="padding:36px 20px;text-align:center;color:var(--muted);">No captures saved yet. Press Ctrl+Shift+S or use the Vane Capture button in the sidebar to save a screenshot or PDF.</div>"#,
+        );
+    }
+    let body = format!(
+        r#"<main class="page-wrap">
+  <header class="page-header">
+    <div>
+      <h1 class="page-title">Vane Capture</h1>
+      <p class="page-sub">Screenshots and full-page PDF captures saved locally ({count} items)</p>
+    </div>
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+      <button type="button" class="btn-primary" data-cmd="vane:capture_start">New Capture</button>
+      <button type="button" class="btn-ghost" data-cmd="vane:capture_open_dir">Open Folder</button>
+      <button type="button" class="btn-ghost" data-cmd="vane:capture_clear">Clear List</button>
+    </div>
+  </header>
+  {nav}
+  <section class="group">
+    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px;">
+      <input id="cap-search" type="search" placeholder="Search captures..." style="flex:1;min-width:180px;max-width:340px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--canvas);color:var(--ink);font-size:13px;" />
+      <div style="display:flex;gap:6px;flex-wrap:wrap;">
+        <button type="button" class="chip cap-filter" data-f="all">All</button>
+        <button type="button" class="chip cap-filter" data-f="png">PNG</button>
+        <button type="button" class="chip cap-filter" data-f="jpeg">JPEG</button>
+        <button type="button" class="chip cap-filter" data-f="pdf">PDF</button>
+      </div>
+    </div>
+    <div class="cap-grid">{cards}</div>
+  </section>
+</main>
+<script>
+(function(){{
+  let curF = 'all';
+  const qEl = document.getElementById('cap-search');
+  function applyFilter(){{
+    const q = (qEl ? qEl.value : '').trim().toLowerCase();
+    document.querySelectorAll('.cap-card').forEach(function(el){{
+      const okF = curF === 'all' || el.getAttribute('data-fmt') === curF;
+      const okQ = !q || (el.getAttribute('data-search') || '').indexOf(q) !== -1;
+      el.style.display = (okF && okQ) ? '' : 'none';
+    }});
+  }}
+  if (qEl) qEl.addEventListener('input', applyFilter);
+  document.querySelectorAll('.cap-filter').forEach(function(btn){{
+    btn.addEventListener('click', function(){{
+      curF = btn.getAttribute('data-f') || 'all';
+      applyFilter();
+    }});
+  }});
+}})();
+</script>"#,
+        count = data.captures.len(),
+        nav = page_nav("vane://captures"),
+    );
+    ("Vane Capture".to_string(), page_shell("Vane Capture", data, &body))
+}
+
 pub fn build_internal_page_html(url: &str, data: &InternalPageData) -> (String, String) {
     match url.trim().to_ascii_lowercase().as_str() {
         "vane://shield" => build_shield_dashboard(data),
         "vane://extensions" => build_extensions(data),
         "vane://history" => build_history(data),
         "vane://downloads" => build_downloads(data),
+        "vane://captures" => build_captures(data),
         "vane://inspector" => build_inspector(data),
         "vane://settings" => build_settings(data),
         "vane://pdf" => {
@@ -8173,6 +8333,19 @@ mod tests {
             pdf_studio_enabled: true,
             ext_progress_state: String::new(),
             ext_progress_pct: 0,
+            button_material_id: "liquid_glass".to_string(),
+            captures: vec![vane_core::CaptureEntry {
+                id: "cap_sample".to_string(),
+                title: "Example Capture".to_string(),
+                source_url: "https://example.com".to_string(),
+                mode: "visible".to_string(),
+                format: "png".to_string(),
+                file_path: "C:\\Vane\\sample.png".to_string(),
+                width: 1280,
+                height: 720,
+                size_bytes: 204800,
+                timestamp_ms: 1_700_000_000_000,
+            }],
             ext_progress_msg: String::new(),
             top_blocked_domains: vec![("doubleclick.net".to_string(), 8), ("googlesyndication.com".to_string(), 4)],
             notes_json: String::new(),
@@ -8307,6 +8480,7 @@ mod tests {
             "vane://newtab",
             "vane://history",
             "vane://downloads",
+            "vane://captures",
             "vane://extensions",
             "vane://settings",
             "vane://inspector",

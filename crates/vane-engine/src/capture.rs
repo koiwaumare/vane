@@ -265,3 +265,181 @@ pub fn encode_base64(input: &[u8]) -> String {
     }
     out
 }
+
+/// Returns Vane Capture's default save directory (`%USERPROFILE%\Pictures\Vane Captures`
+/// with fallback to `%APPDATA%\Vane\captures`), creating it if missing.
+pub fn vane_captures_dir() -> std::path::PathBuf {
+    let base = std::env::var_os("USERPROFILE")
+        .map(|p| std::path::PathBuf::from(p).join("Pictures").join("Vane Captures"))
+        .or_else(|| {
+            std::env::var_os("APPDATA")
+                .map(|p| std::path::PathBuf::from(p).join("Vane").join("captures"))
+        })
+        .unwrap_or_else(|| std::path::PathBuf::from("captures"));
+    let _ = std::fs::create_dir_all(&base);
+    base
+}
+
+/// Saves RGBA8 pixels as a PNG file, returning the written byte count.
+pub fn save_rgba_as_png(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    out: &std::path::Path,
+) -> Result<u64, String> {
+    if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
+        return Err("Invalid RGBA buffer for PNG export.".to_string());
+    }
+    let img = image::RgbaImage::from_raw(width, height, rgba.to_vec())
+        .ok_or_else(|| "Could not construct RGBA image.".to_string())?;
+    let mut bytes = Vec::new();
+    let mut cur = std::io::Cursor::new(&mut bytes);
+    img.write_to(&mut cur, image::ImageFormat::Png)
+        .map_err(|e| format!("PNG encode failed: {e}"))?;
+    if let Some(parent) = out.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(out, &bytes).map_err(|e| format!("Failed writing PNG: {e}"))?;
+    Ok(bytes.len() as u64)
+}
+
+/// Saves RGBA8 pixels into a valid single-page PDF 1.4 document using an embedded
+/// `/DeviceRGB` image XObject, returning the written byte count.
+pub fn save_rgba_as_pdf(
+    rgba: &[u8],
+    width: u32,
+    height: u32,
+    out: &std::path::Path,
+) -> Result<u64, String> {
+    if width == 0 || height == 0 || rgba.len() != (width as usize) * (height as usize) * 4 {
+        return Err("Invalid RGBA buffer for PDF export.".to_string());
+    }
+    let mut rgb = Vec::with_capacity((width as usize) * (height as usize) * 3);
+    for px in rgba.chunks_exact(4) {
+        rgb.push(px[0]);
+        rgb.push(px[1]);
+        rgb.push(px[2]);
+    }
+    let pt_w = (width as f64 * 0.75).max(72.0);
+    let pt_h = (height as f64 * 0.75).max(72.0);
+    let content = format!("q\n{pt_w:.2} 0 0 {pt_h:.2} 0 0 cm\n/Im0 Do\nQ\n");
+
+    let mut pdf = Vec::with_capacity(rgb.len() + 1024);
+    let mut offsets: Vec<usize> = vec![0];
+    pdf.extend_from_slice(b"%PDF-1.4\n%\xE2\xE3\xCF\xD3\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(b"1 0 obj\n<< /Type /Catalog /Pages 2 0 R >>\nendobj\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(b"2 0 obj\n<< /Type /Pages /Kids [3 0 R] /Count 1 >>\nendobj\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        format!(
+            "3 0 obj\n<< /Type /Page /Parent 2 0 R /MediaBox [0 0 {pt_w:.2} {pt_h:.2}] /Resources << /XObject << /Im0 4 0 R >> >> /Contents 5 0 R >>\nendobj\n"
+        )
+        .as_bytes(),
+    );
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        format!(
+            "4 0 obj\n<< /Type /XObject /Subtype /Image /Width {width} /Height {height} /ColorSpace /DeviceRGB /BitsPerComponent 8 /Length {} >>\nstream\n",
+            rgb.len()
+        )
+        .as_bytes(),
+    );
+    pdf.extend_from_slice(&rgb);
+    pdf.extend_from_slice(b"\nendstream\nendobj\n");
+
+    offsets.push(pdf.len());
+    pdf.extend_from_slice(
+        format!(
+            "5 0 obj\n<< /Length {} >>\nstream\n{content}endstream\nendobj\n",
+            content.len()
+        )
+        .as_bytes(),
+    );
+
+    let xref_pos = pdf.len();
+    pdf.extend_from_slice(format!("xref\n0 {}\n0000000000 65535 f \n", offsets.len()).as_bytes());
+    for off in offsets.iter().skip(1) {
+        pdf.extend_from_slice(format!("{off:010} 00000 n \n").as_bytes());
+    }
+    pdf.extend_from_slice(
+        format!(
+            "trailer\n<< /Size {} /Root 1 0 R >>\nstartxref\n{xref_pos}\n%%EOF\n",
+            offsets.len()
+        )
+        .as_bytes(),
+    );
+
+    if let Some(parent) = out.parent() {
+        let _ = std::fs::create_dir_all(parent);
+    }
+    std::fs::write(out, &pdf).map_err(|e| format!("Failed writing PDF: {e}"))?;
+    Ok(pdf.len() as u64)
+}
+
+/// Reads `(width, height)` from raw PNG header bytes (returns `(0, 0)` for unknown formats).
+pub fn read_image_dims_from_bytes(bytes: &[u8]) -> (u32, u32) {
+    if bytes.len() >= 24 && &bytes[0..8] == b"\x89PNG\r\n\x1a\n" {
+        let w = u32::from_be_bytes([bytes[16], bytes[17], bytes[18], bytes[19]]);
+        let h = u32::from_be_bytes([bytes[20], bytes[21], bytes[22], bytes[23]]);
+        return (w, h);
+    }
+    // Minimal JPEG SOF0/SOF2 marker scan
+    if bytes.len() >= 4 && bytes[0] == 0xFF && bytes[1] == 0xD8 {
+        let mut i = 2usize;
+        while i + 9 < bytes.len() {
+            if bytes[i] != 0xFF {
+                i += 1;
+                continue;
+            }
+            let m = bytes[i + 1];
+            if m == 0xD8 || m == 0xD9 {
+                i += 2;
+                continue;
+            }
+            let seg_len = u16::from_be_bytes([bytes[i + 2], bytes[i + 3]]) as usize;
+            if (m == 0xC0 || m == 0xC2) && i + 9 < bytes.len() {
+                let h = u16::from_be_bytes([bytes[i + 5], bytes[i + 6]]) as u32;
+                let w = u16::from_be_bytes([bytes[i + 7], bytes[i + 8]]) as u32;
+                return (w, h);
+            }
+            if seg_len < 2 {
+                break;
+            }
+            i += 2 + seg_len;
+        }
+    }
+    (0, 0)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn encodes_rgba_to_valid_png_and_pdf() {
+        let rgba = vec![0x33u8, 0x66, 0xCC, 0xFF, 0xEE, 0x44, 0x22, 0xFF, 0x11, 0xAA, 0x88, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF];
+        let tmp = std::env::temp_dir().join("vane_capture_test");
+        let _ = std::fs::create_dir_all(&tmp);
+        let png_path = tmp.join("sample.png");
+        let pdf_path = tmp.join("sample.pdf");
+
+        let png_sz = save_rgba_as_png(&rgba, 2, 2, &png_path).unwrap();
+        assert!(png_sz > 24);
+        let png_bytes = std::fs::read(&png_path).unwrap();
+        assert_eq!(read_image_dims_from_bytes(&png_bytes), (2, 2));
+
+        let pdf_sz = save_rgba_as_pdf(&rgba, 2, 2, &pdf_path).unwrap();
+        assert!(pdf_sz > 100);
+        let pdf_bytes = std::fs::read(&pdf_path).unwrap();
+        assert!(pdf_bytes.starts_with(b"%PDF-1.4"));
+        assert!(pdf_bytes.ends_with(b"%%EOF\n"));
+
+        let _ = std::fs::remove_dir_all(&tmp);
+    }
+}

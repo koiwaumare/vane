@@ -963,6 +963,76 @@ pub struct DownloadEntry {
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
 #[serde(rename_all = "snake_case")]
+pub enum ButtonMaterialStyle {
+    #[default]
+    LiquidGlass,
+    WindowsFluent,
+    OpaqueMatte,
+    MaterialYou,
+}
+
+impl ButtonMaterialStyle {
+    pub const ALL: [ButtonMaterialStyle; 4] = [
+        ButtonMaterialStyle::LiquidGlass,
+        ButtonMaterialStyle::WindowsFluent,
+        ButtonMaterialStyle::OpaqueMatte,
+        ButtonMaterialStyle::MaterialYou,
+    ];
+
+    pub fn id(self) -> &'static str {
+        match self {
+            ButtonMaterialStyle::LiquidGlass => "liquid_glass",
+            ButtonMaterialStyle::WindowsFluent => "windows_fluent",
+            ButtonMaterialStyle::OpaqueMatte => "opaque_matte",
+            ButtonMaterialStyle::MaterialYou => "material_you",
+        }
+    }
+
+    pub fn label(self) -> &'static str {
+        match self {
+            ButtonMaterialStyle::LiquidGlass => "Liquid Glass",
+            ButtonMaterialStyle::WindowsFluent => "Windows Fluent",
+            ButtonMaterialStyle::OpaqueMatte => "Opaque Matte",
+            ButtonMaterialStyle::MaterialYou => "Material You",
+        }
+    }
+
+    pub fn description(self) -> &'static str {
+        match self {
+            ButtonMaterialStyle::LiquidGlass => "Specular glass bevel, dome sheen, and click-origin press wave.",
+            ButtonMaterialStyle::WindowsFluent => "Crisp WinUI Acrylic/Mica elevation with subtle top highlight rim.",
+            ButtonMaterialStyle::OpaqueMatte => "Calm matte Apple Sequoia surfaces with hairline borders.",
+            ButtonMaterialStyle::MaterialYou => "Soft Material 3 tonal containers tinted by your active accent.",
+        }
+    }
+
+    pub fn from_id(raw: &str) -> Option<Self> {
+        match raw.trim().to_ascii_lowercase().as_str() {
+            "liquid_glass" | "liquid" | "glass" => Some(ButtonMaterialStyle::LiquidGlass),
+            "windows_fluent" | "fluent" | "mica" => Some(ButtonMaterialStyle::WindowsFluent),
+            "opaque_matte" | "opaque" | "matte" => Some(ButtonMaterialStyle::OpaqueMatte),
+            "material_you" | "m3" => Some(ButtonMaterialStyle::MaterialYou),
+            _ => None,
+        }
+    }
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct CaptureEntry {
+    pub id: String,
+    pub title: String,
+    pub source_url: String,
+    pub mode: String,
+    pub format: String,
+    pub file_path: String,
+    pub width: u32,
+    pub height: u32,
+    pub size_bytes: u64,
+    pub timestamp_ms: u64,
+}
+
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize, Deserialize, Default)]
+#[serde(rename_all = "snake_case")]
 pub enum WindowSurfaceStyle {
     #[default]
     Opaque,
@@ -1416,6 +1486,10 @@ pub struct AppStateSnapshot {
     pub pinned_extension_ids: Vec<String>,
     #[serde(default)]
     pub window_surface_style: WindowSurfaceStyle,
+    #[serde(default)]
+    pub button_material_style: ButtonMaterialStyle,
+    #[serde(default)]
+    pub captures: Vec<CaptureEntry>,
     #[serde(default = "default_true")]
     pub auto_group_on_open: bool,
     #[serde(default = "default_auto_group_rules")]
@@ -1632,6 +1706,8 @@ impl Default for AppStateSnapshot {
             ext_pin_new_to_toolbar: true,
             pinned_extension_ids: Vec::new(),
             window_surface_style: WindowSurfaceStyle::Opaque,
+            button_material_style: ButtonMaterialStyle::LiquidGlass,
+            captures: Vec::new(),
             auto_group_on_open: true,
             auto_group_rules: default_auto_group_rules(),
             block_ad_popups: true,
@@ -1998,5 +2074,29 @@ mod tests {
         assert_eq!(VeilRegion::default(), VeilRegion::Off);
         let cust = VeilSearchEngine::Custom.search_url("hello", "ch", "https://whoogle.local/search?q={query}");
         assert_eq!(cust, "https://whoogle.local/search?q=hello");
+    }
+
+    #[test]
+    fn button_material_and_capture_entry_round_trip() {
+        for m in ButtonMaterialStyle::ALL {
+            let j = serde_json::to_string(&m).unwrap();
+            assert_eq!(serde_json::from_str::<ButtonMaterialStyle>(&j).unwrap(), m);
+            assert_eq!(ButtonMaterialStyle::from_id(m.id()), Some(m));
+            assert!(!m.label().is_empty() && !m.description().is_empty());
+        }
+        let entry = CaptureEntry {
+            id: "cap_1".to_string(),
+            title: "Example Page".to_string(),
+            source_url: "https://example.com".to_string(),
+            mode: "region".to_string(),
+            format: "png".to_string(),
+            file_path: "C:\\Vane\\cap_1.png".to_string(),
+            width: 1280,
+            height: 720,
+            size_bytes: 12345,
+            timestamp_ms: 1_700_000_000_000,
+        };
+        let s = serde_json::to_string(&entry).unwrap();
+        assert_eq!(serde_json::from_str::<CaptureEntry>(&s).unwrap(), entry);
     }
 }

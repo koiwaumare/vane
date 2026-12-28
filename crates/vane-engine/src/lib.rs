@@ -55,7 +55,8 @@ pub use cef_osr::{
 };
 pub use capture::{
     capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,
-    crop_captured_to_png_bytes, CapturedFrame,
+    crop_captured_to_png_bytes, read_image_dims_from_bytes, save_rgba_as_pdf, save_rgba_as_png,
+    vane_captures_dir, CapturedFrame,
 };
 pub use cws::{
     discard_staged_extension, finalize_staged_extension, parse_cws_extension_id,
@@ -189,6 +190,16 @@ pub enum EngineEvent {
     SavePdfRequested { filename: String, b64: String },
     NewtabSuggestRequested { tab_id: u64, query: String },
     NotesSaveRequested { json: String },
+    CaptureCompleted {
+        tab_id: u64,
+        mode: String,
+        format: String,
+        file_path: String,
+        width: u32,
+        height: u32,
+        size_bytes: u64,
+        error: Option<String>,
+    },
     Notice { message: String, is_error: bool },
 }
 
@@ -1253,6 +1264,11 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
 
       const src = vaneAudioCtx.createMediaElementSource(el);
       const gain = vaneAudioCtx.createGain();
+      // Subsonic 24Hz DC/rumble highpass filter (keeps speakers clean at high boost)
+      const subsonicHp = vaneAudioCtx.createBiquadFilter();
+      subsonicHp.type = 'highpass';
+      subsonicHp.frequency.value = 24;
+      subsonicHp.Q.value = 0.707;
       const bands = SONIC_FREQS.map(function(freq, idx){
         const f = vaneAudioCtx.createBiquadFilter();
         f.type = idx === 0 ? 'lowshelf' : (idx === SONIC_FREQS.length - 1 ? 'highshelf' : 'peaking');
@@ -1318,22 +1334,29 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       conv.buffer = buildImpulse(vaneAudioCtx, 'live_stage');
       const ambWet = vaneAudioCtx.createGain(); ambWet.gain.value = 0.0;
 
-      // Master L/R Balance + Makeup + Soft-Knee Studio Mastering Compressor
+      // Master L/R Balance + Makeup + 2-Stage Studio Mastering Dynamics (Glue Compressor + True-Peak Safety Limiter)
       const balance = vaneAudioCtx.createStereoPanner ? vaneAudioCtx.createStereoPanner() : vaneAudioCtx.createGain();
       const makeup = vaneAudioCtx.createGain(); makeup.gain.value = 1.0;
+      const glueComp = vaneAudioCtx.createDynamicsCompressor();
+      glueComp.threshold.value = -10.0;
+      glueComp.knee.value = 24;
+      glueComp.ratio.value = 2.4;
+      glueComp.attack.value = 0.015;
+      glueComp.release.value = 0.18;
       const limiter = vaneAudioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -6.0;
-      limiter.knee.value = 18;
-      limiter.ratio.value = 4;
-      limiter.attack.value = 0.008;
-      limiter.release.value = 0.14;
+      limiter.threshold.value = -1.0;
+      limiter.knee.value = 2;
+      limiter.ratio.value = 20;
+      limiter.attack.value = 0.002;
+      limiter.release.value = 0.08;
 
       const analyser = vaneAudioCtx.createAnalyser();
       analyser.fftSize = 512;
       analyser.smoothingTimeConstant = 0.72;
       vaneSonicAnalyser = analyser;
 
-      src.connect(gain);
+      src.connect(subsonicHp);
+      subsonicHp.connect(gain);
       let head = gain;
       bands.forEach(function(b){ head.connect(b); head = b; });
       head.connect(warmBody);
@@ -1381,15 +1404,16 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       ambWet.connect(balance);
 
       balance.connect(makeup);
-      makeup.connect(limiter);
+      makeup.connect(glueComp);
+      glueComp.connect(limiter);
       limiter.connect(analyser);
       analyser.connect(vaneAudioCtx.destination);
 
       const chain = {
-        gain, bands, warmBody, deHarsh, tweeterShelf, subGain, dryGain, stageGain,
+        gain, subsonicHp, bands, warmBody, deHarsh, tweeterShelf, subGain, dryGain, stageGain,
         midPresence, vocalPanner, vocalGain, spkL, spkR, flGain, frGain, spkGain,
         rearL, rearR, slGain, srGain, rearLp, sideL, sideR,
-        haasWet, conv, ambWet, balance, makeup, limiter, lastMode: ''
+        haasWet, conv, ambWet, balance, makeup, glueComp, limiter, lastMode: ''
       };
       vaneNodeMap.set(el, chain);
       return chain;
@@ -1398,13 +1422,13 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     }
   }
   function presetEqFor(mode){
-    if(mode === 'dolby_cinema') return [6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5.0, 6.0, 6.5];
-    if(mode === 'concert_hall') return [4.5, 3.5, 2.0, 0.5, 0.0, 1.5, 3.0, 4.5, 5.5, 5.0];
-    if(mode === 'studio_clarity') return [-2.5, -1.5, -1.0, 0.0, 2.0, 4.5, 6.0, 5.5, 4.5, 3.5];
-    if(mode === 'live_stage') return [5.5, 4.0, 1.5, -1.0, 1.0, 3.0, 4.5, 5.5, 6.0, 5.0];
-    if(mode === 'bass_boost') return [10.5, 9.5, 6.5, 3.0, 0.0, -1.0, 0.5, 1.5, 2.5, 2.0];
-    if(mode === 'acoustic_lounge') return [3.0, 2.5, 1.5, 2.0, 1.5, 2.5, 3.5, 2.5, 2.0, 1.5];
-    if(mode === 'night_mode') return [-2.0, 0.0, 1.5, 2.5, 3.5, 3.5, 2.0, 0.0, -1.5, -2.5];
+    if(mode === 'dolby_cinema') return [5.0, 4.2, 2.0, -1.2, -0.4, 1.2, 2.4, 3.2, 3.4, 3.0];
+    if(mode === 'concert_hall') return [3.8, 3.0, 1.6, 0.4, 0.0, 1.2, 2.2, 3.0, 3.2, 2.8];
+    if(mode === 'studio_clarity') return [-2.0, -1.2, -0.8, 0.0, 1.8, 3.6, 4.4, 3.8, 3.0, 2.2];
+    if(mode === 'live_stage') return [4.5, 3.5, 1.5, -0.8, 0.8, 2.2, 3.0, 3.4, 3.6, 2.8];
+    if(mode === 'bass_boost') return [8.5, 7.5, 4.8, 2.0, 0.0, -0.8, 0.4, 1.2, 1.8, 1.4];
+    if(mode === 'acoustic_lounge') return [2.8, 2.2, 1.4, 1.6, 1.2, 2.0, 2.8, 2.0, 1.6, 1.2];
+    if(mode === 'night_mode') return [-2.0, 0.0, 1.2, 2.0, 2.8, 2.8, 1.6, 0.0, -1.2, -2.0];
     return [0,0,0,0,0,0,0,0,0,0];
   }
   function applyAudioEnhanceToEl(el){
@@ -1464,7 +1488,8 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     chain.tweeterShelf.gain.setTargetAtTime(clampedAir, now, smooth);
     const bodyGain = (mode === 'off') ? 0.0 : (mode === 'bass_boost' ? 1.8 : 1.2);
     chain.warmBody.gain.setTargetAtTime(bodyGain, now, smooth);
-    const dhGain = (mode === 'off') ? 0.0 : -1.8;
+    const boostHarshTrim = boost > 150 ? Math.min(1.7, (boost - 150.0) * 0.008) : 0.0;
+    const dhGain = ((mode === 'off') ? 0.0 : -1.8) - boostHarshTrim;
     chain.deHarsh.gain.setTargetAtTime(dhGain, now, smooth);
     if(chain.balance && chain.balance.pan){
       chain.balance.pan.setTargetAtTime(lrBal / 100.0, now, smooth);
@@ -1500,14 +1525,15 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     chain.subGain.gain.setTargetAtTime(subLin, now, smooth);
 
     let dryW = surroundMask !== 63 ? 0.22 : 1.0, stgW = surroundMask !== 63 ? 0.86 : 0.0, wet = 0.0, amb = ambPct / 100.0 * 0.34, mk = 1.02, vocPres = 0.0;
-    chain.limiter.threshold.setTargetAtTime(-6.0, now, smooth);
+    chain.glueComp.threshold.setTargetAtTime(-10.0, now, smooth);
+    chain.limiter.threshold.setTargetAtTime(-1.0, now, smooth);
     if(mode === 'dolby_cinema'){ dryW = 0.56; stgW = 0.72; wet = 0.20; amb = Math.max(amb, 0.16); mk = 1.12; vocPres = 1.1; }
     else if(mode === 'concert_hall'){ dryW = 0.50; stgW = 0.80; wet = 0.24; amb = Math.max(amb, 0.26); mk = 1.15; vocPres = 1.0; }
     else if(mode === 'live_stage'){ dryW = 0.48; stgW = 0.84; wet = 0.26; amb = Math.max(amb, 0.22); mk = 1.16; vocPres = 1.2; }
     else if(mode === 'acoustic_lounge'){ dryW = 0.68; stgW = 0.58; wet = 0.14; amb = Math.max(amb, 0.14); mk = 1.08; vocPres = 1.0; }
     else if(mode === 'studio_clarity'){ dryW = 0.78; stgW = 0.44; wet = 0.06; mk = 1.08; vocPres = 1.3; }
     else if(mode === 'bass_boost'){ dryW = 0.90; stgW = 0.26; mk = 1.08; }
-    else if(mode === 'night_mode'){ dryW = 0.84; stgW = 0.36; chain.limiter.threshold.setTargetAtTime(-15, now, smooth); mk = 1.18; vocPres = 1.2; }
+    else if(mode === 'night_mode'){ dryW = 0.84; stgW = 0.36; chain.glueComp.threshold.setTargetAtTime(-18.0, now, smooth); mk = 1.18; vocPres = 1.2; }
     else if(mode === 'custom'){ dryW = 0.72; stgW = widthPct > 105 ? 0.56 : 0.22; mk = 1.08; vocPres = 0.8; }
 
     chain.dryGain.gain.setTargetAtTime(dryW, now, smooth);
@@ -3883,6 +3909,205 @@ impl VaneEngine {
         }
     }
 
+    /// Captures a WebView2 tab via Chrome DevTools Protocol (`Page.captureScreenshot` for PNG/JPEG,
+    /// `Page.printToPDF` for PDF), emitting `EngineEvent::CaptureCompleted` when saved.
+    pub fn capture_tab_cdp(
+        &self,
+        tab_id: u64,
+        mode: &str,
+        format: &str,
+        clip_css: Option<(f64, f64, f64, f64)>,
+        out_path: PathBuf,
+    ) {
+        let tx = self.tx.clone();
+        let repaint = self.repaint.clone();
+        let mode_s = mode.to_string();
+        let fmt_s = format.to_ascii_lowercase();
+        let path_s = out_path.to_string_lossy().to_string();
+
+        #[cfg(target_os = "windows")]
+        {
+            use webview2_com::CallDevToolsProtocolMethodCompletedHandler;
+            use windows_core::PCWSTR;
+
+            let Some(view) = self.views.get(&tab_id) else {
+                let _ = tx.send(EngineEvent::CaptureCompleted {
+                    tab_id,
+                    mode: mode_s,
+                    format: fmt_s,
+                    file_path: path_s,
+                    width: 0,
+                    height: 0,
+                    size_bytes: 0,
+                    error: Some("Tab WebView not available.".to_string()),
+                });
+                repaint();
+                return;
+            };
+
+            let (method, params) = if fmt_s == "pdf" {
+                (
+                    "Page.printToPDF",
+                    serde_json::json!({
+                        "printBackground": true,
+                        "preferCSSPageSize": false,
+                    })
+                    .to_string(),
+                )
+            } else {
+                let mut obj = serde_json::json!({
+                    "format": if fmt_s == "jpeg" { "jpeg" } else { "png" },
+                    "captureBeyondViewport": mode_s == "full",
+                    "fromSurface": true,
+                });
+                if fmt_s == "jpeg" {
+                    obj["quality"] = serde_json::json!(92);
+                }
+                if let Some((x, y, w, h)) = clip_css {
+                    obj["clip"] = serde_json::json!({
+                        "x": x,
+                        "y": y,
+                        "width": w.max(1.0),
+                        "height": h.max(1.0),
+                        "scale": 1.0,
+                    });
+                }
+                ("Page.captureScreenshot", obj.to_string())
+            };
+
+            let method_w: Vec<u16> = format!("{method}\0").encode_utf16().collect();
+            let params_w: Vec<u16> = params.encode_utf16().chain(std::iter::once(0)).collect();
+            let tx_cb = tx.clone();
+            let repaint_cb = repaint.clone();
+            let mode_cb = mode_s.clone();
+            let fmt_cb = fmt_s.clone();
+            let out_cb = out_path.clone();
+
+            let handler = CallDevToolsProtocolMethodCompletedHandler::create(Box::new(
+                move |hr: windows_core::Result<()>, json_res: String| -> windows_core::Result<()> {
+                    let path_str = out_cb.to_string_lossy().to_string();
+                    if let Err(e) = hr {
+                        let _ = tx_cb.send(EngineEvent::CaptureCompleted {
+                            tab_id,
+                            mode: mode_cb,
+                            format: fmt_cb,
+                            file_path: path_str,
+                            width: 0,
+                            height: 0,
+                            size_bytes: 0,
+                            error: Some(format!("Capture failed: {e}")),
+                        });
+                        repaint_cb();
+                        return Ok(());
+                    }
+                    let parsed = serde_json::from_str::<serde_json::Value>(&json_res).ok();
+                    let b64 = parsed
+                        .as_ref()
+                        .and_then(|v| v.get("data"))
+                        .and_then(|v| v.as_str());
+                    let Some(b64_str) = b64 else {
+                        let _ = tx_cb.send(EngineEvent::CaptureCompleted {
+                            tab_id,
+                            mode: mode_cb,
+                            format: fmt_cb,
+                            file_path: path_str,
+                            width: 0,
+                            height: 0,
+                            size_bytes: 0,
+                            error: Some("Empty capture payload.".to_string()),
+                        });
+                        repaint_cb();
+                        return Ok(());
+                    };
+                    let Some(bytes) = crate::pdf::decode_base64(b64_str) else {
+                        let _ = tx_cb.send(EngineEvent::CaptureCompleted {
+                            tab_id,
+                            mode: mode_cb,
+                            format: fmt_cb,
+                            file_path: path_str,
+                            width: 0,
+                            height: 0,
+                            size_bytes: 0,
+                            error: Some("Invalid base64 capture data.".to_string()),
+                        });
+                        repaint_cb();
+                        return Ok(());
+                    };
+                    if let Some(parent) = out_cb.parent() {
+                        let _ = std::fs::create_dir_all(parent);
+                    }
+                    match std::fs::write(&out_cb, &bytes) {
+                        Ok(()) => {
+                            let (w, h) = if fmt_cb == "pdf" {
+                                (0, 0)
+                            } else {
+                                read_image_dims_from_bytes(&bytes)
+                            };
+                            let _ = tx_cb.send(EngineEvent::CaptureCompleted {
+                                tab_id,
+                                mode: mode_cb,
+                                format: fmt_cb,
+                                file_path: path_str,
+                                width: w,
+                                height: h,
+                                size_bytes: bytes.len() as u64,
+                                error: None,
+                            });
+                        }
+                        Err(e) => {
+                            let _ = tx_cb.send(EngineEvent::CaptureCompleted {
+                                tab_id,
+                                mode: mode_cb,
+                                format: fmt_cb,
+                                file_path: path_str,
+                                width: 0,
+                                height: 0,
+                                size_bytes: 0,
+                                error: Some(format!("Write failed: {e}")),
+                            });
+                        }
+                    }
+                    repaint_cb();
+                    Ok(())
+                },
+            ));
+
+            let call_res = unsafe {
+                view.controller()
+                    .CoreWebView2()
+                    .and_then(|core| core.CallDevToolsProtocolMethod(PCWSTR(method_w.as_ptr()), PCWSTR(params_w.as_ptr()), &handler))
+            };
+            if let Err(e) = call_res {
+                let _ = tx.send(EngineEvent::CaptureCompleted {
+                    tab_id,
+                    mode: mode_s,
+                    format: fmt_s,
+                    file_path: path_s,
+                    width: 0,
+                    height: 0,
+                    size_bytes: 0,
+                    error: Some(format!("CDP invoke failed: {e}")),
+                });
+                repaint();
+            }
+        }
+        #[cfg(not(target_os = "windows"))]
+        {
+            let _ = clip_css;
+            let _ = tx.send(EngineEvent::CaptureCompleted {
+                tab_id,
+                mode: mode_s,
+                format: fmt_s,
+                file_path: path_s,
+                width: 0,
+                height: 0,
+                size_bytes: 0,
+                error: Some("CDP capture is currently Windows-only.".to_string()),
+            });
+            repaint();
+        }
+    }
+
     pub fn eval_devtools(&self, tab_id: u64, code: &str) {
         let js_arg = serde_json::to_string(code).unwrap_or_else(|_| "\"\"".to_string());
         if let Some(view) = self.views.get(&tab_id) {
@@ -4875,7 +5100,9 @@ mod tests {
     fn acoustics_dsp_uses_warm_deharsh_and_itd_crossfeed_not_comb_haas() {
         assert!(MEDIA_BRIDGE_JS.contains("deHarsh"));
         assert!(MEDIA_BRIDGE_JS.contains("0.00038"));
-        assert!(MEDIA_BRIDGE_JS.contains("limiter.knee.value = 18"));
+        assert!(MEDIA_BRIDGE_JS.contains("subsonicHp"));
+        assert!(MEDIA_BRIDGE_JS.contains("glueComp.knee.value = 24"));
+        assert!(MEDIA_BRIDGE_JS.contains("limiter.threshold.value = -1.0"));
         assert!(MEDIA_BRIDGE_JS.contains("warmBody"));
         assert!(!MEDIA_BRIDGE_JS.contains("delayR.delayTime.value = 0.016"));
     }

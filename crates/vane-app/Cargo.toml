@@ -4,6 +4,10 @@ version.workspace = true
 edition.workspace = true
 license.workspace = true
 
+[features]
+default = []
+wgpu-glass = ["eframe/wgpu"]
+
 [dependencies]
 eframe.workspace = true
 raw-window-handle.workspace = true

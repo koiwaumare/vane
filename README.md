@@ -2,6 +2,13 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.45)
+
+- **Button & Surface Material Studio (`Settings -> Appearance`):** Added selectable `Liquid Glass` (curved dome sheen, specular lip, click-origin press wave), `Windows Fluent`, `Opaque Matte`, and `Material You` styles across all native controls and `vane://` internal pages, plus an optional `wgpu-glass` Cargo feature flag.
+- **Ultra-Slim Capsule Search Bars:** Upgraded Hover Address Bar (`38px` pill) and Universal Search (`42px` pill) with detached `16px` rounded suggestion sheets separated by a `6px` channel while preserving real website favicons.
+- **Compact Unified Media + Vane Acoustics Dock & Mature vAudio DSP:** Merged Expanded Sidebar media and Acoustics into one sleek `50px` glass pill, unified the Hover Rail button with animated EQ bars and live Now Playing inside the Acoustics popover, and upgraded vAudio DSP with a `24 Hz` subsonic HPF, 2-stage glue compressor + `-1.0 dB` true-peak safety limiter, and re-voiced zero-squeak EQ presets.
+- **Vane Capture (`vane://captures`, `Ctrl+Shift+S`):** Added a Hover Rail capture button right above Media/Acoustics, `...` menu entries, floating `Visible / Region / Full Page` + `PNG / JPEG / PDF` capture toolbar, interactive region crop overlay, native WebView2 CDP screenshot/PDF capture, and the dedicated `vane://captures` gallery page.
+
 ## Highlights (v1.6.44)
 
 - **Obsidian-Graphite Hybrid Dark Mode (Apple Pro + OLED):** Replaced muddy accent-tinted dark surfaces with a unified neutral matte hierarchy (`#0E1013` canvas, `#121418` sidebar, `#1C1F24` popups/cards, `#252930` interactive surfaces) with focused accent signals, subtle `1px` top specular rims, and synchronized `vane://` internal pages (Start Page, PDF Studio, Notes).

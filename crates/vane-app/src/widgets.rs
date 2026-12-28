@@ -15,21 +15,8 @@ pub fn apple_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Pal
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("ab_h"), resp.hovered());
-    let dark = p.canvas.r() < 40;
-    let base_fill = if dark { p.surface } else { p.surface_elevated };
-    let fill = lerp_color(base_fill, p.surface_hover, ht);
-    let border = lerp_color(p.border, p.accent.gamma_multiply(0.55), ht);
-    ui.painter().rect_filled(rect, 8.0, fill);
-    ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-    if dark {
-        ui.painter().line_segment(
-            [
-                egui::pos2(rect.min.x + 6.0, rect.min.y + 1.0),
-                egui::pos2(rect.max.x - 6.0, rect.min.y + 1.0),
-            ],
-            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
-        );
-    }
+    theme::paint_material_surface(ui.painter(), rect, 8.0, p, false, ht, resp.is_pointer_button_down_on());
+    theme::paint_press_wave(ui.painter(), ctx, resp.id, rect, 8.0, &resp, p);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -54,8 +41,8 @@ pub fn apple_primary_button(
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("apb_h"), resp.hovered());
-    let fill = lerp_color(p.accent, Color32::WHITE, ht * 0.14);
-    ui.painter().rect_filled(rect, 8.0, fill);
+    theme::paint_material_surface(ui.painter(), rect, 8.0, p, true, ht, resp.is_pointer_button_down_on());
+    theme::paint_press_wave(ui.painter(), ctx, resp.id, rect, 8.0, &resp, p);
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,
@@ -233,15 +220,11 @@ pub fn vane_accent_pill_button(
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("vap_h"), resp.hovered());
+    theme::paint_material_surface(ui.painter(), rect, 999.0, p, primary, ht, resp.is_pointer_button_down_on());
+    theme::paint_press_wave(ui.painter(), ctx, resp.id, rect, 999.0, &resp, p);
     if primary {
-        let base = lerp_color(p.accent, Color32::WHITE, ht * 0.12);
-        ui.painter().rect_filled(rect, 999.0, base);
         ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, p.accent_on);
     } else {
-        let fill = lerp_color(p.accent_soft, p.accent.gamma_multiply(0.24), ht);
-        let border = lerp_color(p.border, p.accent.gamma_multiply(0.75), ht);
-        ui.painter().rect_filled(rect, 999.0, fill);
-        ui.painter().rect_stroke(rect, 999.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
         ui.painter().text(
             rect.center(),
             egui::Align2::CENTER_CENTER,
@@ -269,23 +252,13 @@ pub fn vane_chip_button(
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("vcb_h"), resp.hovered());
-    let fill = if selected {
-        lerp_color(p.accent, Color32::WHITE, ht * 0.12)
-    } else {
-        lerp_color(p.surface, p.accent_soft, ht)
-    };
-    let border = if selected {
-        p.accent
-    } else {
-        lerp_color(p.border, p.accent.gamma_multiply(0.7), ht)
-    };
+    theme::paint_material_surface(ui.painter(), rect, 999.0, p, selected, ht, resp.is_pointer_button_down_on());
+    theme::paint_press_wave(ui.painter(), ctx, resp.id, rect, 999.0, &resp, p);
     let fg = if selected {
         p.accent_on
     } else {
         lerp_color(p.ink, p.accent, ht * 0.7)
     };
-    ui.painter().rect_filled(rect, 999.0, fill);
-    ui.painter().rect_stroke(rect, 999.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, label, font, fg);
     resp
 }
@@ -305,18 +278,8 @@ pub fn vane_rail_pill_button(
     }
     let ht = motion::snappy_hover_t(ctx, id, resp.hovered());
     let radius = (size * 0.34).round();
-    let fill = if active {
-        lerp_color(p.accent, Color32::WHITE, ht * 0.12)
-    } else {
-        lerp_color(p.surface, p.accent_soft, ht)
-    };
-    let border = if active {
-        Color32::from_rgba_unmultiplied(255, 255, 255, 72)
-    } else {
-        lerp_color(p.border, p.accent.gamma_multiply(0.78), ht)
-    };
-    ui.painter().rect_filled(rect, radius, fill);
-    ui.painter().rect_stroke(rect, radius, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    theme::paint_material_surface(ui.painter(), rect, radius, p, active, ht, resp.is_pointer_button_down_on());
+    theme::paint_press_wave(ui.painter(), ctx, id, rect, radius, &resp, p);
     let icon_col = if active {
         p.accent_on
     } else {
@@ -389,20 +352,10 @@ pub fn audio_mode_chip(
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("amc_h"), resp.hovered());
-    let fill = if selected {
-        lerp_color(p.accent, Color32::WHITE, ht * 0.12)
-    } else {
-        lerp_color(p.surface, p.accent_soft, ht)
-    };
-    let border = if selected {
-        p.accent
-    } else {
-        lerp_color(p.border, p.accent.gamma_multiply(0.65), ht)
-    };
+    theme::paint_material_surface(ui.painter(), rect, 999.0, p, selected, ht, resp.is_pointer_button_down_on());
+    theme::paint_press_wave(ui.painter(), ctx, resp.id, rect, 999.0, &resp, p);
     let fg = if selected { p.accent_on } else { p.ink };
     let ic = if selected { p.accent_on } else { lerp_color(p.ink_muted, p.accent, ht) };
-    ui.painter().rect_filled(rect, 999.0, fill);
-    ui.painter().rect_stroke(rect, 999.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
     crate::icons::draw_audio_mode_icon(
         ui.painter(),
         egui::pos2(rect.min.x + 15.0, rect.center().y),

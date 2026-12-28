@@ -15,10 +15,11 @@ pub use extensions::{
 };
 pub use model::{
     default_auto_group_rules, AccentTheme, AppStateSnapshot, AudioSpatialMode, AutoGroupRule,
-    BlockedEvent, Bookmark, BookmarkFolder, DnsProvider, DownloadEntry, DownloadStatus,
-    HistoryEntry, NewsFeedMode, PaneFocus, SearchEngine, SecurityLevel, ShieldConfig, SplitViewState, StartupMode,
-    Tab, TabGroup, TabGroupColor, ThemeMode, VElementsDensity, VEngineBackend,
-    VEngineRenderMode, VeilRegion, VeilSearchEngine, WindowSurfaceStyle,
+    BlockedEvent, Bookmark, BookmarkFolder, ButtonMaterialStyle, CaptureEntry, DnsProvider,
+    DownloadEntry, DownloadStatus, HistoryEntry, NewsFeedMode, PaneFocus, SearchEngine,
+    SecurityLevel, ShieldConfig, SplitViewState, StartupMode, Tab, TabGroup, TabGroupColor,
+    ThemeMode, VElementsDensity, VEngineBackend, VEngineRenderMode, VeilRegion, VeilSearchEngine,
+    WindowSurfaceStyle,
 };
 pub use notes::{load_notes, save_notes_atomic, NoteFolder, NoteItem, NotesStore};
 pub use router::suspend_idle_tabs;

@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.45` (`VaneSDK v0.5.0`)** adds `ButtonMaterialStyle` (`LiquidGlass`, `WindowsFluent`, `OpaqueMatte`, `MaterialYou`) across `theme.rs`, `widgets.rs`, and `vane://` CSS (plus opt-in `wgpu-glass` feature flag), upgrades both Hover Address Bar (`38px`) and Universal Search (`42px`) into floating capsule pills with detached `6px`-gapped suggestion cards preserving real website favicons, unifies the Expanded Sidebar Media + Vane Acoustics dock (`50px`) and Hover Rail squircle with a mature 2-stage vAudio DSP chain (`24 Hz` HPF, glue compressor, `-1.0 dB` limiter, zero-squeak EQ), and ships **Vane Capture** (`vane://captures`, `Ctrl+Shift+S`, CDP PNG/JPEG/PDF + interactive region crop + gallery page).
+
 **`v1.6.44` (`VaneSDK v0.5.0`)** ships **Obsidian-Graphite Hybrid Dark Mode** (Apple Pro Graphite + OLED Obsidian: `#0E1013` canvas, `#121418` chrome, `#1C1F24` elevated popups/cards, `#252930` matte controls, `1px` top specular rims, focused accent signals only), auto-adapts light custom sidebar/tab/handle colors into dark luminance via `adapt_color_for_dark_surface`, switches `set_theme` and `set_custom_part_color` to `theme::apply_with_style`, and aligns `vane://` Start Page, PDF Studio, and Notes dark palettes.
 
 **`v1.6.43` (`VaneSDK v0.5.0`)** fixes vertical spacing and bottom clipping across all 5 popup menus by zeroing default `item_spacing.y` inside popup `CentralPanel` containers, giving micro-headers exact `16px` allocations, matching `6px` vertical and horizontal gaps in the `3×3` **Vane Acoustics** preset grid (`476px` tall), and sizing both `...` menus to `496px` (`464px` when PDF Studio is disabled).

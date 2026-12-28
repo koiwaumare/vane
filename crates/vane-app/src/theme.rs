@@ -1,7 +1,7 @@
 use eframe::egui::{self, Color32, CornerRadius, Rect, Stroke, Visuals};
 use material_colors::color::Argb;
 use material_colors::theme::ThemeBuilder;
-use vane_core::{AccentTheme, TabGroupColor, ThemeMode, WindowSurfaceStyle};
+use vane_core::{AccentTheme, ButtonMaterialStyle, TabGroupColor, ThemeMode, WindowSurfaceStyle};
 
 #[derive(Debug, Clone, Copy)]
 pub struct Palette {
@@ -24,6 +24,18 @@ pub struct Palette {
     pub warning: Color32,
     pub error: Color32,
     pub close_hover: Color32,
+    pub button_material: ButtonMaterialStyle,
+}
+
+impl Palette {
+    pub fn with_button_material(mut self, m: ButtonMaterialStyle) -> Self {
+        self.button_material = m;
+        self
+    }
+
+    pub fn is_dark(self) -> bool {
+        self.canvas.r() < 40 && self.canvas.g() < 40
+    }
 }
 
 pub fn css_hex(c: Color32) -> String {
@@ -63,6 +75,7 @@ pub fn tab_group_color(color: TabGroupColor, dark: bool) -> Color32 {
 }
 
 pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
+    let bm = ButtonMaterialStyle::LiquidGlass;
     match (mode, accent) {
         // Light mode Arc-inspired tinted frames with hue-tinted ink_muted (>= 4.5:1 contrast)
         (ThemeMode::Paper, AccentTheme::Cloud) => Palette {
@@ -85,6 +98,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Paper, AccentTheme::Blossom) => Palette {
             frame_bg: Color32::from_rgb(0xFA, 0xE8, 0xEE),
@@ -106,6 +120,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Paper, AccentTheme::Sage) => Palette {
             frame_bg: Color32::from_rgb(0xE4, 0xF2, 0xEC),
@@ -127,6 +142,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Paper, AccentTheme::Lavender) => Palette {
             frame_bg: Color32::from_rgb(0xEE, 0xEA, 0xFA),
@@ -148,6 +164,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Paper, AccentTheme::Paper) => Palette {
             frame_bg: Color32::from_rgb(0xF1, 0xF2, 0xF5),
@@ -169,6 +186,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xB4, 0x69, 0x05),
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         // Dark mode: Apple Pro Graphite + OLED Obsidian Hybrid (neutral matte, focused accents)
         (ThemeMode::Ink, AccentTheme::Cloud) => Palette {
@@ -191,6 +209,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Ink, AccentTheme::Blossom) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -212,6 +231,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Ink, AccentTheme::Sage) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -233,6 +253,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Ink, AccentTheme::Lavender) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -254,6 +275,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
         (ThemeMode::Ink, AccentTheme::Paper) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -275,6 +297,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+            button_material: bm,
         },
     }
 }
@@ -420,6 +443,7 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
                 warning: Color32::from_rgb(0xB4, 0x69, 0x05),
                 error: Color32::from_rgb(0xC8, 0x28, 0x36),
                 close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+                button_material: ButtonMaterialStyle::LiquidGlass,
             }
         }
         ThemeMode::Ink => {
@@ -454,6 +478,7 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
                 warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
                 error: Color32::from_rgb(0xF4, 0x6A, 0x72),
                 close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
+                button_material: ButtonMaterialStyle::LiquidGlass,
             }
         }
     }
@@ -585,6 +610,220 @@ pub fn paint_elevated_pill(
     shadow_alpha: f32,
 ) {
     paint_elevated_pill_with_stroke(painter, rect, radius, fill, border, 1.0, shadow_alpha);
+}
+
+/// System-wide button & floating capsule material painter driven by `p.button_material`.
+/// Supports Liquid Glass (curved dome sheen + specular lip + rim), Windows Fluent
+/// (WinUI Acrylic/Mica elevation), Opaque Matte (Sequoia hairline), and Material You (tonal).
+pub fn paint_material_surface(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    p: Palette,
+    primary: bool,
+    hover_t: f32,
+    pressed: bool,
+) {
+    let dark = p.is_dark();
+    let ht = hover_t.clamp(0.0, 1.0);
+    let r = radius.min(rect.height() * 0.5).max(0.0);
+    let inset_h = (r * 0.55).clamp(4.0, 14.0).min(rect.width() * 0.25);
+
+    match p.button_material {
+        ButtonMaterialStyle::LiquidGlass => {
+            // 1) Soft optical contact shadow
+            let sh_a = if primary {
+                if dark { 72u8 } else { 42u8 }
+            } else if dark {
+                56u8
+            } else {
+                24u8
+            };
+            let sh_col = if primary {
+                Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), sh_a)
+            } else {
+                Color32::from_rgba_unmultiplied(0x06, 0x09, 0x12, sh_a)
+            };
+            let sh_rect = rect.translate(egui::vec2(0.0, if pressed { 1.0 } else { 2.5 })).expand2(egui::vec2(0.5, 0.5));
+            painter.rect_filled(sh_rect, r + 0.5, sh_col);
+
+            // 2) Core translucent/glass body
+            let body = if primary {
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.14);
+                if pressed { lerp_color(b, Color32::BLACK, 0.10) } else { b }
+            } else {
+                let base = if dark {
+                    lerp_color(p.surface, p.surface_elevated, 0.28)
+                } else {
+                    lerp_color(p.surface_elevated, Color32::WHITE, 0.45)
+                };
+                let hov = lerp_color(base, p.surface_hover, ht * 0.85);
+                if pressed { lerp_color(hov, p.ink, 0.06) } else { hov }
+            };
+            painter.rect_filled(rect, r, body);
+
+            // 3) Upper curved dome sheen (refract-liquid-glass inspired)
+            let sheen_h = (rect.height() * 0.42).max(6.0);
+            let sheen_rect = Rect::from_min_size(rect.min + egui::vec2(1.0, 1.0), egui::vec2((rect.width() - 2.0).max(0.0), sheen_h));
+            let sheen_a = if primary {
+                if dark { 52u8 } else { 62u8 }
+            } else if dark {
+                20u8
+            } else {
+                120u8
+            };
+            let cp = painter.with_clip_rect(rect.shrink(0.5));
+            cp.rect_filled(sheen_rect, (r - 1.0).max(0.0), Color32::from_rgba_unmultiplied(255, 255, 255, sheen_a));
+
+            // 4) Top specular lip + delicate bottom bevel
+            let lip_a = if primary {
+                if dark { 118u8 } else { 155u8 }
+            } else if dark {
+                (62.0 + ht * 32.0) as u8
+            } else {
+                220u8
+            };
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, lip_a)),
+            );
+            let bot_a = if dark { 20u8 } else { 16u8 };
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h, rect.max.y - 1.0)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, bot_a)),
+            );
+
+            // 5) Crisp glass rim stroke
+            let rim = if primary {
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 88 } else { 110 })
+            } else if dark {
+                lerp_color(Color32::from_rgba_unmultiplied(255, 255, 255, 42), p.accent.gamma_multiply(0.75), ht * 0.7)
+            } else {
+                lerp_color(Color32::from_rgba_unmultiplied(15, 23, 42, 32), p.accent.gamma_multiply(0.72), ht * 0.7)
+            };
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
+        }
+        ButtonMaterialStyle::WindowsFluent => {
+            let body = if primary {
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.10);
+                if pressed { lerp_color(b, Color32::BLACK, 0.08) } else { b }
+            } else {
+                let base = if dark { p.surface } else { p.surface_elevated };
+                let hov = lerp_color(base, p.surface_hover, ht);
+                if pressed { lerp_color(hov, p.canvas, 0.14) } else { hov }
+            };
+            painter.rect_filled(rect, r, body);
+            let rim = if primary {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+            } else {
+                lerp_color(p.border, p.accent.gamma_multiply(0.55), ht * 0.65)
+            };
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+                Stroke::new(
+                    1.0_f32,
+                    if dark {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, 190)
+                    },
+                ),
+            );
+        }
+        ButtonMaterialStyle::OpaqueMatte => {
+            let body = if primary {
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.10);
+                if pressed { lerp_color(b, Color32::BLACK, 0.08) } else { b }
+            } else {
+                let base = if dark { p.surface } else { p.surface_elevated };
+                lerp_color(base, p.surface_hover, ht)
+            };
+            painter.rect_filled(rect, r, body);
+            let border = if primary {
+                p.accent
+            } else {
+                lerp_color(p.border, p.accent.gamma_multiply(0.55), ht * 0.65)
+            };
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+            if dark && !primary {
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+                );
+            }
+        }
+        ButtonMaterialStyle::MaterialYou => {
+            let body = if primary {
+                lerp_color(p.accent, Color32::WHITE, ht * 0.12)
+            } else {
+                let tonal = lerp_color(p.surface, p.accent, if dark { 0.18 } else { 0.10 });
+                lerp_color(tonal, p.accent_soft, ht * 0.6)
+            };
+            painter.rect_filled(rect, r, body);
+            let border = if primary {
+                Color32::TRANSPARENT
+            } else {
+                lerp_color(p.border, p.accent.gamma_multiply(0.55), ht * 0.65)
+            };
+            if border != Color32::TRANSPARENT {
+                painter.rect_stroke(rect, r, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+            }
+        }
+    }
+}
+
+/// Click-origin refractive press wave for Liquid Glass buttons (`shade-glass-button-press` physics).
+pub fn paint_press_wave(
+    painter: &egui::Painter,
+    ctx: &egui::Context,
+    id: egui::Id,
+    rect: Rect,
+    radius: f32,
+    resp: &egui::Response,
+    p: Palette,
+) {
+    if p.button_material != ButtonMaterialStyle::LiquidGlass || crate::motion::is_reduce_motion() {
+        return;
+    }
+    let state_id = id.with("vane_lg_wave");
+    if resp.clicked() || (resp.is_pointer_button_down_on() && ctx.input(|i| i.pointer.primary_pressed())) {
+        let origin = resp
+            .interact_pointer_pos()
+            .unwrap_or_else(|| rect.center());
+        ctx.data_mut(|d| {
+            d.insert_temp(state_id, (origin, std::time::Instant::now()));
+        });
+    }
+    let active: Option<(egui::Pos2, std::time::Instant)> = ctx.data(|d| d.get_temp(state_id));
+    if let Some((origin, started)) = active {
+        let elapsed = started.elapsed().as_secs_f32();
+        let dur = 0.56_f32;
+        if elapsed >= dur {
+            ctx.data_mut(|d| {
+                d.remove::<(egui::Pos2, std::time::Instant)>(state_id);
+            });
+            return;
+        }
+        let t = (elapsed / dur).clamp(0.0, 1.0);
+        let ease = 1.0 - (1.0 - t).powf(2.1);
+        let max_r = rect.width().hypot(rect.height()) * 0.78;
+        let cur_r = (max_r * ease).max(4.0);
+        let alpha = ((1.0 - t).powf(1.5) * 92.0).round() as u8;
+        let cp = painter.with_clip_rect(rect.shrink(1.0));
+        cp.circle_filled(
+            origin,
+            cur_r,
+            Color32::from_rgba_unmultiplied(255, 255, 255, alpha / 3),
+        );
+        cp.circle_stroke(
+            origin,
+            cur_r,
+            Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, alpha)),
+        );
+        let _ = radius;
+        ctx.request_repaint_after(std::time::Duration::from_millis(16));
+    }
 }
 
 fn build_visuals_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) -> Visuals {
