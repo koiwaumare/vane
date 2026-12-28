@@ -4352,55 +4352,90 @@ impl VaneEngine {
     }
 
     /// Launches an interactive in-page element zapper (removes clicked ad/annoyance).
+    pub fn cancel_element_picker(&self, tab_id: u64) {
+        self.eval_js(
+            tab_id,
+            "if(window.__vanePickerCancel){window.__vanePickerCancel();}",
+        );
+    }
+
     pub fn start_element_zapper(&self, tab_id: u64) {
         let js = r#"(function(){
+  if(window.__vanePickerCancel) window.__vanePickerCancel();
   if(window.__vanePickerActive) return;
   window.__vanePickerActive = true;
   const ov = document.createElement('div');
   ov.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #2563EB;background:rgba(37,99,235,0.14);border-radius:4px;transition:all 60ms ease;';
   const tip = document.createElement('div');
-  tip.textContent = 'Click element to remove · Esc to cancel';
-  tip.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0F172A;color:#fff;font:600 12px -apple-system,Segoe UI,sans-serif;padding:7px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,0.3);pointer-events:none;';
+  tip.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0F172A;color:#fff;font:600 12px -apple-system,Segoe UI,sans-serif;padding:6px 8px 6px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,0.3);pointer-events:auto;display:flex;align-items:center;gap:10px;';
+  const lbl = document.createElement('span');
+  lbl.textContent = 'Click element to remove · Esc or right-click to cancel';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = 'Cancel';
+  cancelBtn.style.cssText = 'background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:999px;padding:3px 10px;font:600 11px -apple-system,Segoe UI,sans-serif;cursor:pointer;';
+  tip.appendChild(lbl);
+  tip.appendChild(cancelBtn);
   document.documentElement.appendChild(ov);
   document.documentElement.appendChild(tip);
   let last = null;
   function cleanup(){
     window.__vanePickerActive = false;
+    delete window.__vanePickerCancel;
     ov.remove(); tip.remove();
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener('click', onClick, true);
-    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('contextmenu', onContext, true);
   }
+  function onCancel(ev){ ev.preventDefault(); ev.stopPropagation(); cleanup(); }
   function onMove(ev){
     const el = ev.target;
-    if(!el || el === document.documentElement || el === document.body) return;
+    if(!el || tip.contains(el) || el === document.documentElement || el === document.body) return;
     last = el;
     const r = el.getBoundingClientRect();
     ov.style.left = r.left+'px'; ov.style.top = r.top+'px'; ov.style.width = r.width+'px'; ov.style.height = r.height+'px';
   }
   function onClick(ev){
+    if(ev.target && tip.contains(ev.target)) return;
     ev.preventDefault(); ev.stopPropagation();
     if(last && last !== document.body && last !== document.documentElement) last.remove();
     cleanup();
   }
-  function onKey(ev){ if(ev.key==='Escape'){ ev.preventDefault(); cleanup(); } }
+  function onKey(ev){ if(ev.key==='Escape' || ev.keyCode===27){ ev.preventDefault(); ev.stopPropagation(); cleanup(); } }
+  function onContext(ev){ ev.preventDefault(); ev.stopPropagation(); cleanup(); }
+  window.__vanePickerCancel = cleanup;
+  cancelBtn.addEventListener('mousedown', onCancel, true);
+  cancelBtn.addEventListener('click', onCancel, true);
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('click', onClick, true);
-  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('contextmenu', onContext, true);
 })();"#;
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.focus();
+        }
         self.eval_js(tab_id, js);
     }
 
     /// Launches an interactive CSS cosmetic filter picker and persists via `vane_cmd:add_cosmetic:`.
     pub fn start_element_picker(&self, tab_id: u64) {
         let js = r#"(function(){
+  if(window.__vanePickerCancel) window.__vanePickerCancel();
   if(window.__vanePickerActive) return;
   window.__vanePickerActive = true;
   const ov = document.createElement('div');
   ov.style.cssText = 'position:fixed;pointer-events:none;z-index:2147483646;border:2px solid #16A34A;background:rgba(22,163,74,0.14);border-radius:4px;transition:all 60ms ease;';
   const tip = document.createElement('div');
-  tip.textContent = 'Click element to block permanently · Esc to cancel';
-  tip.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0F172A;color:#fff;font:600 12px -apple-system,Segoe UI,sans-serif;padding:7px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,0.3);pointer-events:none;';
+  tip.style.cssText = 'position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0F172A;color:#fff;font:600 12px -apple-system,Segoe UI,sans-serif;padding:6px 8px 6px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,0.3);pointer-events:auto;display:flex;align-items:center;gap:10px;';
+  const lbl = document.createElement('span');
+  lbl.textContent = 'Click element to block permanently · Esc or right-click to cancel';
+  const cancelBtn = document.createElement('button');
+  cancelBtn.type = 'button';
+  cancelBtn.textContent = 'Cancel';
+  cancelBtn.style.cssText = 'background:rgba(255,255,255,0.16);color:#fff;border:1px solid rgba(255,255,255,0.22);border-radius:999px;padding:3px 10px;font:600 11px -apple-system,Segoe UI,sans-serif;cursor:pointer;';
+  tip.appendChild(lbl);
+  tip.appendChild(cancelBtn);
   document.documentElement.appendChild(ov);
   document.documentElement.appendChild(tip);
   let last = null;
@@ -4414,19 +4449,23 @@ impl VaneEngine {
   }
   function cleanup(){
     window.__vanePickerActive = false;
+    delete window.__vanePickerCancel;
     ov.remove(); tip.remove();
     document.removeEventListener('mousemove', onMove, true);
     document.removeEventListener('click', onClick, true);
-    document.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('keydown', onKey, true);
+    window.removeEventListener('contextmenu', onContext, true);
   }
+  function onCancel(ev){ ev.preventDefault(); ev.stopPropagation(); cleanup(); }
   function onMove(ev){
     const el = ev.target;
-    if(!el || el === document.documentElement || el === document.body) return;
+    if(!el || tip.contains(el) || el === document.documentElement || el === document.body) return;
     last = el;
     const r = el.getBoundingClientRect();
     ov.style.left = r.left+'px'; ov.style.top = r.top+'px'; ov.style.width = r.width+'px'; ov.style.height = r.height+'px';
   }
   function onClick(ev){
+    if(ev.target && tip.contains(ev.target)) return;
     ev.preventDefault(); ev.stopPropagation();
     if(last && last !== document.body && last !== document.documentElement){
       const sel = buildSel(last);
@@ -4438,11 +4477,19 @@ impl VaneEngine {
     }
     cleanup();
   }
-  function onKey(ev){ if(ev.key==='Escape'){ ev.preventDefault(); cleanup(); } }
+  function onKey(ev){ if(ev.key==='Escape' || ev.keyCode===27){ ev.preventDefault(); ev.stopPropagation(); cleanup(); } }
+  function onContext(ev){ ev.preventDefault(); ev.stopPropagation(); cleanup(); }
+  window.__vanePickerCancel = cleanup;
+  cancelBtn.addEventListener('mousedown', onCancel, true);
+  cancelBtn.addEventListener('click', onCancel, true);
   document.addEventListener('mousemove', onMove, true);
   document.addEventListener('click', onClick, true);
-  document.addEventListener('keydown', onKey, true);
+  window.addEventListener('keydown', onKey, true);
+  window.addEventListener('contextmenu', onContext, true);
 })();"#;
+        if let Some(view) = self.views.get(&tab_id) {
+            let _ = view.focus();
+        }
         self.eval_js(tab_id, js);
     }
 

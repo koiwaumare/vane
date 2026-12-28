@@ -2,6 +2,10 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.35)
+
+- **Reliable Pick & Zap Element Cancel:** Added a clickable **Cancel** button inside the floating picker/zapper banner, right-click cancellation, `window`-level capture `Escape` handling, immediate WebView focus on launch, and native shell `Esc` forwarding (`cancel_element_picker` / `window.__vanePickerCancel`) across both WebView2 and CEF tabs.
+
 ## Highlights (v1.6.34)
 
 - **Calibrated vShield Popover Hierarchy & Spacing:** Sized the floating **vShield** popover to `328×476` with zero hidden `egui` vertical double-spacing, a compact 2-line hero card with an inline `Active`/`Paused` pill, clean neutral 3-column metrics aligned flush edge-to-edge, a labeled **Protection Level** section, uniform `36px` site-control rows with identical icon/label/right-edge alignment and inset hairline dividers, and a fully visible `36px` **Open vShield Dashboard** footer button.

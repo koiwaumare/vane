@@ -5407,6 +5407,15 @@ impl VaneApp {
             self.toggle_pip_active();
         }
         if escape {
+            self.engine.cancel_element_picker(focused);
+            if let Some(ref cef) = self.cef_osr {
+                if cef.has_tab(focused) {
+                    cef.exec_js(
+                        focused,
+                        "if(window.__vanePickerCancel){window.__vanePickerCancel();}",
+                    );
+                }
+            }
             if let Some(fs_id) = self.fullscreen_tab.take() {
                 self.engine.exit_fullscreen(fs_id);
                 ctx.send_viewport_cmd(egui::ViewportCommand::Fullscreen(false));
@@ -16725,7 +16734,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.34 · Made by koiwaumare",
+                                            "Version 1.6.35 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -16774,7 +16783,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.34 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.35 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),
@@ -22516,7 +22525,7 @@ impl VaneApp {
                 if cef.has_tab(focused_id) {
                     cef.exec_js(
                         focused_id,
-                        "(function(){var o=document.createElement('div');o.style.cssText='position:fixed;pointer-events:none;border:2px solid #A594F9;background:rgba(165,148,249,.16);z-index:2147483647;';document.body.appendChild(o);function mv(e){var r=e.target.getBoundingClientRect();o.style.left=r.left+'px';o.style.top=r.top+'px';o.style.width=r.width+'px';o.style.height=r.height+'px';}function cl(e){e.preventDefault();e.stopPropagation();e.target.remove();end();}function kd(e){if(e.key==='Escape')end();}function end(){o.remove();document.removeEventListener('mousemove',mv,true);document.removeEventListener('click',cl,true);document.removeEventListener('keydown',kd,true);}document.addEventListener('mousemove',mv,true);document.addEventListener('click',cl,true);document.addEventListener('keydown',kd,true);})();",
+                        "(function(){if(window.__vanePickerCancel)window.__vanePickerCancel();var o=document.createElement('div');o.style.cssText='position:fixed;pointer-events:none;border:2px solid #A594F9;background:rgba(165,148,249,.16);z-index:2147483646;';var t=document.createElement('div');t.style.cssText='position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0F172A;color:#fff;font:600 12px -apple-system,Segoe UI,sans-serif;padding:6px 8px 6px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.3);pointer-events:auto;display:flex;align-items:center;gap:10px;';var l=document.createElement('span');l.textContent='Click element to remove · Esc or right-click to cancel';var b=document.createElement('button');b.type='button';b.textContent='Cancel';b.style.cssText='background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:3px 10px;font:600 11px -apple-system,Segoe UI,sans-serif;cursor:pointer;';t.appendChild(l);t.appendChild(b);document.documentElement.appendChild(o);document.documentElement.appendChild(t);function cn(e){e.preventDefault();e.stopPropagation();end();}function mv(e){if(!e.target||t.contains(e.target))return;var r=e.target.getBoundingClientRect();o.style.left=r.left+'px';o.style.top=r.top+'px';o.style.width=r.width+'px';o.style.height=r.height+'px';}function cl(e){if(e.target&&t.contains(e.target))return;e.preventDefault();e.stopPropagation();e.target.remove();end();}function kd(e){if(e.key==='Escape'||e.keyCode===27){e.preventDefault();e.stopPropagation();end();}}function cx(e){e.preventDefault();e.stopPropagation();end();}function end(){delete window.__vanePickerCancel;o.remove();t.remove();document.removeEventListener('mousemove',mv,true);document.removeEventListener('click',cl,true);window.removeEventListener('keydown',kd,true);window.removeEventListener('contextmenu',cx,true);}window.__vanePickerCancel=end;b.addEventListener('mousedown',cn,true);b.addEventListener('click',cn,true);document.addEventListener('mousemove',mv,true);document.addEventListener('click',cl,true);window.addEventListener('keydown',kd,true);window.addEventListener('contextmenu',cx,true);})();",
                     );
                 } else {
                     self.engine.start_element_zapper(focused_id);
@@ -22531,7 +22540,7 @@ impl VaneApp {
                 if cef.has_tab(focused_id) {
                     cef.exec_js(
                         focused_id,
-                        "(function(){var o=document.createElement('div');o.style.cssText='position:fixed;pointer-events:none;border:2px solid #34D399;background:rgba(52,211,153,.16);z-index:2147483647;';document.body.appendChild(o);function selOf(el){if(el.id)return '#'+CSS.escape(el.id);var s=el.tagName.toLowerCase();var cls=(el.className&&typeof el.className==='string')?el.className.trim().split(/\\s+/).slice(0,2).filter(Boolean).map(function(c){return '.'+CSS.escape(c);}).join(''):'';return s+cls;}function mv(e){var r=e.target.getBoundingClientRect();o.style.left=r.left+'px';o.style.top=r.top+'px';o.style.width=r.width+'px';o.style.height=r.height+'px';}function cl(e){e.preventDefault();e.stopPropagation();var sel=selOf(e.target);console.log('__VANE_PICK__:'+sel);e.target.style.setProperty('display','none','important');end();}function kd(e){if(e.key==='Escape')end();}function end(){o.remove();document.removeEventListener('mousemove',mv,true);document.removeEventListener('click',cl,true);document.removeEventListener('keydown',kd,true);}document.addEventListener('mousemove',mv,true);document.addEventListener('click',cl,true);document.addEventListener('keydown',kd,true);})();",
+                        "(function(){if(window.__vanePickerCancel)window.__vanePickerCancel();var o=document.createElement('div');o.style.cssText='position:fixed;pointer-events:none;border:2px solid #34D399;background:rgba(52,211,153,.16);z-index:2147483646;';var t=document.createElement('div');t.style.cssText='position:fixed;top:12px;left:50%;transform:translateX(-50%);z-index:2147483647;background:#0F172A;color:#fff;font:600 12px -apple-system,Segoe UI,sans-serif;padding:6px 8px 6px 14px;border-radius:999px;box-shadow:0 8px 24px rgba(0,0,0,.3);pointer-events:auto;display:flex;align-items:center;gap:10px;';var l=document.createElement('span');l.textContent='Click element to block permanently · Esc or right-click to cancel';var b=document.createElement('button');b.type='button';b.textContent='Cancel';b.style.cssText='background:rgba(255,255,255,.16);color:#fff;border:1px solid rgba(255,255,255,.22);border-radius:999px;padding:3px 10px;font:600 11px -apple-system,Segoe UI,sans-serif;cursor:pointer;';t.appendChild(l);t.appendChild(b);document.documentElement.appendChild(o);document.documentElement.appendChild(t);function selOf(el){if(el.id)return '#'+CSS.escape(el.id);var s=el.tagName.toLowerCase();var cls=(el.className&&typeof el.className==='string')?el.className.trim().split(/\\s+/).slice(0,2).filter(Boolean).map(function(c){return '.'+CSS.escape(c);}).join(''):'';return s+cls;}function cn(e){e.preventDefault();e.stopPropagation();end();}function mv(e){if(!e.target||t.contains(e.target))return;var r=e.target.getBoundingClientRect();o.style.left=r.left+'px';o.style.top=r.top+'px';o.style.width=r.width+'px';o.style.height=r.height+'px';}function cl(e){if(e.target&&t.contains(e.target))return;e.preventDefault();e.stopPropagation();var sel=selOf(e.target);console.log('__VANE_PICK__:'+sel);e.target.style.setProperty('display','none','important');end();}function kd(e){if(e.key==='Escape'||e.keyCode===27){e.preventDefault();e.stopPropagation();end();}}function cx(e){e.preventDefault();e.stopPropagation();end();}function end(){delete window.__vanePickerCancel;o.remove();t.remove();document.removeEventListener('mousemove',mv,true);document.removeEventListener('click',cl,true);window.removeEventListener('keydown',kd,true);window.removeEventListener('contextmenu',cx,true);}window.__vanePickerCancel=end;b.addEventListener('mousedown',cn,true);b.addEventListener('click',cn,true);document.addEventListener('mousemove',mv,true);document.addEventListener('click',cl,true);window.addEventListener('keydown',kd,true);window.addEventListener('contextmenu',cx,true);})();",
                     );
                 } else {
                     self.engine.start_element_picker(focused_id);
