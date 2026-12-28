@@ -215,6 +215,75 @@ impl SidebarLayoutBudget {
     }
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct CollapsedRailSpec {
+    pub has_downloads: bool,
+    pub has_capture: bool,
+    pub has_acoustics: bool,
+}
+
+impl CollapsedRailSpec {
+    pub const ITEM_GAP: f32 = 5.0;
+    pub const DL_H: f32 = 28.0;
+    pub const CAPTURE_H: f32 = 30.0;
+    pub const ACOUSTICS_H: f32 = 30.0;
+    pub const MORE_H: f32 = 28.0;
+    pub const CAPTION_H: f32 = 28.0;
+    /// Exact vertical gap spacer widget allocated between `...` and the caption cluster.
+    pub const CAPTION_SEP_GAP: f32 = 4.0;
+    /// Safe bottom clearance below the Close button.
+    pub const BOTTOM_SAFE_PAD: f32 = 4.0;
+}
+
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct CollapsedRailBudget {
+    pub lower_h: f32,
+    pub content_h: f32,
+    pub lower_top_offset: f32,
+    pub close_bottom_y: f32,
+    pub max_tabs_h: f32,
+}
+
+impl CollapsedRailBudget {
+    /// Single-source-of-truth height budget for the 40px collapsed hover rail bottom stack.
+    ///
+    /// Matches egui's exact vertical cursor advance when each visible widget (including
+    /// the separator spacer between `...` and `Min/Max/Close`) is separated by `ITEM_GAP`.
+    pub fn compute(rail_avail_h: f32, spec: CollapsedRailSpec) -> Self {
+        let mut heights = Self::MORE_H_PLUS_CAPTIONS;
+        let mut widget_count: usize = 5; // more + sep + min + max + close
+        if spec.has_downloads {
+            heights += CollapsedRailSpec::DL_H;
+            widget_count += 1;
+        }
+        if spec.has_capture {
+            heights += CollapsedRailSpec::CAPTURE_H;
+            widget_count += 1;
+        }
+        if spec.has_acoustics {
+            heights += CollapsedRailSpec::ACOUSTICS_H;
+            widget_count += 1;
+        }
+        let gaps = (widget_count.saturating_sub(1) as f32) * CollapsedRailSpec::ITEM_GAP;
+        let content_h = heights + gaps;
+        let lower_h = content_h + CollapsedRailSpec::BOTTOM_SAFE_PAD;
+        let lower_top_offset = (rail_avail_h - lower_h).max(44.0);
+        let close_bottom_y = lower_top_offset + content_h;
+        let max_tabs_h = (lower_top_offset - 88.0).max(56.0);
+        Self {
+            lower_h,
+            content_h,
+            lower_top_offset,
+            close_bottom_y,
+            max_tabs_h,
+        }
+    }
+
+    const MORE_H_PLUS_CAPTIONS: f32 = CollapsedRailSpec::MORE_H
+        + CollapsedRailSpec::CAPTION_SEP_GAP
+        + (CollapsedRailSpec::CAPTION_H * 3.0);
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -314,6 +383,52 @@ mod tests {
                                 );
                             }
                         }
+                    }
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn collapsed_rail_budget_never_clips_caption_buttons_for_any_combination() {
+        for has_downloads in [false, true] {
+            for has_capture in [false, true] {
+                for has_acoustics in [false, true] {
+                    let spec = CollapsedRailSpec {
+                        has_downloads,
+                        has_capture,
+                        has_acoustics,
+                    };
+                    let mut expected_h = CollapsedRailSpec::MORE_H
+                        + CollapsedRailSpec::CAPTION_SEP_GAP
+                        + CollapsedRailSpec::CAPTION_H * 3.0;
+                    let mut widgets = 5usize;
+                    if has_downloads {
+                        expected_h += CollapsedRailSpec::DL_H;
+                        widgets += 1;
+                    }
+                    if has_capture {
+                        expected_h += CollapsedRailSpec::CAPTURE_H;
+                        widgets += 1;
+                    }
+                    if has_acoustics {
+                        expected_h += CollapsedRailSpec::ACOUSTICS_H;
+                        widgets += 1;
+                    }
+                    let expected_content =
+                        expected_h + ((widgets - 1) as f32) * CollapsedRailSpec::ITEM_GAP;
+                    let expected_lower = expected_content + CollapsedRailSpec::BOTTOM_SAFE_PAD;
+                    for avail_h in [420.0_f32, 540.0, 680.0, 720.0, 900.0, 1080.0] {
+                        let b = CollapsedRailBudget::compute(avail_h, spec);
+                        assert!((b.content_h - expected_content).abs() < 0.001);
+                        assert!((b.lower_h - expected_lower).abs() < 0.001);
+                        assert!(b.lower_top_offset >= 44.0);
+                        assert!(b.max_tabs_h >= 56.0);
+                        assert!(
+                            b.close_bottom_y <= avail_h - CollapsedRailSpec::BOTTOM_SAFE_PAD + 0.01,
+                            "clipped captions for dl={has_downloads} cap={has_capture} ac={has_acoustics} h={avail_h}: close_y={} vs avail={avail_h}",
+                            b.close_bottom_y
+                        );
                     }
                 }
             }

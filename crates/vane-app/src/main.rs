@@ -6830,17 +6830,29 @@ impl eframe::App for VaneApp {
                             }
                         }
 
-                        // Pin bottom toolbar box to exact bottom of rail (accounting for optional Media + Acoustics pills)
+                        // Pin bottom toolbar box to exact bottom of rail via CollapsedRailBudget (zero clipping invariant)
                         let rail_area = ui.available_rect_before_wrap();
                         let rail_media = if self.state.show_media_pill {
                             self.active_media_tab()
                         } else {
                             None
                         };
-                        let base_lower_h = 28.0 + 5.0 + 1.0 + 5.0 + (28.0 * 3.0) + (5.0 * 2.0) + 6.0;
-                        let media_extra_h = if rail_media.is_some() { 28.0 + 5.0 + 26.0 + 5.0 } else { 0.0 };
-                        let total_lower_h = base_lower_h + media_extra_h;
-                        let lower_top = (rail_area.max.y - total_lower_h).max(rail_area.min.y + 44.0);
+                        let rail_dl_active = self
+                            .state
+                            .downloads
+                            .iter()
+                            .any(|d| d.status == DownloadStatus::InProgress);
+                        let rail_dl_visible = rail_dl_active || self.downloads_popover_open;
+                        let rail_ac_visible =
+                            self.state.enable_vane_acoustics || rail_media.is_some();
+                        let rail_spec = velements::CollapsedRailSpec {
+                            has_downloads: rail_dl_visible,
+                            has_capture: true,
+                            has_acoustics: rail_ac_visible,
+                        };
+                        let rail_budget =
+                            velements::CollapsedRailBudget::compute(rail_area.height(), rail_spec);
+                        let lower_top = rail_area.min.y + rail_budget.lower_top_offset;
                         let rail_t = motion::snappy_pop_t(
                             ctx,
                             egui::Id::new("rail_tabs_anim"),
@@ -6905,7 +6917,9 @@ impl eframe::App for VaneApp {
                             let item_stride = 36.0_f32;
                             let total_tabs = self.state.tabs.len();
                             let active_idx_opt = self.state.tabs.iter().position(|t| t.id == focused_id);
-                            let max_tabs_space = (lower_top - ui.cursor().min.y - 88.0).max(64.0);
+                            let max_tabs_space = (lower_top - ui.cursor().min.y - 88.0)
+                                .min(rail_budget.max_tabs_h)
+                                .max(56.0);
                             let mut rail_switch: Option<u64> = None;
                             let mut rail_close: Option<u64> = None;
                             let mut rail_new_tab = false;
@@ -7390,7 +7404,8 @@ impl eframe::App for VaneApp {
                         let lower_builder = egui::UiBuilder::new().max_rect(lower_rect);
                         ui.scope_builder(lower_builder, |ui| {
                             ui.vertical_centered(|ui| {
-                                ui.spacing_mut().item_spacing.y = 5.0;
+                                ui.spacing_mut().item_spacing.y =
+                                    velements::CollapsedRailSpec::ITEM_GAP;
                                 {
                                     let active_dls: Vec<&DownloadEntry> = self
                                         .state
@@ -7399,12 +7414,12 @@ impl eframe::App for VaneApp {
                                         .filter(|d| d.status == DownloadStatus::InProgress)
                                         .collect();
                                     let dl_active = !active_dls.is_empty();
-                                    if dl_active || self.downloads_popover_open {
+                                    if rail_dl_visible {
                                         let (dr, dresp, dic) = widgets::vane_rail_pill_button(
                                             ui,
                                             ctx,
                                             egui::Id::new("rail_dl_pill"),
-                                            28.0,
+                                            velements::CollapsedRailSpec::DL_H,
                                             self.downloads_popover_open,
                                             p,
                                         );
@@ -7456,7 +7471,10 @@ impl eframe::App for VaneApp {
                                 }
                                 // Vane Capture quick button right above Media + Acoustics in Hover Rail
                                 {
-                                    let (cap_r, cap_resp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+                                    let (cap_r, cap_resp) = ui.allocate_exact_size(
+                                        egui::vec2(30.0, velements::CollapsedRailSpec::CAPTURE_H),
+                                        egui::Sense::click(),
+                                    );
                                     if cap_resp.hovered() {
                                         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
@@ -7488,12 +7506,15 @@ impl eframe::App for VaneApp {
                                     }
                                 }
                                 // Unified Media + Vane Acoustics vibrant squircle in Hover Rail
-                                if self.state.enable_vane_acoustics || rail_media.is_some() {
+                                if rail_ac_visible {
                                     let playing = rail_media.as_ref().is_some_and(|(_, m)| m.playing);
                                     let ac_on = self.acoustics_popover_open
                                         || self.state.audio_boost_pct > 100
                                         || self.state.audio_spatial_mode != AudioSpatialMode::Off;
-                                    let (ur, uresp) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::click());
+                                    let (ur, uresp) = ui.allocate_exact_size(
+                                        egui::vec2(30.0, velements::CollapsedRailSpec::ACOUSTICS_H),
+                                        egui::Sense::click(),
+                                    );
                                     if uresp.hovered() {
                                         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
@@ -7560,7 +7581,7 @@ impl eframe::App for VaneApp {
                                     }
                                 }
                                 let (more_r, more_resp) = ui.allocate_exact_size(
-                                    egui::vec2(28.0, 28.0),
+                                    egui::vec2(28.0, velements::CollapsedRailSpec::MORE_H),
                                     egui::Sense::click(),
                                 );
                                 if more_resp.hovered() {
@@ -7605,10 +7626,26 @@ impl eframe::App for VaneApp {
                                     }
                                 }
 
-                                ui.add_space(1.0);
+                                let (sep_r, _) = ui.allocate_exact_size(
+                                    egui::vec2(20.0, velements::CollapsedRailSpec::CAPTION_SEP_GAP),
+                                    egui::Sense::hover(),
+                                );
+                                ui.painter().line_segment(
+                                    [
+                                        egui::pos2(sep_r.min.x + 2.0, sep_r.center().y),
+                                        egui::pos2(sep_r.max.x - 2.0, sep_r.center().y),
+                                    ],
+                                    egui::Stroke::new(1.0_f32, p.hairline),
+                                );
 
-                                if draw_win_caption_btn(ui, WinBtn::Minimize, 30.0, 28.0, p)
-                                    .clicked()
+                                if draw_win_caption_btn(
+                                    ui,
+                                    WinBtn::Minimize,
+                                    30.0,
+                                    velements::CollapsedRailSpec::CAPTION_H,
+                                    p,
+                                )
+                                .clicked()
                                 {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Minimized(true));
                                 }
@@ -7616,7 +7653,7 @@ impl eframe::App for VaneApp {
                                     ui,
                                     WinBtn::Maximize { is_maximized },
                                     30.0,
-                                    28.0,
+                                    velements::CollapsedRailSpec::CAPTION_H,
                                     p,
                                 )
                                 .clicked()
@@ -7625,8 +7662,24 @@ impl eframe::App for VaneApp {
                                         !is_maximized,
                                     ));
                                 }
-                                if draw_win_caption_btn(ui, WinBtn::Close, 30.0, 28.0, p).clicked()
-                                {
+                                let close_resp = draw_win_caption_btn(
+                                    ui,
+                                    WinBtn::Close,
+                                    30.0,
+                                    velements::CollapsedRailSpec::CAPTION_H,
+                                    p,
+                                );
+                                debug_assert!(
+                                    close_resp.rect.max.y
+                                        <= rail_area.max.y
+                                            - velements::CollapsedRailSpec::BOTTOM_SAFE_PAD
+                                            + 1.0,
+                                    "Collapsed rail Close button clipped past bottom margin: {} > {}",
+                                    close_resp.rect.max.y,
+                                    rail_area.max.y
+                                        - velements::CollapsedRailSpec::BOTTOM_SAFE_PAD
+                                );
+                                if close_resp.clicked() {
                                     ctx.send_viewport_cmd(egui::ViewportCommand::Close);
                                 }
                             });
