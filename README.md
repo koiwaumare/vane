@@ -2,6 +2,10 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.43)
+
+- **Popup Menu Spacing & Clipping Fix:** Eliminated double-spacing from default `egui` `item_spacing.y` across all 5 popup menus (`Hover ...`, `Sidebar ...`, `Extensions`, `Vane Acoustics`, and `New Folder`), normalized `16px` group headers with `8px` section gaps and `2px` row spacing, and recalibrated popup heights so `Developer Tools F12`, `Open Settings Tab Ctrl+,`, and the third Acoustics preset row (`Lounge | Night | Custom`) sit cleanly above pinned footers with zero clipping.
+
 ## Highlights (v1.6.42)
 
 - **Unified 5-Menu Redesign (Sequoia Command Deck + All Vibrant Icons):** Rebuilt the Hover `...` Menu, Sidebar `...` Menu, Extensions popover, Vane Acoustics popover, and New Folder popover onto one cohesive design language with vibrant solid macOS squircles on every row, distinct icons (`Vane PDF Studio`, `Vane Notes`, `Runtime Inspector`, `Developer Tools`), 4-tile quick-action bars, uppercase micro-headers, right-aligned shortcuts (`Ctrl+H`, `Ctrl+J`, `Ctrl+,`, `F12`), and pinned unclipped footers.

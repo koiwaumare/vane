@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.43` (`VaneSDK v0.5.0`)** fixes vertical spacing and bottom clipping across all 5 popup menus by zeroing default `item_spacing.y` inside popup `CentralPanel` containers, giving micro-headers exact `16px` allocations, matching `6px` vertical and horizontal gaps in the `3×3` **Vane Acoustics** preset grid (`476px` tall), and sizing both `...` menus to `496px` (`464px` when PDF Studio is disabled).
+
 **`v1.6.42` (`VaneSDK v0.5.0`)** unifies all 5 popup menus (**Hover `...`**, **Sidebar `...`**, **Extensions**, **Vane Acoustics**, **New Folder**) onto **System 1: Sequoia Command Deck** with vibrant solid macOS squircles on every row, distinct icons for PDF Studio / Notes / Runtime Inspector / Developer Tools, 4-tile quick-action bars, micro-headers, monospace shortcut hints, icon-only Pin buttons in Extensions, interactive **`Presets | 10-Band EQ`** tabs (`3×3` grid + 10 live vertical EQ sliders) in Vane Acoustics, and pinned unclipped `TopBottomPanel` headers and footers.
 
 **`v1.6.41` (`VaneSDK v0.5.0`)** fixes the System Settings right-pane blank area by moving the sticky header into a dedicated `64px` `TopBottomPanel::top("settings_pane_hdr")` after `SidePanel::left`, uses vibrant squircle icons only, applies hybrid section naming (`General`, `Appearance`, `Vane Vault`, `Vane Shield`, `Vane Acoustics`, `Vane Studio`, `Downloads`, `Performance`, `Extensions`, `System`, `About Vane`) with SDK pill badges in the header, and adds subtle Concept C ambient canvas tints behind frosted cards.
