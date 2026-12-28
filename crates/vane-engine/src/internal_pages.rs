@@ -1385,20 +1385,19 @@ html[data-theme="dark"] .sf-row {{
   position: fixed;
   right: 18px;
   bottom: 18px;
-  height: 36px;
+  width: 38px;
+  height: 38px;
+  z-index: 45;
   background: rgba(255, 255, 255, 0.86);
   -webkit-backdrop-filter: blur(22px) saturate(180%);
   backdrop-filter: blur(22px) saturate(180%);
   color: #1C1C1E;
   border: 1px solid rgba(255, 255, 255, 0.72);
   border-radius: 999px;
-  padding: 0 15px;
-  font-size: 12.4px;
-  font-weight: 500;
-  letter-spacing: -0.01em;
+  padding: 0;
   display: inline-flex;
   align-items: center;
-  gap: 7px;
+  justify-content: center;
   cursor: pointer;
   box-shadow: 0 6px 22px rgba(15, 23, 42, 0.14), inset 0 1px 0 rgba(255, 255, 255, 0.85);
   transition: transform 140ms cubic-bezier(0.2, 0, 0, 1), background 140ms ease, box-shadow 140ms ease;
@@ -1424,7 +1423,8 @@ html[data-theme="dark"] .customize-btn:hover {{
   display: none;
   position: fixed;
   right: 18px;
-  bottom: 54px;
+  bottom: 64px;
+  z-index: 46;
   width: 268px;
   background: var(--nt-tile);
   color: var(--nt-ink);
@@ -1533,22 +1533,20 @@ html[data-theme="dark"] .customize-btn:hover {{
   flex-wrap: wrap;
 }}
 .news-ctrl-btn {{
+  width: 34px;
   height: 34px;
-  padding: 0 13px;
+  padding: 0;
   border-radius: 999px;
   display: inline-flex;
   align-items: center;
-  gap: 6px;
-  font-size: 12.5px;
-  font-weight: 500;
+  justify-content: center;
   border: 1px solid var(--nt-line);
   background: var(--nt-tile);
   color: var(--nt-ink);
   cursor: pointer;
-  white-space: nowrap;
   transition: border-color 120ms ease, color 120ms ease, transform 120ms ease;
 }}
-.news-ctrl-btn svg {{ width: 13px; height: 13px; flex-shrink: 0; }}
+.news-ctrl-btn svg {{ width: 14px; height: 14px; flex-shrink: 0; }}
 .news-ctrl-btn:hover {{
   border-color: var(--accent);
   color: var(--accent);
@@ -1561,12 +1559,17 @@ html[data-theme="dark"] .customize-btn:hover {{
   border: 1px solid var(--nt-line);
 }}
 .news-head-controls .sf-seg button {{
+  width: 30px;
   height: 28px;
-  padding: 0 12px;
-  font-size: 12px;
+  padding: 0;
   display: inline-flex;
   align-items: center;
   justify-content: center;
+}}
+.news-head-controls .sf-seg button svg {{
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
 }}
 .news-cat-strip {{
   display: flex;
@@ -3665,7 +3668,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let mode_part = if data.news_feed_mode_id == "partial" { "active" } else { "" };
         let mode_full = if data.news_feed_mode_id == "full" { "active" } else { "" };
         let mode_seg = format!(
-            r#"<div class="sf-seg" role="group" aria-label="Media Insights display"><button type="button" class="{mode_off}" data-cmd="news_mode:off">Off</button><button type="button" class="{mode_part}" data-cmd="news_mode:partial">Partial</button><button type="button" class="{mode_full}" data-cmd="news_mode:full">Full</button></div>"#
+            r#"<div class="sf-seg" role="group" aria-label="Media Insights display"><button type="button" class="{mode_off}" data-cmd="news_mode:off" title="Hide Media Insights" aria-label="Hide Media Insights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button><button type="button" class="{mode_part}" data-cmd="news_mode:partial" title="Compact list view" aria-label="Compact list view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg></button><button type="button" class="{mode_full}" data-cmd="news_mode:full" title="Full magazine view" aria-label="Full magazine view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button></div>"#
         );
 
         let reg_opts: String = crate::news::NEWS_REGIONS
@@ -3685,7 +3688,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             .map(|(_, label)| *label)
             .unwrap_or("Global");
         let story_count = data.news_items.len();
-        let refresh_btn = r#"<button type="button" class="news-ctrl-btn" data-cmd="news_refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg><span>Refresh</span></button>"#;
+        let refresh_btn = r#"<button type="button" class="news-ctrl-btn" data-cmd="news_refresh" title="Refresh stories" aria-label="Refresh stories"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg></button>"#;
         let region_select = format!(
             r#"<select id="vane-news-region" class="news-region-sel" aria-label="News region">{reg_opts}</select>"#
         );
@@ -3930,9 +3933,8 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             ));
         }
         format!(
-            r##"<button type="button" id="customize-toggle" class="customize-btn" aria-label="Customize Start Page">
-  <svg width="13" height="13" viewBox="0 0 24 24" fill="none"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="12" r="2.2" fill="currentColor"/><circle cx="11" cy="17" r="2.2" fill="currentColor"/></svg>
-  Customize
+            r##"<button type="button" id="customize-toggle" class="customize-btn" title="Customize Start Page" aria-label="Customize Start Page">
+  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="12" r="2.2" fill="currentColor"/><circle cx="11" cy="17" r="2.2" fill="currentColor"/></svg>
 </button>
 <div id="customize-popover" class="customize-pop" role="dialog" aria-label="Customize Start Page">
   <div class="cust-row"><span>Favorites</span><button type="button" class="btn-ghost" data-cmd="newtab_pins_toggle">{pin_btn}</button></div>

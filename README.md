@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.37)
+
+- **Homepage Icon-Only Controls:** Converted the floating **Customize** button into a `38px` circle icon button with `z-index: 45` so it never ducks behind news cards, converted **Refresh** into a `34px` circle icon button, and replaced the **Media Insights** `Off / Partial / Full` text segment with icon-only toggles (with accessible tooltips).
+- **Compact vShield Popover:** Tightened the **vShield** popover from `328×476` to `296×412` while keeping the exact vertical rhythm, aligned `32px` site-control rows, inset dividers, and unclipped **Open vShield Dashboard** button.
+
 ## Highlights (v1.6.36)
 
 - **Homepage At a Glance & Wide Centered Search:** Added a Google-inspired **At a Glance** header above the search bar (live date, greeting, local clock, and clickable vShield blocked-count chip with frosted contrast over wallpapers) and widened/centered the search pill (`760px`) flush with its suggestions dropdown.
