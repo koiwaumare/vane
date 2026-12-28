@@ -582,7 +582,10 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 }}
 .newtab-wrap.has-wp .news-card,
 .newtab-wrap.card-glass .news-card,
-.newtab-wrap.card-translucent .news-card {{
+.newtab-wrap.card-translucent .news-card,
+.newtab-wrap.has-wp .news-side-card,
+.newtab-wrap.card-glass .news-side-card,
+.newtab-wrap.card-translucent .news-side-card {{
   background: var(--nt-news-bg, var(--nt-tile));
   -webkit-backdrop-filter: var(--nt-news-blur, var(--nt-blur, none));
   backdrop-filter: var(--nt-news-blur, var(--nt-blur, none));
@@ -601,7 +604,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 }}
 .newtab-inner {{
   width: 100%;
-  max-width: 720px;
+  max-width: 820px;
   display: flex;
   flex-direction: column;
   align-items: center;
@@ -611,7 +614,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 }}
 .newtab-wide {{
   width: 100%;
-  max-width: min(1360px, 94vw);
+  max-width: min(1240px, 94vw);
   margin: 0 auto;
   position: relative;
   z-index: 2;
@@ -625,8 +628,58 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   .newtab-inner, .newtab-wide {{ animation: none !important; }}
   * {{ transition-duration: 0.01ms !important; }}
 }}
+.nt-glance {{
+  width: 100%;
+  max-width: 760px;
+  margin: 18px auto 20px;
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  gap: 8px;
+  text-align: center;
+}}
+.nt-glance-date {{
+  font-size: 28px;
+  font-weight: 600;
+  letter-spacing: -0.025em;
+  line-height: 1.15;
+  color: var(--nt-ink);
+  margin: 0;
+}}
+.nt-glance-sub {{
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  font-size: 13px;
+  font-weight: 500;
+  color: var(--nt-muted);
+  line-height: 1.3;
+}}
+.nt-glance-chip {{
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  height: 26px;
+  padding: 0 11px;
+  border-radius: 999px;
+  background: var(--nt-tile);
+  border: 1px solid var(--nt-line);
+  color: var(--nt-ink);
+  font-size: 12px;
+  font-weight: 500;
+  cursor: pointer;
+  transition: transform 120ms cubic-bezier(0.2, 0, 0, 1), border-color 120ms ease;
+}}
+.nt-glance-chip:hover {{
+  border-color: var(--accent);
+  transform: translateY(-1px);
+}}
 .nt-search-wrap {{
   width: 100%;
+  max-width: 760px;
+  margin: 0 auto;
   position: relative;
   z-index: 20;
 }}
@@ -713,8 +766,9 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 /* Clean solid Apple pill search input (no glassmorphism) */
 .search-form {{
   width: 100%;
-  max-width: 580px;
-  height: 50px;
+  max-width: 760px;
+  height: 52px;
+  margin: 0 auto;
   display: flex;
   align-items: center;
   gap: 10px;
@@ -723,7 +777,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   backdrop-filter: var(--nt-search-blur, blur(24px));
   border: 1px solid var(--nt-line);
   border-radius: 9999px;
-  padding: 5px 7px 5px 18px;
+  padding: 6px 8px 6px 20px;
   box-shadow: 0 10px 28px rgba(10, 14, 24, 0.10);
   transition: border-color 140ms ease, box-shadow 140ms ease;
 }}
@@ -776,7 +830,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 }}
 .safari-section {{
   width: 100%;
-  margin-top: 40px;
+  margin-top: 32px;
   text-align: left;
 }}
 .safari-section-title {{
@@ -848,11 +902,11 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   width: 100%;
   display: flex;
   flex-direction: column;
-  gap: 14px;
+  gap: 16px;
   background: var(--nt-tile);
   border: 1px solid var(--nt-line);
   border-radius: 16px;
-  padding: 16px 18px;
+  padding: 18px 20px;
 }}
 .priv-top {{
   display: flex;
@@ -864,7 +918,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 .priv-stats {{
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 10px;
+  gap: 12px;
 }}
 @media (max-width: 720px) {{
   .priv-stats {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
@@ -873,7 +927,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   background: rgba(118, 118, 128, 0.08);
   border: 1px solid var(--nt-line);
   border-radius: 12px;
-  padding: 10px 12px;
+  padding: 12px 14px;
 }}
 .priv-stat-num {{
   font-size: 16px;
@@ -1048,13 +1102,17 @@ html[data-theme="dark"] .news-more-btn:hover {{
   flex-shrink: 0;
 }}
 .glass-pill {{
+  height: 32px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
   background: rgba(255, 255, 255, 0.84);
   -webkit-backdrop-filter: blur(20px) saturate(180%);
   backdrop-filter: blur(20px) saturate(180%);
   color: #1C1C1E;
   border: 1px solid rgba(15, 23, 42, 0.12);
   border-radius: 9999px;
-  padding: 6px 14px;
+  padding: 0 13px;
   font-size: 12.2px;
   font-weight: 500;
   cursor: pointer;
@@ -1171,6 +1229,7 @@ html[data-theme="dark"] .glass-pill:hover {{
 .quiet-footer {{
   margin-top: auto;
   padding-top: 40px;
+  padding-bottom: 52px;
   display: flex;
   gap: 20px;
   flex-wrap: wrap;
@@ -1230,7 +1289,7 @@ html[data-theme="dark"] .sf-row {{
 .news-grid {{
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 14px;
+  gap: 16px;
 }}
 @media (max-width: 1180px) {{
   .news-grid {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
@@ -1245,17 +1304,18 @@ html[data-theme="dark"] .sf-row {{
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 10px;
+  gap: 12px;
   background: var(--nt-tile);
   border: 1px solid var(--nt-line);
   border-radius: 16px;
-  padding: 14px 16px;
+  padding: 16px;
   text-align: left;
   cursor: pointer;
   color: var(--nt-ink);
   transition: border-color 120ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1);
 }}
-.news-card:hover {{
+.news-card:hover,
+.news-side-card:hover {{
   border-color: var(--accent);
   transform: translateY(-1px);
 }}
@@ -1266,6 +1326,10 @@ html[data-theme="dark"] .sf-row {{
   letter-spacing: -0.012em;
   margin: 0;
   color: var(--nt-ink);
+  display: -webkit-box;
+  -webkit-line-clamp: 3;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }}
 .news-meta {{
   display: flex;
@@ -1375,9 +1439,9 @@ html[data-theme="dark"] .customize-btn:hover {{
 }}
 .news-hero {{
   width: 100%;
-  height: 138px;
+  height: 146px;
   object-fit: cover;
-  border-radius: 8px;
+  border-radius: 10px;
   margin-bottom: 10px;
   background: var(--nt-bg);
   display: block;
@@ -1437,13 +1501,101 @@ html[data-theme="dark"] .customize-btn:hover {{
   object-fit: cover;
   display: block;
 }}
+.news-head-row {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  flex-wrap: wrap;
+}}
+.news-head-left {{
+  display: inline-flex;
+  align-items: baseline;
+  gap: 10px;
+  min-width: 0;
+}}
+.news-heading {{
+  font-size: 18px;
+  font-weight: 600;
+  letter-spacing: -0.02em;
+  margin: 0;
+}}
+.news-sub-meta {{
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--nt-muted);
+  white-space: nowrap;
+}}
+.news-head-controls {{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex-wrap: wrap;
+}}
+.news-ctrl-btn {{
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  font-size: 12.5px;
+  font-weight: 500;
+  border: 1px solid var(--nt-line);
+  background: var(--nt-tile);
+  color: var(--nt-ink);
+  cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, color 120ms ease, transform 120ms ease;
+}}
+.news-ctrl-btn svg {{ width: 13px; height: 13px; flex-shrink: 0; }}
+.news-ctrl-btn:hover {{
+  border-color: var(--accent);
+  color: var(--accent);
+  transform: translateY(-1px);
+}}
+.news-head-controls .sf-seg {{
+  height: 34px;
+  padding: 3px;
+  border-radius: 999px;
+  border: 1px solid var(--nt-line);
+}}
+.news-head-controls .sf-seg button {{
+  height: 28px;
+  padding: 0 12px;
+  font-size: 12px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}}
+.news-cat-strip {{
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  overflow-x: auto;
+  scrollbar-width: none;
+  margin: 12px 0 16px;
+  padding-bottom: 2px;
+}}
+.news-cat-strip::-webkit-scrollbar {{ display: none; }}
+.news-cat-strip .seg-btn {{
+  height: 34px;
+  padding: 0 13px;
+  border-radius: 999px;
+  font-size: 12.5px;
+  font-weight: 500;
+  flex-shrink: 0;
+  white-space: nowrap;
+}}
+.news-cat-strip .seg-btn svg {{ width: 14px; height: 14px; flex-shrink: 0; }}
 .news-mag-top {{
   display: grid;
   grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
-  gap: 12px;
-  margin-bottom: 12px;
+  gap: 16px;
+  margin-bottom: 16px;
+  align-items: stretch;
 }}
-@media (max-width: 720px) {{
+@media (max-width: 820px) {{
   .news-mag-top {{
     grid-template-columns: 1fr;
   }}
@@ -1453,7 +1605,8 @@ html[data-theme="dark"] .customize-btn:hover {{
   border-radius: 16px;
   overflow: hidden;
   background: #141821;
-  min-height: 240px;
+  min-height: 316px;
+  height: 100%;
   border: 1px solid var(--border);
 }}
 .nc-slide {{
@@ -1483,11 +1636,11 @@ html[data-theme="dark"] .customize-btn:hover {{
 .nc-scrim {{
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(10,14,22,0.05) 30%, rgba(10,14,22,0.86) 100%);
+  background: linear-gradient(180deg, rgba(10,14,22,0.05) 30%, rgba(10,14,22,0.88) 100%);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 16px 18px 28px;
+  padding: 20px 20px 30px;
 }}
 .nc-badge {{
   display: inline-block;
@@ -1497,20 +1650,24 @@ html[data-theme="dark"] .customize-btn:hover {{
   color: #FFFFFF;
   background: rgba(37,99,235,0.88);
   border-radius: 999px;
-  padding: 2px 8px;
-  margin-bottom: 6px;
+  padding: 3px 9px;
+  margin-bottom: 8px;
 }}
 .nc-title {{
   color: #FFFFFF;
-  font-size: 17px;
+  font-size: 18px;
   font-weight: 700;
   line-height: 1.28;
-  margin: 0 0 4px;
+  margin: 0 0 6px;
   text-shadow: 0 1px 4px rgba(0,0,0,0.45);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
 }}
 .nc-meta {{
-  color: rgba(255,255,255,0.84);
-  font-size: 11.5px;
+  color: rgba(255,255,255,0.86);
+  font-size: 12px;
 }}
 .nc-arrow {{
   position: absolute;
@@ -1555,17 +1712,57 @@ html[data-theme="dark"] .customize-btn:hover {{
   background: #FFFFFF;
 }}
 .news-side-stack {{
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+}}
+.news-side-card {{
+  display: flex;
+  flex-direction: row;
+  align-items: stretch;
+  gap: 14px;
+  padding: 14px;
+  border-radius: 16px;
+  background: var(--nt-tile);
+  border: 1px solid var(--nt-line);
+  text-align: left;
+  cursor: pointer;
+  color: var(--nt-ink);
+  min-width: 0;
+  transition: border-color 120ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1);
+}}
+.news-side-thumb {{
+  width: 120px;
+  height: 100%;
+  min-height: 112px;
+  object-fit: cover;
+  border-radius: 10px;
+  flex-shrink: 0;
+  background: var(--nt-bg);
+  display: block;
+}}
+.news-side-body {{
   display: flex;
   flex-direction: column;
-  gap: 10px;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+  flex: 1;
 }}
 .news-region-sel {{
-  background: var(--surface);
-  color: var(--ink);
-  border: 1px solid var(--border);
+  appearance: none;
+  -webkit-appearance: none;
+  height: 34px;
+  background-color: var(--nt-tile);
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
+  background-repeat: no-repeat;
+  background-position: right 11px center;
+  color: var(--nt-ink);
+  border: 1px solid var(--nt-line);
   border-radius: 999px;
-  padding: 5px 10px;
-  font-size: 12px;
+  padding: 0 30px 0 13px;
+  font-size: 12.5px;
+  font-weight: 500;
   cursor: pointer;
 }}
 .cws-grid {{
@@ -1600,9 +1797,12 @@ html[data-theme="dark"] .customize-btn:hover {{
 .newtab-wrap.has-wp .safari-section-title,
 .newtab-wrap.has-wp .fav-label,
 .newtab-wrap.has-wp .wordmark,
-.newtab-wrap.has-wp .quiet-link {{
+.newtab-wrap.has-wp .quiet-link,
+.newtab-wrap.has-wp .nt-glance-date,
+.newtab-wrap.has-wp .nt-glance-sub,
+.newtab-wrap.has-wp .news-sub-meta {{
   color: #FFFFFF !important;
-  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.58);
+  text-shadow: 0 1px 8px rgba(0, 0, 0, 0.54);
   opacity: 0.96;
 }}
 .newtab-wrap.has-wp .quiet-footer {{
@@ -1611,9 +1811,11 @@ html[data-theme="dark"] .customize-btn:hover {{
 }}
 .newtab-wrap.has-wp .seg-btn,
 .newtab-wrap.has-wp .news-region-sel,
+.newtab-wrap.has-wp .news-ctrl-btn,
+.newtab-wrap.has-wp .nt-glance-chip,
 .newtab-wrap.has-wp .sf-seg,
 .newtab-wrap.has-wp .customize-btn {{
-  background: rgba(255, 255, 255, 0.88);
+  background-color: rgba(255, 255, 255, 0.88);
   -webkit-backdrop-filter: blur(22px) saturate(180%);
   backdrop-filter: blur(22px) saturate(180%);
   color: #1C1C1E;
@@ -1622,9 +1824,11 @@ html[data-theme="dark"] .customize-btn:hover {{
 }}
 html[data-theme="dark"] .newtab-wrap.has-wp .seg-btn,
 html[data-theme="dark"] .newtab-wrap.has-wp .news-region-sel,
+html[data-theme="dark"] .newtab-wrap.has-wp .news-ctrl-btn,
+html[data-theme="dark"] .newtab-wrap.has-wp .nt-glance-chip,
 html[data-theme="dark"] .newtab-wrap.has-wp .sf-seg,
 html[data-theme="dark"] .newtab-wrap.has-wp .customize-btn {{
-  background: rgba(28, 30, 38, 0.84);
+  background-color: rgba(28, 30, 38, 0.84);
   color: #F5F5F7;
   border-color: rgba(255, 255, 255, 0.18);
 }}
@@ -2891,6 +3095,33 @@ button.row:hover {{
     }});
   }});
   // Interactive Featured News Carousel
+  // Live At a Glance date, greeting, and clock updater
+  const glanceDate = document.getElementById("vane-glance-date");
+  const glanceGreet = document.getElementById("vane-glance-greeting");
+  const glanceTime = document.getElementById("vane-glance-time");
+  if (glanceDate || glanceTime) {{
+    function updateGlance() {{
+      const now = new Date();
+      if (glanceDate) {{
+        glanceDate.textContent = now.toLocaleDateString(undefined, {{
+          weekday: "long",
+          month: "short",
+          day: "numeric"
+        }});
+      }}
+      if (glanceGreet) {{
+        const h = now.getHours();
+        glanceGreet.textContent = h < 12 ? "Good morning" : (h < 18 ? "Good afternoon" : "Good evening");
+      }}
+      if (glanceTime) {{
+        const hh = String(now.getHours()).padStart(2, "0");
+        const mm = String(now.getMinutes()).padStart(2, "0");
+        glanceTime.textContent = hh + ":" + mm;
+      }}
+    }}
+    updateGlance();
+    setInterval(updateGlance, 15000);
+  }}
   const carousel = document.getElementById("vane-news-carousel");
   if (carousel) {{
     const slides = Array.from(carousel.querySelectorAll(".nc-slide"));
@@ -3263,8 +3494,23 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     <p class="private-hero-caption">Ephemeral private session with zero saved history, memory-only cookies, and Vane Shield protection.</p>"##
             .to_string()
     } else {
-        // Apple Safari Desktop Start Page: serene open canvas with zero hero logo or wordmark.
-        r#"<div style="height:26px;"></div>"#.to_string()
+        // Google Pixel-inspired At a Glance header above the centered wide search bar.
+        format!(
+            r##"<header class="nt-glance" aria-label="At a Glance">
+      <h1 id="vane-glance-date" class="nt-glance-date">Welcome back</h1>
+      <div class="nt-glance-sub">
+        <span id="vane-glance-greeting">Good day</span>
+        <span aria-hidden="true">&middot;</span>
+        <span id="vane-glance-time">--:--</span>
+        <span aria-hidden="true">&middot;</span>
+        <button type="button" class="nt-glance-chip" data-nav="vane://shield">
+          <svg width="13" height="13" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M12 3l7.5 3v5.4c0 4.8-3.2 8.7-7.5 9.8-4.3-1.1-7.5-5-7.5-9.8V6L12 3z" stroke="currentColor" stroke-width="2" stroke-linejoin="round"/></svg>
+          <span>vShield &middot; {} blocked</span>
+        </button>
+      </div>
+    </header>"##,
+            data.blocked_total
+        )
     };
     let placeholder = if data.is_private {
         "Search Google or enter website"
@@ -3433,6 +3679,13 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                 format!(r#"<option value="{code}"{sel}>{label}</option>"#)
             })
             .collect();
+        let region_label = crate::news::NEWS_REGIONS
+            .iter()
+            .find(|(code, _)| data.news_region.eq_ignore_ascii_case(code))
+            .map(|(_, label)| *label)
+            .unwrap_or("Global");
+        let story_count = data.news_items.len();
+        let refresh_btn = r#"<button type="button" class="news-ctrl-btn" data-cmd="news_refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg><span>Refresh</span></button>"#;
         let region_select = format!(
             r#"<select id="vane-news-region" class="news-region-sel" aria-label="News region">{reg_opts}</select>"#
         );
@@ -3440,7 +3693,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let body_cards = if data.news_items.is_empty() {
             r#"<div class="recent-list"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Fetching curated stories for your region &amp; category with zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
         } else if data.news_feed_mode_id == "partial" {
-            let mut rows = String::from(r#"<div class="recent-list">"#);
+            let mut rows = String::from(r#"<div class="recent-list" style="margin-top:14px;">"#);
             for (title, url, source, category, published, image_url) in data.news_items.iter().take(4) {
                 let meta = if published.is_empty() {
                     format!("{source} · {category}")
@@ -3477,7 +3730,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                     _ => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/></svg>"#,
                 }
             }
-            let mut cat_bar = String::from(r#"<div class="controls-row" style="margin-bottom:14px;gap:7px;">"#);
+            let mut cat_bar = String::from(r#"<div class="news-cat-strip" role="tablist" aria-label="News categories">"#);
             for (cid, clabel) in crate::news::NEWS_CATEGORIES {
                 let active_cls = if data.news_category.eq_ignore_ascii_case(cid) {
                     "seg-btn active"
@@ -3489,9 +3742,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                     news_category_svg(cid)
                 ));
             }
-            cat_bar.push_str(&format!(
-                r#"{region_select}<button type="button" class="seg-btn" data-cmd="news_refresh"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg><span>Refresh</span></button></div>"#
-            ));
+            cat_bar.push_str("</div>");
 
             // Featured interactive photo carousel (top 5 stories)
             let hero_count = data.news_items.len().min(5);
@@ -3529,7 +3780,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                 r#"<div id="vane-news-carousel" class="news-carousel">{slides_html}<button type="button" class="nc-arrow prev" aria-label="Previous story">&#8249;</button><button type="button" class="nc-arrow next" aria-label="Next story">&#8250;</button><div class="nc-dots">{dots_html}</div></div>"#
             );
 
-            // Side highlight stack (2 compact photo cards beside carousel)
+            // Side highlight stack (2 horizontal photo cards matched to carousel height)
             let mut side_html = String::from(r#"<div class="news-side-stack">"#);
             for (title, url, source, category, published, image_url) in
                 data.news_items.iter().skip(hero_count).take(2)
@@ -3541,14 +3792,14 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
                 };
                 let hero = if !image_url.trim().is_empty() {
                     format!(
-                        r#"<img class="news-hero" style="height:82px;" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
+                        r#"<img class="news-side-thumb" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
                         html_escape(image_url)
                     )
                 } else {
                     String::new()
                 };
                 side_html.push_str(&format!(
-                    r#"<button type="button" class="news-card" data-nav="{}"><div>{hero}<p class="news-title" style="font-size:13px;">{}</p></div><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></button>"#,
+                    r#"<button type="button" class="news-side-card" data-nav="{}">{hero}<div class="news-side-body"><p class="news-title">{}</p><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></div></button>"#,
                     html_escape(url),
                     html_escape(title),
                     html_escape(category),
@@ -3584,11 +3835,23 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             grid
         };
 
+        let meta_txt = if story_count == 0 {
+            region_label.to_string()
+        } else {
+            format!("{} &middot; {} stories", html_escape(region_label), story_count)
+        };
         insights_html = format!(
-            r#"<section class="newtab-wide safari-section" aria-label="Media Insights" style="max-width:min(1360px,94vw);">
-      <div class="section-head-row">
-        <h2 class="safari-section-title" style="margin:0;">Media Insights</h2>
-        {mode_seg}
+            r#"<section class="safari-section" aria-label="Media Insights">
+      <div class="news-head-row">
+        <div class="news-head-left">
+          <h2 class="safari-section-title news-heading">Media Insights</h2>
+          <span class="news-sub-meta">{meta_txt}</span>
+        </div>
+        <div class="news-head-controls">
+          {region_select}
+          {refresh_btn}
+          {mode_seg}
+        </div>
       </div>
       {body_cards}
     </section>"#

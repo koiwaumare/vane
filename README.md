@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.36)
+
+- **Homepage At a Glance & Wide Centered Search:** Added a Google-inspired **At a Glance** header above the search bar (live date, greeting, local clock, and clickable vShield blocked-count chip with frosted contrast over wallpapers) and widened/centered the search pill (`760px`) flush with its suggestions dropdown.
+- **Unified Media Insights News Menu:** Rebuilt Media Insights into a crisp 2-tier layout (title + story count + uniform `34px` Region / Refresh / Mode controls on row 1; single horizontal icon-pill category strip on row 2), matched carousel and horizontal side-card heights (`316px`), added 3-line headline clamping, unified glass/translucent card surfaces, and added bottom footer clearance for the Customize button.
+
 ## Highlights (v1.6.35)
 
 - **Reliable Pick & Zap Element Cancel:** Added a clickable **Cancel** button inside the floating picker/zapper banner, right-click cancellation, `window`-level capture `Escape` handling, immediate WebView focus on launch, and native shell `Esc` forwarding (`cancel_element_picker` / `window.__vanePickerCancel`) across both WebView2 and CEF tabs.
