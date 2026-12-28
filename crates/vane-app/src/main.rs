@@ -1855,7 +1855,16 @@ impl VaneApp {
             "handle" => self.state.custom_handle_hex = cleaned,
             _ => return,
         }
-        theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
+        theme::apply_with_style(
+            ctx,
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+            &self.state.custom_sidebar_hex,
+            &self.state.custom_tab_hex,
+            &self.state.custom_handle_hex,
+            self.state.window_surface_style,
+        );
         self.applied_theme = Some((self.state.theme, self.state.accent));
         self.window_frame_theme = None;
         self.refresh_open_internal_tabs();
@@ -1893,7 +1902,16 @@ impl VaneApp {
 
     fn set_theme(&mut self, ctx: &egui::Context, mode: ThemeMode) {
         self.state.theme = mode;
-        theme::apply_with_custom(ctx, mode, self.state.accent, &self.state.custom_accent_hex);
+        theme::apply_with_style(
+            ctx,
+            mode,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+            &self.state.custom_sidebar_hex,
+            &self.state.custom_tab_hex,
+            &self.state.custom_handle_hex,
+            self.state.window_surface_style,
+        );
         self.applied_theme = Some((mode, self.state.accent));
         self.window_frame_theme = None;
         self.engine.set_dark_mode(mode == ThemeMode::Ink);
@@ -10891,11 +10909,7 @@ impl VaneApp {
         let mut zoom_action: Option<Option<f64>> = None;
         let mut toggle_fs = false;
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb_with_custom(
-            self.state.theme,
-            self.state.accent,
-            &self.state.custom_accent_hex,
-        );
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
         let in_grace = self
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -10925,7 +10939,7 @@ impl VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if dark { lerp_color(p.surface_elevated, p.canvas, 0.25) } else { p.surface })
+                        .fill(if dark { egui::Color32::from_rgb(0x16, 0x18, 0x1D) } else { p.surface })
                         .inner_margin(egui::Margin::symmetric(10, 8)),
                 )
                 .show(pop_ctx, |ui| {
@@ -10991,6 +11005,12 @@ impl VaneApp {
                             }
                             ui.painter().rect_filled(tr, 10.0, if tresp.hovered() { p.surface_hover } else { p.surface });
                             ui.painter().rect_stroke(tr, 10.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+                            if dark {
+                                ui.painter().line_segment(
+                                    [egui::pos2(tr.min.x + 7.0, tr.min.y + 1.0), egui::pos2(tr.max.x - 7.0, tr.min.y + 1.0)],
+                                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+                                );
+                            }
                             let br = egui::Rect::from_center_size(egui::pos2(tr.center().x, tr.min.y + 20.0), egui::vec2(24.0, 24.0));
                             ui.painter().rect_filled(br, 7.0, col);
                             match qk {
@@ -11250,7 +11270,7 @@ impl VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if dark { lerp_color(p.surface_elevated, p.canvas, 0.25) } else { p.surface })
+                        .fill(if dark { egui::Color32::from_rgb(0x16, 0x18, 0x1D) } else { p.surface })
                         .inner_margin(egui::Margin::symmetric(10, 8)),
                 )
                 .show(pop_ctx, |ui| {
@@ -11315,6 +11335,12 @@ impl VaneApp {
                             }
                             ui.painter().rect_filled(tr, 10.0, if tresp.hovered() { p.surface_hover } else { p.surface });
                             ui.painter().rect_stroke(tr, 10.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+                            if dark {
+                                ui.painter().line_segment(
+                                    [egui::pos2(tr.min.x + 7.0, tr.min.y + 1.0), egui::pos2(tr.max.x - 7.0, tr.min.y + 1.0)],
+                                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+                                );
+                            }
                             let br = egui::Rect::from_center_size(egui::pos2(tr.center().x, tr.min.y + 20.0), egui::vec2(24.0, 24.0));
                             ui.painter().rect_filled(br, 7.0, col);
                             match qk {
@@ -11974,11 +12000,7 @@ impl VaneApp {
             .round();
 
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb_with_custom(
-            self.state.theme,
-            self.state.accent,
-            &self.state.custom_accent_hex,
-        );
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
         let in_grace = self
             .folder_popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -12063,7 +12085,7 @@ impl VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if dark { lerp_color(p.surface_elevated, p.canvas, 0.25) } else { p.surface })
+                        .fill(if dark { egui::Color32::from_rgb(0x16, 0x18, 0x1D) } else { p.surface })
                         .inner_margin(egui::Margin::symmetric(16, 10)),
                 )
                 .show(pop_ctx, |ui| {
@@ -13316,11 +13338,7 @@ impl VaneApp {
         let mut toggle_ext_id: Option<String> = None;
         let mut pin_ext_id: Option<String> = None;
         let dark = self.dark_mode();
-        let border_rgb = theme::border_rgb_with_custom(
-            self.state.theme,
-            self.state.accent,
-            &self.state.custom_accent_hex,
-        );
+        let border_rgb = [p.border.r(), p.border.g(), p.border.b()];
         let in_grace = self
             .popover_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(180));
@@ -13436,7 +13454,7 @@ impl VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if dark { lerp_color(p.surface_elevated, p.canvas, 0.25) } else { p.surface })
+                        .fill(if dark { egui::Color32::from_rgb(0x16, 0x18, 0x1D) } else { p.surface })
                         .inner_margin(egui::Margin::symmetric(14, 8)),
                 )
                 .show(pop_ctx, |ui| {
@@ -17090,7 +17108,7 @@ impl VaneApp {
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 8.0;
                                                     ui.label(egui::RichText::new("Vane Browser").size(18.0).strong().color(p.ink));
-                                                    let v_txt = "v1.6.43 · koiwaumare";
+                                                    let v_txt = "v1.6.44 · koiwaumare";
                                                     let vf = egui::FontId::proportional(ts.caption);
                                                     let vw = ui.painter().layout_no_wrap(v_txt.to_string(), vf.clone(), p.accent).size().x + 14.0;
                                                     let (pr, _) = ui.allocate_exact_size(egui::vec2(vw, 20.0), egui::Sense::hover());
@@ -17148,7 +17166,7 @@ impl VaneApp {
                                         "Stable WebView2"
                                     };
                                     for (idx_s, (ic, col, name, status, desc)) in [
-                                        (SettingsIcon::System, egui::Color32::from_rgb(0x0F, 0x76, 0x6E), "vEngine Runtime", "Active", format!("VaneOS · vEngine 1.6.43 · {active_eng_s} · VaneSDK v0.5.0")),
+                                        (SettingsIcon::System, egui::Color32::from_rgb(0x0F, 0x76, 0x6E), "vEngine Runtime", "Active", format!("VaneOS · vEngine 1.6.44 · {active_eng_s} · VaneSDK v0.5.0")),
                                         (SettingsIcon::Media, egui::Color32::from_rgb(0xE1, 0x1D, 0x48), "Vane Acoustics", "Ready", "10-band EQ, 400% boost, spatial audio width and room ambience".to_string()),
                                         (SettingsIcon::Pdf, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), "Vane Notes", "Built-in", "3-pane rich note taker with checklists, folders and auto-save".to_string()),
                                         (SettingsIcon::Pdf, egui::Color32::from_rgb(0x02, 0x84, 0xC7), "Vane PDF Studio", "Built-in", "Read, annotate, sign, redact and export multi-page PDF documents".to_string()),
@@ -20852,6 +20870,12 @@ fn draw_chrome_zoom_row(
     let (card_r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 38.0), egui::Sense::hover());
     ui.painter().rect_filled(card_r, 10.0, p.surface);
     ui.painter().rect_stroke(card_r, 10.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+    if p.canvas.r() < 40 {
+        ui.painter().line_segment(
+            [egui::pos2(card_r.min.x + 8.0, card_r.min.y + 1.0), egui::pos2(card_r.max.x - 8.0, card_r.min.y + 1.0)],
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+        );
+    }
 
     // Left icon + label
     draw_search_icon(ui.painter(), egui::pos2(card_r.min.x + 15.0, card_r.center().y), 4.8, p.ink_muted);
@@ -22349,7 +22373,7 @@ impl VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if dark { lerp_color(p.surface_elevated, p.canvas, 0.25) } else { p.surface })
+                        .fill(if dark { egui::Color32::from_rgb(0x16, 0x18, 0x1D) } else { p.surface })
                         .inner_margin(egui::Margin::symmetric(14, 8)),
                 )
                 .show(pop_ctx, |ui| {

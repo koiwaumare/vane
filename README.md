@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.44)
+
+- **Obsidian-Graphite Hybrid Dark Mode (Apple Pro + OLED):** Replaced muddy accent-tinted dark surfaces with a unified neutral matte hierarchy (`#0E1013` canvas, `#121418` sidebar, `#1C1F24` popups/cards, `#252930` interactive surfaces) with focused accent signals, subtle `1px` top specular rims, and synchronized `vane://` internal pages (Start Page, PDF Studio, Notes).
+- **Auto-Adapt Light Custom Colors in Dark Mode:** Added hue-preserving luminance clamping (`adapt_color_for_dark_surface`) so saved light custom sidebar/tab colors (such as `#F9EFEA`) stay deep and high-contrast in Dark Mode with zero white-on-white breakage.
+
 ## Highlights (v1.6.43)
 
 - **Popup Menu Spacing & Clipping Fix:** Eliminated double-spacing from default `egui` `item_spacing.y` across all 5 popup menus (`Hover ...`, `Sidebar ...`, `Extensions`, `Vane Acoustics`, and `New Folder`), normalized `16px` group headers with `8px` section gaps and `2px` row spacing, and recalibrated popup heights so `Developer Tools F12`, `Open Settings Tab Ctrl+,`, and the third Acoustics preset row (`Lounge | Night | Custom`) sit cleanly above pinned footers with zero clipping.

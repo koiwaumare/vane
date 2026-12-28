@@ -170,107 +170,107 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
         },
-        // Dark mode Arc-inspired deep tinted frames
+        // Dark mode: Apple Pro Graphite + OLED Obsidian Hybrid (neutral matte, focused accents)
         (ThemeMode::Ink, AccentTheme::Cloud) => Palette {
-            frame_bg: Color32::from_rgb(0x12, 0x1A, 0x28),
-            canvas: Color32::from_rgb(0x0E, 0x11, 0x18),
-            surface: Color32::from_rgb(0x1A, 0x25, 0x38),
-            surface_hover: Color32::from_rgb(0x23, 0x30, 0x47),
-            surface_active: Color32::from_rgb(0x2A, 0x3B, 0x58),
-            surface_elevated: Color32::from_rgb(0x18, 0x22, 0x33),
-            border: Color32::from_rgb(0x2A, 0x3A, 0x54),
-            hairline: Color32::from_rgb(0x22, 0x30, 0x47),
-            ink: Color32::from_rgb(0xEE, 0xF3, 0xFC),
-            ink_muted: Color32::from_rgb(0x98, 0xAB, 0xC9),
-            accent: Color32::from_rgb(0x66, 0x99, 0xFF),
-            accent_soft: Color32::from_rgba_unmultiplied(0x66, 0x99, 0xFF, 44),
-            accent_on: Color32::from_rgb(0x0D, 0x15, 0x24),
-            tab_active_bg: Color32::from_rgb(0x2A, 0x3B, 0x58),
-            handle_col: Color32::from_rgb(0x98, 0xAB, 0xC9),
+            frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
+            canvas: Color32::from_rgb(0x0E, 0x10, 0x13),
+            surface: Color32::from_rgb(0x25, 0x29, 0x30),
+            surface_hover: Color32::from_rgb(0x2E, 0x33, 0x3C),
+            surface_active: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            surface_elevated: Color32::from_rgb(0x1C, 0x1F, 0x24),
+            border: Color32::from_rgb(0x2F, 0x34, 0x3E),
+            hairline: Color32::from_rgb(0x23, 0x27, 0x2F),
+            ink: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+            ink_muted: Color32::from_rgb(0x97, 0xA0, 0xAE),
+            accent: Color32::from_rgb(0x5E, 0x97, 0xFF),
+            accent_soft: Color32::from_rgba_unmultiplied(0x5E, 0x97, 0xFF, 46),
+            accent_on: Color32::from_rgb(0x0C, 0x15, 0x24),
+            tab_active_bg: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            handle_col: Color32::from_rgb(0x97, 0xA0, 0xAE),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
         },
         (ThemeMode::Ink, AccentTheme::Blossom) => Palette {
-            frame_bg: Color32::from_rgb(0x24, 0x14, 0x1B),
-            canvas: Color32::from_rgb(0x10, 0x0E, 0x12),
-            surface: Color32::from_rgb(0x32, 0x1C, 0x26),
-            surface_hover: Color32::from_rgb(0x3F, 0x24, 0x30),
-            surface_active: Color32::from_rgb(0x4D, 0x2B, 0x3B),
-            surface_elevated: Color32::from_rgb(0x2B, 0x19, 0x21),
-            border: Color32::from_rgb(0x4C, 0x2C, 0x3A),
-            hairline: Color32::from_rgb(0x3C, 0x22, 0x2E),
-            ink: Color32::from_rgb(0xFB, 0xEE, 0xF3),
-            ink_muted: Color32::from_rgb(0xC9, 0x9A, 0xAD),
+            frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
+            canvas: Color32::from_rgb(0x0E, 0x10, 0x13),
+            surface: Color32::from_rgb(0x25, 0x29, 0x30),
+            surface_hover: Color32::from_rgb(0x2E, 0x33, 0x3C),
+            surface_active: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            surface_elevated: Color32::from_rgb(0x1C, 0x1F, 0x24),
+            border: Color32::from_rgb(0x2F, 0x34, 0x3E),
+            hairline: Color32::from_rgb(0x23, 0x27, 0x2F),
+            ink: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+            ink_muted: Color32::from_rgb(0x97, 0xA0, 0xAE),
             accent: Color32::from_rgb(0xF2, 0x79, 0x9F),
-            accent_soft: Color32::from_rgba_unmultiplied(0xF2, 0x79, 0x9F, 44),
-            accent_on: Color32::from_rgb(0x26, 0x0E, 0x17),
-            tab_active_bg: Color32::from_rgb(0x4D, 0x2B, 0x3B),
-            handle_col: Color32::from_rgb(0xC9, 0x9A, 0xAD),
+            accent_soft: Color32::from_rgba_unmultiplied(0xF2, 0x79, 0x9F, 46),
+            accent_on: Color32::from_rgb(0x21, 0x0E, 0x15),
+            tab_active_bg: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            handle_col: Color32::from_rgb(0x97, 0xA0, 0xAE),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
         },
         (ThemeMode::Ink, AccentTheme::Sage) => Palette {
-            frame_bg: Color32::from_rgb(0x11, 0x1F, 0x1A),
-            canvas: Color32::from_rgb(0x0D, 0x11, 0x10),
-            surface: Color32::from_rgb(0x19, 0x2D, 0x26),
-            surface_hover: Color32::from_rgb(0x21, 0x3B, 0x31),
-            surface_active: Color32::from_rgb(0x29, 0x47, 0x3B),
-            surface_elevated: Color32::from_rgb(0x16, 0x26, 0x20),
-            border: Color32::from_rgb(0x28, 0x46, 0x3B),
-            hairline: Color32::from_rgb(0x1F, 0x38, 0x2F),
-            ink: Color32::from_rgb(0xEB, 0xF7, 0xF2),
-            ink_muted: Color32::from_rgb(0x94, 0xBF, 0xAE),
+            frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
+            canvas: Color32::from_rgb(0x0E, 0x10, 0x13),
+            surface: Color32::from_rgb(0x25, 0x29, 0x30),
+            surface_hover: Color32::from_rgb(0x2E, 0x33, 0x3C),
+            surface_active: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            surface_elevated: Color32::from_rgb(0x1C, 0x1F, 0x24),
+            border: Color32::from_rgb(0x2F, 0x34, 0x3E),
+            hairline: Color32::from_rgb(0x23, 0x27, 0x2F),
+            ink: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+            ink_muted: Color32::from_rgb(0x97, 0xA0, 0xAE),
             accent: Color32::from_rgb(0x47, 0xC4, 0x96),
-            accent_soft: Color32::from_rgba_unmultiplied(0x47, 0xC4, 0x96, 44),
-            accent_on: Color32::from_rgb(0x0A, 0x1F, 0x17),
-            tab_active_bg: Color32::from_rgb(0x29, 0x47, 0x3B),
-            handle_col: Color32::from_rgb(0x94, 0xBF, 0xAE),
+            accent_soft: Color32::from_rgba_unmultiplied(0x47, 0xC4, 0x96, 46),
+            accent_on: Color32::from_rgb(0x09, 0x1F, 0x16),
+            tab_active_bg: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            handle_col: Color32::from_rgb(0x97, 0xA0, 0xAE),
             shield_green: Color32::from_rgb(0x47, 0xC4, 0x96),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
         },
         (ThemeMode::Ink, AccentTheme::Lavender) => Palette {
-            frame_bg: Color32::from_rgb(0x1A, 0x16, 0x29),
-            canvas: Color32::from_rgb(0x0F, 0x0E, 0x14),
-            surface: Color32::from_rgb(0x25, 0x20, 0x3B),
-            surface_hover: Color32::from_rgb(0x30, 0x29, 0x4B),
-            surface_active: Color32::from_rgb(0x3A, 0x32, 0x5B),
-            surface_elevated: Color32::from_rgb(0x20, 0x1C, 0x32),
-            border: Color32::from_rgb(0x3C, 0x33, 0x5E),
-            hairline: Color32::from_rgb(0x2F, 0x28, 0x4A),
-            ink: Color32::from_rgb(0xF2, 0xEF, 0xFC),
-            ink_muted: Color32::from_rgb(0xAB, 0xA0, 0xCC),
+            frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
+            canvas: Color32::from_rgb(0x0E, 0x10, 0x13),
+            surface: Color32::from_rgb(0x25, 0x29, 0x30),
+            surface_hover: Color32::from_rgb(0x2E, 0x33, 0x3C),
+            surface_active: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            surface_elevated: Color32::from_rgb(0x1C, 0x1F, 0x24),
+            border: Color32::from_rgb(0x2F, 0x34, 0x3E),
+            hairline: Color32::from_rgb(0x23, 0x27, 0x2F),
+            ink: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+            ink_muted: Color32::from_rgb(0x97, 0xA0, 0xAE),
             accent: Color32::from_rgb(0x9A, 0x86, 0xF2),
-            accent_soft: Color32::from_rgba_unmultiplied(0x9A, 0x86, 0xF2, 44),
-            accent_on: Color32::from_rgb(0x16, 0x10, 0x2C),
-            tab_active_bg: Color32::from_rgb(0x3A, 0x32, 0x5B),
-            handle_col: Color32::from_rgb(0xAB, 0xA0, 0xCC),
+            accent_soft: Color32::from_rgba_unmultiplied(0x9A, 0x86, 0xF2, 46),
+            accent_on: Color32::from_rgb(0x14, 0x10, 0x29),
+            tab_active_bg: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            handle_col: Color32::from_rgb(0x97, 0xA0, 0xAE),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
         },
         (ThemeMode::Ink, AccentTheme::Paper) => Palette {
-            frame_bg: Color32::from_rgb(0x17, 0x19, 0x1F),
-            canvas: Color32::from_rgb(0x0F, 0x11, 0x15),
-            surface: Color32::from_rgb(0x22, 0x25, 0x2E),
-            surface_hover: Color32::from_rgb(0x2C, 0x30, 0x3B),
-            surface_active: Color32::from_rgb(0x36, 0x3B, 0x48),
-            surface_elevated: Color32::from_rgb(0x1E, 0x21, 0x29),
-            border: Color32::from_rgb(0x36, 0x3B, 0x47),
-            hairline: Color32::from_rgb(0x2A, 0x2E, 0x38),
-            ink: Color32::from_rgb(0xF2, 0xF4, 0xF8),
-            ink_muted: Color32::from_rgb(0xA1, 0xA8, 0xB6),
+            frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
+            canvas: Color32::from_rgb(0x0E, 0x10, 0x13),
+            surface: Color32::from_rgb(0x25, 0x29, 0x30),
+            surface_hover: Color32::from_rgb(0x2E, 0x33, 0x3C),
+            surface_active: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            surface_elevated: Color32::from_rgb(0x1C, 0x1F, 0x24),
+            border: Color32::from_rgb(0x2F, 0x34, 0x3E),
+            hairline: Color32::from_rgb(0x23, 0x27, 0x2F),
+            ink: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+            ink_muted: Color32::from_rgb(0x97, 0xA0, 0xAE),
             accent: Color32::from_rgb(0xD5, 0xDB, 0xE6),
-            accent_soft: Color32::from_rgba_unmultiplied(0xD5, 0xDB, 0xE6, 36),
-            accent_on: Color32::from_rgb(0x14, 0x17, 0x1D),
-            tab_active_bg: Color32::from_rgb(0x36, 0x3B, 0x48),
-            handle_col: Color32::from_rgb(0xA1, 0xA8, 0xB6),
+            accent_soft: Color32::from_rgba_unmultiplied(0xD5, 0xDB, 0xE6, 42),
+            accent_on: Color32::from_rgb(0x12, 0x15, 0x1B),
+            tab_active_bg: Color32::from_rgb(0x2A, 0x2F, 0x38),
+            handle_col: Color32::from_rgb(0x97, 0xA0, 0xAE),
             shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
             warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -288,6 +288,98 @@ pub fn parse_hex_rgb(raw: &str) -> Option<[u8; 3]> {
     let g = u8::from_str_radix(&s[2..4], 16).ok()?;
     let b = u8::from_str_radix(&s[4..6], 16).ok()?;
     Some([r, g, b])
+}
+
+fn relative_luminance(c: Color32) -> f32 {
+    let lin = |v: u8| {
+        let s = v as f32 / 255.0;
+        if s <= 0.03928 {
+            s / 12.92
+        } else {
+            ((s + 0.055) / 1.055).powf(2.4)
+        }
+    };
+    0.2126 * lin(c.r()) + 0.7152 * lin(c.g()) + 0.0722 * lin(c.b())
+}
+
+#[cfg(test)]
+fn contrast_ratio(a: Color32, b: Color32) -> f32 {
+    let la = relative_luminance(a);
+    let lb = relative_luminance(b);
+    let (hi, lo) = if la >= lb { (la, lb) } else { (lb, la) };
+    (hi + 0.05) / (lo + 0.05)
+}
+
+fn rgb_to_hsl(c: Color32) -> (f32, f32, f32) {
+    let r = c.r() as f32 / 255.0;
+    let g = c.g() as f32 / 255.0;
+    let b = c.b() as f32 / 255.0;
+    let max = r.max(g).max(b);
+    let min = r.min(g).min(b);
+    let l = (max + min) * 0.5;
+    if (max - min).abs() < 1e-6 {
+        return (0.0, 0.0, l);
+    }
+    let d = max - min;
+    let s = if l > 0.5 {
+        d / (2.0 - max - min)
+    } else {
+        d / (max + min)
+    };
+    let h = if (max - r).abs() < 1e-6 {
+        (g - b) / d + if g < b { 6.0 } else { 0.0 }
+    } else if (max - g).abs() < 1e-6 {
+        (b - r) / d + 2.0
+    } else {
+        (r - g) / d + 4.0
+    } / 6.0;
+    (h, s, l)
+}
+
+fn hsl_to_rgb(h: f32, s: f32, l: f32) -> Color32 {
+    if s <= 1e-6 {
+        let v = (l.clamp(0.0, 1.0) * 255.0).round() as u8;
+        return Color32::from_rgb(v, v, v);
+    }
+    let q = if l < 0.5 {
+        l * (1.0 + s)
+    } else {
+        l + s - l * s
+    };
+    let p = 2.0 * l - q;
+    let hue = |mut t: f32| -> f32 {
+        if t < 0.0 {
+            t += 1.0;
+        }
+        if t > 1.0 {
+            t -= 1.0;
+        }
+        if t < 1.0 / 6.0 {
+            p + (q - p) * 6.0 * t
+        } else if t < 0.5 {
+            q
+        } else if t < 2.0 / 3.0 {
+            p + (q - p) * (2.0 / 3.0 - t) * 6.0
+        } else {
+            p
+        }
+    };
+    Color32::from_rgb(
+        (hue(h + 1.0 / 3.0).clamp(0.0, 1.0) * 255.0).round() as u8,
+        (hue(h).clamp(0.0, 1.0) * 255.0).round() as u8,
+        (hue(h - 1.0 / 3.0).clamp(0.0, 1.0) * 255.0).round() as u8,
+    )
+}
+
+/// Auto-adapts a light or saturated custom color into a crisp, readable dark surface
+/// while keeping a subtle trace of its original hue.
+pub fn adapt_color_for_dark_surface(c: Color32, target_l: f32) -> Color32 {
+    let (h, s, l) = rgb_to_hsl(c);
+    if l <= 0.22 {
+        return hsl_to_rgb(h, s, l.clamp(0.05, 0.22));
+    }
+    let safe_s = s.min(0.16) * 0.72;
+    hsl_to_rgb(h, safe_s, target_l.clamp(0.055, 0.20))
 }
 
 pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &str) -> Palette {
@@ -332,35 +424,32 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
         }
         ThemeMode::Ink => {
             let accent_ui = if lum < 0.28 {
-                lerp_color(custom, Color32::WHITE, 0.45)
+                lerp_color(custom, Color32::WHITE, 0.42)
             } else {
                 custom
             };
-            let on_ink = if (0.2126 * (accent_ui.r() as f32 / 255.0)
-                + 0.7152 * (accent_ui.g() as f32 / 255.0)
-                + 0.0722 * (accent_ui.b() as f32 / 255.0))
-                > 0.56
-            {
-                Color32::from_rgb(0x0E, 0x12, 0x1A)
+            let on_ink = if relative_luminance(accent_ui) > 0.36 {
+                Color32::from_rgb(0x10, 0x12, 0x16)
             } else {
                 Color32::WHITE
             };
+            // Keep dark surfaces pure Obsidian-Graphite Hybrid (Focused Signals Only: never tint surfaces muddy).
             Palette {
-                frame_bg: lerp_color(Color32::from_rgb(0x14, 0x16, 0x1C), custom, 0.14),
-                canvas: Color32::from_rgb(0x0E, 0x10, 0x14),
-                surface: lerp_color(Color32::from_rgb(0x1C, 0x20, 0x28), custom, 0.18),
-                surface_hover: lerp_color(Color32::from_rgb(0x25, 0x2A, 0x35), custom, 0.23),
-                surface_active: lerp_color(Color32::from_rgb(0x2E, 0x34, 0x42), custom, 0.26),
-                surface_elevated: lerp_color(Color32::from_rgb(0x19, 0x1D, 0x25), custom, 0.15),
-                border: lerp_color(Color32::from_rgb(0x32, 0x38, 0x46), custom, 0.26),
-                hairline: lerp_color(Color32::from_rgb(0x26, 0x2B, 0x36), custom, 0.20),
-                ink: Color32::from_rgb(0xF1, 0xF3, 0xF8),
-                ink_muted: lerp_color(Color32::from_rgb(0x9E, 0xA6, 0xB8), custom, 0.18),
+                frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
+                canvas: Color32::from_rgb(0x0E, 0x10, 0x13),
+                surface: Color32::from_rgb(0x25, 0x29, 0x30),
+                surface_hover: Color32::from_rgb(0x2E, 0x33, 0x3C),
+                surface_active: Color32::from_rgb(0x2A, 0x2F, 0x38),
+                surface_elevated: Color32::from_rgb(0x1C, 0x1F, 0x24),
+                border: Color32::from_rgb(0x2F, 0x34, 0x3E),
+                hairline: Color32::from_rgb(0x23, 0x27, 0x2F),
+                ink: Color32::from_rgb(0xF4, 0xF6, 0xFA),
+                ink_muted: Color32::from_rgb(0x97, 0xA0, 0xAE),
                 accent: accent_ui,
                 accent_soft: Color32::from_rgba_unmultiplied(accent_ui.r(), accent_ui.g(), accent_ui.b(), 46),
                 accent_on: on_ink,
-                tab_active_bg: lerp_color(Color32::from_rgb(0x2E, 0x34, 0x42), custom, 0.26),
-                handle_col: lerp_color(Color32::from_rgb(0x9E, 0xA6, 0xB8), custom, 0.18),
+                tab_active_bg: Color32::from_rgb(0x2A, 0x2F, 0x38),
+                handle_col: Color32::from_rgb(0x97, 0xA0, 0xAE),
                 shield_green: Color32::from_rgb(0x3D, 0xCF, 0x91),
                 warning: Color32::from_rgb(0xF5, 0xB3, 0x42),
                 error: Color32::from_rgb(0xF4, 0x6A, 0x72),
@@ -379,39 +468,42 @@ pub fn palette_with_custom_parts(
     handle_hex: &str,
 ) -> Palette {
     let mut p = palette_with_custom(mode, accent, accent_hex);
+    let is_dark = matches!(mode, ThemeMode::Ink);
     if let Some([r, g, b]) = parse_hex_rgb(sidebar_hex) {
-        let sb = Color32::from_rgb(r, g, b);
-        p.frame_bg = sb;
-        let is_dark = matches!(mode, ThemeMode::Ink);
-        p.surface = if is_dark {
-            lerp_color(sb, Color32::WHITE, 0.08)
+        let raw_sb = Color32::from_rgb(r, g, b);
+        if is_dark {
+            let sb = adapt_color_for_dark_surface(raw_sb, 0.085);
+            p.frame_bg = sb;
+            p.surface = lerp_color(sb, Color32::from_rgb(0x2D, 0x32, 0x3C), 0.62);
+            p.surface_hover = lerp_color(p.surface, Color32::WHITE, 0.06);
+            p.border = lerp_color(sb, Color32::from_rgb(0x46, 0x4E, 0x5E), 0.50);
+            p.hairline = lerp_color(sb, Color32::from_rgb(0x36, 0x3C, 0x48), 0.42);
         } else {
-            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.06)
-        };
-        p.surface_hover = if is_dark {
-            lerp_color(sb, Color32::WHITE, 0.14)
-        } else {
-            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.10)
-        };
-        p.border = if is_dark {
-            lerp_color(sb, Color32::WHITE, 0.20)
-        } else {
-            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.16)
-        };
-        p.hairline = if is_dark {
-            lerp_color(sb, Color32::WHITE, 0.14)
-        } else {
-            lerp_color(sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.11)
-        };
+            p.frame_bg = raw_sb;
+            p.surface = lerp_color(raw_sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.06);
+            p.surface_hover = lerp_color(raw_sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.10);
+            p.border = lerp_color(raw_sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.16);
+            p.hairline = lerp_color(raw_sb, Color32::from_rgb(0x14, 0x1A, 0x28), 0.11);
+        }
     }
     if let Some([r, g, b]) = parse_hex_rgb(tab_hex) {
-        p.tab_active_bg = Color32::from_rgb(r, g, b);
+        let raw_tb = Color32::from_rgb(r, g, b);
+        p.tab_active_bg = if is_dark {
+            adapt_color_for_dark_surface(raw_tb, 0.19)
+        } else {
+            raw_tb
+        };
         p.surface_active = p.tab_active_bg;
     } else {
         p.tab_active_bg = p.surface_active;
     }
     if let Some([r, g, b]) = parse_hex_rgb(handle_hex) {
-        p.handle_col = Color32::from_rgb(r, g, b);
+        let hc = Color32::from_rgb(r, g, b);
+        p.handle_col = if is_dark && relative_luminance(hc) < 0.22 {
+            lerp_color(hc, Color32::from_rgb(0xC6, 0xCE, 0xDC), 0.65)
+        } else {
+            hc
+        };
     } else {
         p.handle_col = p.ink_muted;
     }
@@ -586,9 +678,9 @@ pub fn palette_with_style(
         }
         WindowSurfaceStyle::LiquidGlass => {
             if dark {
-                p.border = Color32::from_rgb(0x4A, 0x58, 0x70);
-                p.hairline = Color32::from_rgb(0x3E, 0x4B, 0x62);
-                p.surface_elevated = Color32::from_rgb(0x22, 0x29, 0x36);
+                p.border = Color32::from_rgb(0x36, 0x3D, 0x49);
+                p.hairline = Color32::from_rgb(0x26, 0x2B, 0x35);
+                p.surface_elevated = Color32::from_rgb(0x1C, 0x1F, 0x24);
             } else {
                 p.frame_bg = Color32::from_rgb(0xEE, 0xF3, 0xFB);
                 p.border = Color32::from_rgb(0xC8, 0xD8, 0xF0);
@@ -848,5 +940,54 @@ pub fn build_vane_icon() -> egui::IconData {
         rgba,
         width: size as u32,
         height: size as u32,
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn dark_mode_auto_adapts_light_custom_sidebar_and_tab_colors() {
+        let p = palette_with_custom_parts(
+            ThemeMode::Ink,
+            AccentTheme::Cloud,
+            "#C96442",
+            "#F9EFEA",
+            "#FFFFFF",
+            "#121418",
+        );
+        for (name, bg) in [
+            ("frame_bg", p.frame_bg),
+            ("surface", p.surface),
+            ("surface_hover", p.surface_hover),
+            ("surface_elevated", p.surface_elevated),
+            ("tab_active_bg", p.tab_active_bg),
+        ] {
+            let lum = relative_luminance(bg);
+            assert!(lum < 0.14, "{name} stayed too bright in dark mode: lum={lum:.3} ({bg:?})");
+            let cr = contrast_ratio(p.ink, bg);
+            assert!(cr >= 4.5, "{name} contrast against ink too low: {cr:.2} ({bg:?})");
+        }
+        assert!(
+            relative_luminance(p.handle_col) >= 0.22,
+            "dark custom handle color should lift for visibility on OLED chrome: {:?}",
+            p.handle_col
+        );
+    }
+
+    #[test]
+    fn dark_mode_obsidian_graphite_hierarchy_is_layered_and_neutral() {
+        for accent in AccentTheme::ALL {
+            let p = palette(ThemeMode::Ink, accent);
+            let lc = relative_luminance(p.canvas);
+            let lf = relative_luminance(p.frame_bg);
+            let le = relative_luminance(p.surface_elevated);
+            let ls = relative_luminance(p.surface);
+            assert!(lc < lf && lf < le && le < ls, "hierarchy out of order for {accent:?}");
+            assert!(contrast_ratio(p.ink, p.surface_elevated) >= 10.0);
+            assert!(contrast_ratio(p.ink_muted, p.surface_elevated) >= 4.5);
+            assert!(contrast_ratio(p.ink_muted, p.frame_bg) >= 4.5);
+        }
     }
 }

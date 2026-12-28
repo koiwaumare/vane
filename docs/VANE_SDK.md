@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.44` (`VaneSDK v0.5.0`)** ships **Obsidian-Graphite Hybrid Dark Mode** (Apple Pro Graphite + OLED Obsidian: `#0E1013` canvas, `#121418` chrome, `#1C1F24` elevated popups/cards, `#252930` matte controls, `1px` top specular rims, focused accent signals only), auto-adapts light custom sidebar/tab/handle colors into dark luminance via `adapt_color_for_dark_surface`, switches `set_theme` and `set_custom_part_color` to `theme::apply_with_style`, and aligns `vane://` Start Page, PDF Studio, and Notes dark palettes.
+
 **`v1.6.43` (`VaneSDK v0.5.0`)** fixes vertical spacing and bottom clipping across all 5 popup menus by zeroing default `item_spacing.y` inside popup `CentralPanel` containers, giving micro-headers exact `16px` allocations, matching `6px` vertical and horizontal gaps in the `3×3` **Vane Acoustics** preset grid (`476px` tall), and sizing both `...` menus to `496px` (`464px` when PDF Studio is disabled).
 
 **`v1.6.42` (`VaneSDK v0.5.0`)** unifies all 5 popup menus (**Hover `...`**, **Sidebar `...`**, **Extensions**, **Vane Acoustics**, **New Folder**) onto **System 1: Sequoia Command Deck** with vibrant solid macOS squircles on every row, distinct icons for PDF Studio / Notes / Runtime Inspector / Developer Tools, 4-tile quick-action bars, micro-headers, monospace shortcut hints, icon-only Pin buttons in Extensions, interactive **`Presets | 10-Band EQ`** tabs (`3×3` grid + 10 live vertical EQ sliders) in Vane Acoustics, and pinned unclipped `TopBottomPanel` headers and footers.

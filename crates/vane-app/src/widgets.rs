@@ -15,10 +15,21 @@ pub fn apple_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Pal
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
     let ht = motion::snappy_hover_t(ctx, resp.id.with("ab_h"), resp.hovered());
-    let fill = lerp_color(p.surface_elevated, p.surface_hover, ht);
+    let dark = p.canvas.r() < 40;
+    let base_fill = if dark { p.surface } else { p.surface_elevated };
+    let fill = lerp_color(base_fill, p.surface_hover, ht);
     let border = lerp_color(p.border, p.accent.gamma_multiply(0.55), ht);
     ui.painter().rect_filled(rect, 8.0, fill);
     ui.painter().rect_stroke(rect, 8.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    if dark {
+        ui.painter().line_segment(
+            [
+                egui::pos2(rect.min.x + 6.0, rect.min.y + 1.0),
+                egui::pos2(rect.max.x - 6.0, rect.min.y + 1.0),
+            ],
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+        );
+    }
     ui.painter().text(
         rect.center(),
         egui::Align2::CENTER_CENTER,

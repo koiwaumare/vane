@@ -256,7 +256,19 @@ fn host_label(url: &str) -> String {
 
 fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
     let escaped_title = html_escape(title);
-    let accent_on = if data.dark_mode { "#0F1524" } else { "#FFFFFF" };
+    let accent_on = {
+        let hex = data.accent_hex.trim().trim_start_matches('#');
+        let bright = if hex.len() == 6 {
+            let r = u8::from_str_radix(&hex[0..2], 16).unwrap_or(0) as f32 / 255.0;
+            let g = u8::from_str_radix(&hex[2..4], 16).unwrap_or(0) as f32 / 255.0;
+            let b = u8::from_str_radix(&hex[4..6], 16).unwrap_or(0) as f32 / 255.0;
+            let lin = |s: f32| if s <= 0.03928 { s / 12.92 } else { ((s + 0.055) / 1.055).powf(2.4) };
+            (0.2126 * lin(r) + 0.7152 * lin(g) + 0.0722 * lin(b)) > 0.36
+        } else {
+            data.dark_mode
+        };
+        if bright { "#101216" } else { "#FFFFFF" }
+    };
     let shield_green = if data.dark_mode { "#3DCF91" } else { "#158052" };
     let warn_col = if data.dark_mode { "#F5B342" } else { "#B46905" };
     let err_col = if data.dark_mode { "#F46A72" } else { "#C82836" };
@@ -264,7 +276,7 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
     let dropdown_alpha = (data.nt_search_opacity.clamp(90, 100) as f32) / 100.0;
     let card_alpha = (data.nt_card_opacity.clamp(35, 100) as f32) / 100.0;
     let news_alpha = (data.nt_news_opacity.clamp(35, 100) as f32) / 100.0;
-    let base_rgb = if data.dark_mode { "28, 28, 34" } else { "255, 255, 255" };
+    let base_rgb = if data.dark_mode { "28, 31, 36" } else { "255, 255, 255" };
     let search_bg_css = format!("rgba({base_rgb}, {search_alpha:.2})");
     let dropdown_bg_css = format!("rgba({base_rgb}, {dropdown_alpha:.2})");
     let card_bg_css = format!("rgba({base_rgb}, {card_alpha:.2})");
@@ -5948,14 +5960,14 @@ fn build_pdf_studio(data: &InternalPageData) -> (String, String) {
   --paper-shadow: 0 18px 44px rgba(15,23,42,0.16), 0 2px 8px rgba(15,23,42,0.08);
 }}
 html[data-theme="dark"] {{
-  --bg-base: #0E1118;
-  --chrome: rgba(26,31,42,0.66);
-  --chrome-strong: rgba(30,36,48,0.88);
-  --chrome-2: rgba(20,24,33,0.60);
-  --border: rgba(255,255,255,0.10);
+  --bg-base: #0E1013;
+  --chrome: rgba(28,31,36,0.82);
+  --chrome-strong: rgba(28,31,36,0.94);
+  --chrome-2: rgba(18,20,24,0.78);
+  --border: rgba(255,255,255,0.09);
   --specular: inset 0 1px 0 rgba(255,255,255,0.14), inset 0 -0.5px 0 rgba(0,0,0,0.32);
-  --ink: #F2F4F8;
-  --muted: #9BA6B8;
+  --ink: #F4F6FA;
+  --muted: #97A0AE;
   --accent-soft: rgba(96,165,250,0.22);
   --shadow: 0 14px 36px rgba(0,0,0,0.44), 0 2px 8px rgba(0,0,0,0.24);
   --paper-shadow: 0 20px 52px rgba(0,0,0,0.56), 0 2px 10px rgba(0,0,0,0.32);
@@ -6890,18 +6902,18 @@ fn build_notes_page(data: &InternalPageData) -> (String, String) {
     let dark = data.dark_mode;
     let (bg_base, bg_ambient, bg_main, bg_side, bg_list, bg_sel, bg_elev, border, specular, shadow, ink, muted, amber, amber_soft, code_bg, callout_bg, danger) = if dark {
         (
-            "#0F1014",
-            "radial-gradient(860px 500px at 10% 0%, rgba(245,184,46,0.16), transparent 60%), radial-gradient(760px 460px at 90% 8%, rgba(148,163,184,0.12), transparent 62%), radial-gradient(700px 480px at 50% 100%, rgba(60,44,18,0.38), transparent 65%)",
-            "rgba(24,25,30,0.78)",
-            "rgba(20,21,26,0.62)",
-            "rgba(23,24,29,0.66)",
+            "#0E1013",
+            "radial-gradient(860px 500px at 10% 0%, rgba(245,184,46,0.14), transparent 60%), radial-gradient(760px 460px at 90% 8%, rgba(148,163,184,0.10), transparent 62%), radial-gradient(700px 480px at 50% 100%, rgba(60,44,18,0.28), transparent 65%)",
+            "rgba(28,31,36,0.92)",
+            "rgba(18,20,24,0.88)",
+            "rgba(22,24,29,0.86)",
             "rgba(245,184,46,0.22)",
-            "rgba(32,33,40,0.88)",
-            "rgba(255,255,255,0.10)",
+            "rgba(37,41,48,0.94)",
+            "rgba(255,255,255,0.09)",
             "inset 0 1px 0 rgba(255,255,255,0.13), inset 0 -0.5px 0 rgba(0,0,0,0.30)",
             "0 14px 36px rgba(0,0,0,0.44), 0 2px 8px rgba(0,0,0,0.22)",
-            "#F2F2F5",
-            "#9A9BA8",
+            "#F4F6FA",
+            "#97A0AE",
             "#F5B82E",
             "rgba(245,184,46,0.18)",
             "rgba(42,43,52,0.78)",
