@@ -16,6 +16,7 @@ pub enum NavIcon {
 pub enum DockIcon {
     Split,
     Ai,
+    SongId,
     Downloads,
     Plugins,
     MoreDots,
@@ -304,11 +305,7 @@ pub fn draw_nav_icon_btn(
     } else {
         resp
     };
-    let resp = if let Some(tip) = tooltip {
-        resp.on_hover_text(tip)
-    } else {
-        resp
-    };
+    let _ = tooltip;
 
     let ht = motion::snappy_hover_t(
         ui.ctx(),
@@ -401,11 +398,7 @@ pub fn draw_dock_icon_btn(
 ) -> egui::Response {
     let (rect, resp) = ui.allocate_exact_size(Vec2::new(25.0, 26.0), egui::Sense::click());
     let resp = resp.on_hover_cursor(egui::CursorIcon::PointingHand);
-    let resp = if let Some(tip) = tooltip {
-        resp.on_hover_text(tip)
-    } else {
-        resp
-    };
+    let _ = tooltip;
 
     let ht = motion::snappy_hover_t(ui.ctx(), resp.id.with("dock_t"), resp.hovered() || active);
     if active || ht > 0.01 {
@@ -441,6 +434,9 @@ pub fn draw_dock_icon_btn(
         }
         DockIcon::Ai => {
             draw_sparkle_icon(ui.painter(), c, 5.8, color);
+        }
+        DockIcon::SongId => {
+            draw_song_id_icon(ui.painter(), c, color);
         }
         DockIcon::Downloads => {
             draw_download_icon(ui.painter(), c, color);
@@ -1490,4 +1486,23 @@ pub fn draw_win_caption_btn(
     }
 
     resp
+}
+
+/// Sleek concentric acoustic wave radar icon for Vane Listen (song recognition).
+pub fn draw_song_id_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
+    let st = Stroke::new(1.4_f32, color);
+    painter.circle_filled(c, 1.8, color);
+    for (r, a0, a1) in [
+        (4.1_f32, -0.75 * PI, 0.25 * PI),
+        (4.1_f32, 0.25 * PI, 1.25 * PI),
+        (6.4_f32, -0.85 * PI, -0.15 * PI),
+        (6.4_f32, 0.15 * PI, 0.85 * PI),
+    ] {
+        let mut pts = Vec::with_capacity(9);
+        for i in 0..=8 {
+            let a = a0 + (a1 - a0) * (i as f32 / 8.0);
+            pts.push(Pos2::new(c.x + a.cos() * r, c.y + a.sin() * r));
+        }
+        painter.add(Shape::line(pts, st));
+    }
 }

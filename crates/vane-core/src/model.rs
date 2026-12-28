@@ -1338,6 +1338,24 @@ pub struct HistoryEntry {
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct RecognizedSongEntry {
+    pub title: String,
+    pub artist: String,
+    #[serde(default)]
+    pub album: String,
+    #[serde(default)]
+    pub genre: String,
+    #[serde(default)]
+    pub year: String,
+    #[serde(default)]
+    pub cover_url: String,
+    #[serde(default)]
+    pub track_url: String,
+    #[serde(default)]
+    pub timestamp_secs: u64,
+}
+
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct BlockedEvent {
     pub tab_id: u64,
     pub host: String,
@@ -1614,6 +1632,11 @@ pub struct AppStateSnapshot {
     pub site_allow_javascript: bool,
     #[serde(default = "default_true")]
     pub site_allow_images: bool,
+    // Auto-updater & Vane Listen history
+    #[serde(default)]
+    pub paused_update_version: String,
+    #[serde(default)]
+    pub recognized_songs: Vec<RecognizedSongEntry>,
 }
 
 impl Default for AppStateSnapshot {
@@ -1775,6 +1798,8 @@ impl Default for AppStateSnapshot {
             site_block_location: false,
             site_allow_javascript: true,
             site_allow_images: true,
+            paused_update_version: String::new(),
+            recognized_songs: Vec::new(),
         }
     }
 }

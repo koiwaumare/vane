@@ -16,7 +16,8 @@ pub use extensions::{
 pub use model::{
     default_auto_group_rules, AccentTheme, AppStateSnapshot, AudioSpatialMode, AutoGroupRule,
     BlockedEvent, Bookmark, BookmarkFolder, ButtonMaterialStyle, CaptureEntry, DnsProvider,
-    DownloadEntry, DownloadStatus, HistoryEntry, NewsFeedMode, PaneFocus, SearchEngine,
+    DownloadEntry, DownloadStatus, HistoryEntry, NewsFeedMode, PaneFocus, RecognizedSongEntry,
+    SearchEngine,
     SecurityLevel, ShieldConfig, SplitViewState, StartupMode, Tab, TabGroup, TabGroupColor,
     ThemeMode, VElementsDensity, VEngineBackend, VEngineRenderMode, VeilRegion, VeilSearchEngine,
     WindowSurfaceStyle,

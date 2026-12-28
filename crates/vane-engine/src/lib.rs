@@ -1,4 +1,5 @@
 pub mod adblock_update;
+pub mod app_update;
 pub mod audio_viz;
 pub mod backend;
 pub mod capture;
@@ -9,6 +10,7 @@ pub mod fx;
 pub mod internal_pages;
 pub mod news;
 pub mod pdf;
+pub mod song_rec;
 pub mod suggest;
 pub mod vault_store;
 pub mod vengine;
@@ -36,6 +38,14 @@ use wry::{
 use wry::{MemoryUsageLevel, ScrollBarStyle, Theme, WebViewBuilderExtWindows, WebViewExtWindows};
 
 pub use adblock_update::{AdblockUpdateChecker, AdblockUpdateStatus};
+pub use app_update::{
+    launch_apply_script_and_exit, parse_sha256sums, parse_vane_release_json, sha256_hex,
+    AppUpdatePhase, AppUpdateStatus, AppUpdater,
+};
+pub use song_rec::{
+    crc32_ieee, fingerprint_pcm_16k, parse_recognition_response, SongMatch, SongRecEvent,
+    SongRecognizer,
+};
 pub use audio_viz::{
     AudioSpectrumCapture, SpectrumSnapshot, VaneAudioDspConfig, VaneAudioDspOutput,
     VaneAudioDspProcessor, NUM_VIZ_BANDS,
@@ -156,6 +166,7 @@ pub struct ContextMenuInfo {
     pub can_back: bool,
     pub can_forward: bool,
     pub page_url: String,
+    pub media_tag: String,
 }
 
 #[derive(Debug, Clone)]
@@ -2071,18 +2082,18 @@ const CWS_BRIDGE_JS: &str = r#"(function(){
 const CONTEXT_MENU_JS: &str = r#"(function(){
   if(window.__vaneCtxHooked) return;
   window.__vaneCtxHooked = true;
+  let lastSiteMenu = { t: 0, x: 0, y: 0 };
   function postCmd(c){
     if(window.ipc && window.ipc.postMessage){
       window.ipc.postMessage('vane_cmd:' + c);
     }
   }
-  document.addEventListener('contextmenu', function(ev){
-    if(ev.shiftKey) return;
-    ev.preventDefault();
+  function sendVaneCtx(ev){
     try {
       const target = ev.target;
       const link = target && target.closest ? target.closest('a[href]') : null;
       const img = target && target.closest ? target.closest('img[src]') : null;
+      const media = target && target.closest ? target.closest('video,audio') : null;
       const sel = window.getSelection ? String(window.getSelection()).trim() : '';
       const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
       const isEditable = !!(target && (tag === 'input' || tag === 'textarea' || target.isContentEditable));
@@ -2091,6 +2102,7 @@ const CONTEXT_MENU_JS: &str = r#"(function(){
         y: Math.round(ev.clientY || 0),
         linkUrl: link ? (link.href || '') : '',
         imgUrl: img ? (img.currentSrc || img.src || '') : '',
+        mediaTag: media && media.tagName ? media.tagName.toLowerCase() : '',
         selectedText: sel.slice(0, 400),
         isEditable,
         canBack: history.length > 1,
@@ -2101,7 +2113,30 @@ const CONTEXT_MENU_JS: &str = r#"(function(){
         window.ipc.postMessage('vane_ctx:' + JSON.stringify(payload));
       }
     } catch(_){}
+  }
+  // Capture-phase override: Shift+Right-Click or quick double-right-click over a site menu always opens Vane's menu.
+  window.addEventListener('contextmenu', function(ev){
+    const now = Date.now();
+    const dblOverSite = (now - lastSiteMenu.t < 450)
+      && Math.abs((ev.clientX || 0) - lastSiteMenu.x) < 18
+      && Math.abs((ev.clientY || 0) - lastSiteMenu.y) < 18;
+    if(ev.shiftKey || dblOverSite){
+      lastSiteMenu.t = 0;
+      ev.preventDefault();
+      ev.stopImmediatePropagation();
+      sendVaneCtx(ev);
+    }
   }, true);
+  // Bubble-phase adaptive listener: respect custom website context menus (ev.defaultPrevented).
+  window.addEventListener('contextmenu', function(ev){
+    if(ev.defaultPrevented){
+      lastSiteMenu = { t: Date.now(), x: ev.clientX || 0, y: ev.clientY || 0 };
+      postCmd('dismiss_popups');
+      return;
+    }
+    ev.preventDefault();
+    sendVaneCtx(ev);
+  }, false);
 
   document.addEventListener('mousedown', function(ev){
     if(ev.button !== 2){
@@ -3356,6 +3391,11 @@ impl VaneEngine {
                                 .unwrap_or(false),
                             page_url: val
                                 .get("pageUrl")
+                                .and_then(|v| v.as_str())
+                                .unwrap_or("")
+                                .to_string(),
+                            media_tag: val
+                                .get("mediaTag")
                                 .and_then(|v| v.as_str())
                                 .unwrap_or("")
                                 .to_string(),
@@ -5449,5 +5489,13 @@ mod tests {
         ]"#;
         let out = parse_cdp_target_ws_url(sample, "https://example.com/app").unwrap();
         assert_eq!(out, "ws://127.0.0.1:9229/devtools/page/ABC");
+    }
+
+    #[test]
+    fn context_menu_js_respects_custom_site_context_menus_in_bubble_phase() {
+        assert!(CONTEXT_MENU_JS.contains("ev.defaultPrevented"));
+        assert!(CONTEXT_MENU_JS.contains("}, false);"));
+        assert!(CONTEXT_MENU_JS.contains("ev.shiftKey || dblOverSite"));
+        assert!(CONTEXT_MENU_JS.contains("mediaTag"));
     }
 }

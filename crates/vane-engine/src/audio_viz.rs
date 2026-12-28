@@ -31,10 +31,67 @@ impl Default for SpectrumSnapshot {
     }
 }
 
+struct PcmTap {
+    target_samples: usize,
+    samples_16k: Vec<i16>,
+    frac_pos: f64,
+    last_sample: f32,
+    peak_rms: f32,
+    active: bool,
+}
+
+impl PcmTap {
+    fn new(max_secs: f32) -> Self {
+        let target_samples = ((max_secs.clamp(2.0, 20.0)) * 16_000.0) as usize;
+        Self {
+            target_samples,
+            samples_16k: Vec::with_capacity(target_samples.min(160_000)),
+            frac_pos: 0.0,
+            last_sample: 0.0,
+            peak_rms: 0.0,
+            active: true,
+        }
+    }
+
+    fn push_interleaved(&mut self, samples: &[f32], channels: usize, src_rate: f32) {
+        if !self.active || channels == 0 || src_rate < 8_000.0 || self.samples_16k.len() >= self.target_samples {
+            return;
+        }
+        let step = (src_rate as f64) / 16_000.0;
+        let mut sum_sq = 0.0_f32;
+        let mut mono_count = 0usize;
+        for frame in samples.chunks(channels) {
+            let mut sum = 0.0_f32;
+            for &s in frame {
+                sum += s;
+            }
+            let cur = sum / frame.len() as f32;
+            sum_sq += cur * cur;
+            mono_count += 1;
+
+            while self.frac_pos < 1.0 && self.samples_16k.len() < self.target_samples {
+                let interp = self.last_sample + (cur - self.last_sample) * self.frac_pos as f32;
+                let s16 = (interp * 32_767.0).clamp(-32_767.0, 32_767.0) as i16;
+                self.samples_16k.push(s16);
+                self.frac_pos += step;
+            }
+            self.frac_pos -= 1.0;
+            self.last_sample = cur;
+        }
+        if mono_count > 0 {
+            let rms = (sum_sq / mono_count as f32).sqrt();
+            if rms > self.peak_rms {
+                self.peak_rms = rms;
+            }
+        }
+    }
+}
+
 pub struct AudioSpectrumCapture {
     shared: Arc<Mutex<SpectrumSnapshot>>,
     external_ring: Arc<Mutex<(Vec<f32>, usize)>>,
     external_active_until: Arc<Mutex<Option<Instant>>>,
+    pcm_tap: Arc<Mutex<Option<PcmTap>>>,
     stop: Arc<AtomicBool>,
 }
 
@@ -43,16 +100,18 @@ impl AudioSpectrumCapture {
         let shared = Arc::new(Mutex::new(SpectrumSnapshot::default()));
         let external_ring = Arc::new(Mutex::new((vec![0.0_f32; FFT_SIZE], 0usize)));
         let external_active_until = Arc::new(Mutex::new(None));
+        let pcm_tap = Arc::new(Mutex::new(None));
         let stop = Arc::new(AtomicBool::new(false));
         let shared_bg = Arc::clone(&shared);
         let ext_ring_bg = Arc::clone(&external_ring);
         let ext_until_bg = Arc::clone(&external_active_until);
+        let tap_bg = Arc::clone(&pcm_tap);
         let stop_bg = Arc::clone(&stop);
 
         thread::Builder::new()
             .name("vane-audio-viz".to_string())
             .spawn(move || {
-                let _ = run_loopback_worker(shared_bg, ext_ring_bg, ext_until_bg, stop_bg);
+                let _ = run_loopback_worker(shared_bg, ext_ring_bg, ext_until_bg, tap_bg, stop_bg);
             })
             .ok();
 
@@ -60,17 +119,47 @@ impl AudioSpectrumCapture {
             shared,
             external_ring,
             external_active_until,
+            pcm_tap,
             stop,
+        }
+    }
+
+    /// Starts buffering a 16 kHz mono PCM snapshot from live loopback audio for Vane Listen.
+    pub fn begin_song_capture(&self, max_secs: f32) {
+        if let Ok(mut guard) = self.pcm_tap.lock() {
+            *guard = Some(PcmTap::new(max_secs));
+        }
+    }
+
+    /// Returns the accumulated 16 kHz mono PCM samples and peak RMS seen so far.
+    pub fn snapshot_song_pcm(&self) -> (Vec<i16>, f32) {
+        if let Ok(guard) = self.pcm_tap.lock() {
+            if let Some(ref tap) = *guard {
+                return (tap.samples_16k.clone(), tap.peak_rms);
+            }
+        }
+        (Vec::new(), 0.0)
+    }
+
+    /// Stops buffering and releases the live song-recognition PCM buffer.
+    pub fn stop_song_capture(&self) {
+        if let Ok(mut guard) = self.pcm_tap.lock() {
+            *guard = None;
         }
     }
 
     /// Feeds interleaved stereo PCM directly from `vEngine` (`CefAudioHandler`)
     /// so the 32-band FFT responds immediately with zero loopback latency.
-    pub fn push_external_pcm(&self, interleaved_stereo: &[f32], _sample_rate: f32) {
+    pub fn push_external_pcm(&self, interleaved_stereo: &[f32], sample_rate: f32) {
         if interleaved_stereo.is_empty() {
             return;
         }
         push_ring(&self.external_ring, interleaved_stereo, 2);
+        if let Ok(mut guard) = self.pcm_tap.lock() {
+            if let Some(ref mut tap) = *guard {
+                tap.push_interleaved(interleaved_stereo, 2, sample_rate);
+            }
+        }
         if let Ok(mut until) = self.external_active_until.lock() {
             *until = Some(Instant::now() + Duration::from_millis(350));
         }
@@ -109,6 +198,7 @@ fn run_loopback_worker(
     shared: Arc<Mutex<SpectrumSnapshot>>,
     external_ring: Arc<Mutex<(Vec<f32>, usize)>>,
     external_active_until: Arc<Mutex<Option<Instant>>>,
+    pcm_tap: Arc<Mutex<Option<PcmTap>>>,
     stop: Arc<AtomicBool>,
 ) -> Result<(), String> {
     let host = cpal::default_host();
@@ -129,15 +219,29 @@ fn run_loopback_worker(
     let stream = match sample_format {
         SampleFormat::F32 => {
             let r = Arc::clone(&ring);
+            let t = Arc::clone(&pcm_tap);
+            let eu = Arc::clone(&external_active_until);
             device.build_input_stream(
                 &config,
-                move |data: &[f32], _| push_ring(&r, data, channels),
+                move |data: &[f32], _| {
+                    push_ring(&r, data, channels);
+                    let ext_active = eu.lock().ok().and_then(|g| *g).is_some_and(|ts| Instant::now() < ts);
+                    if !ext_active {
+                        if let Ok(mut guard) = t.lock() {
+                            if let Some(ref mut tap) = *guard {
+                                tap.push_interleaved(data, channels, sample_rate);
+                            }
+                        }
+                    }
+                },
                 err_fn,
                 None,
             )
         }
         SampleFormat::I16 => {
             let r = Arc::clone(&ring);
+            let t = Arc::clone(&pcm_tap);
+            let eu = Arc::clone(&external_active_until);
             let mut tmp = Vec::new();
             device.build_input_stream(
                 &config,
@@ -145,6 +249,14 @@ fn run_loopback_worker(
                     tmp.clear();
                     tmp.extend(data.iter().map(|&s| s as f32 / i16::MAX as f32));
                     push_ring(&r, &tmp, channels);
+                    let ext_active = eu.lock().ok().and_then(|g| *g).is_some_and(|ts| Instant::now() < ts);
+                    if !ext_active {
+                        if let Ok(mut guard) = t.lock() {
+                            if let Some(ref mut tap) = *guard {
+                                tap.push_interleaved(&tmp, channels, sample_rate);
+                            }
+                        }
+                    }
                 },
                 err_fn,
                 None,
@@ -152,6 +264,8 @@ fn run_loopback_worker(
         }
         SampleFormat::U16 => {
             let r = Arc::clone(&ring);
+            let t = Arc::clone(&pcm_tap);
+            let eu = Arc::clone(&external_active_until);
             let mut tmp = Vec::new();
             device.build_input_stream(
                 &config,
@@ -159,6 +273,14 @@ fn run_loopback_worker(
                     tmp.clear();
                     tmp.extend(data.iter().map(|&s| (s as f32 - 32768.0) / 32768.0));
                     push_ring(&r, &tmp, channels);
+                    let ext_active = eu.lock().ok().and_then(|g| *g).is_some_and(|ts| Instant::now() < ts);
+                    if !ext_active {
+                        if let Ok(mut guard) = t.lock() {
+                            if let Some(ref mut tap) = *guard {
+                                tap.push_interleaved(&tmp, channels, sample_rate);
+                            }
+                        }
+                    }
                 },
                 err_fn,
                 None,

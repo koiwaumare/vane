@@ -5,7 +5,7 @@
 //! and solves exact collision-proof sidebar layout budgets so the bottom dock
 //! never clips or collapses at any viewport height or module state.
 
-use eframe::egui::Vec2;
+use eframe::egui::{Pos2, Rect, Vec2};
 use vane_core::VElementsDensity;
 
 /// 4pt / 8pt spatial grid tokens for consistent breathing room across Vane UI.
@@ -284,6 +284,62 @@ impl CollapsedRailBudget {
         + (CollapsedRailSpec::CAPTION_H * 3.0);
 }
 
+/// Single-source-of-truth height budget for tab action and webpage context menus.
+///
+/// Guarantees zero dead bottom space and zero clipping when rows and dividers are
+/// allocated with `budget.row_h`, `budget.divider_h`, and `budget.header_h`.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct ContextMenuBudget {
+    pub header_h: f32,
+    pub row_h: f32,
+    pub divider_h: f32,
+    pub inner_h: f32,
+    pub total_h: f32,
+}
+
+impl ContextMenuBudget {
+    pub const PAD_X: f32 = 8.0;
+    pub const PAD_Y: f32 = 8.0;
+    pub const ROW_H: f32 = 28.0;
+    pub const DIVIDER_H: f32 = 9.0;
+    pub const TAB_HEADER_H: f32 = 46.0;
+
+    pub fn compute(header_h: f32, row_count: usize, divider_count: usize) -> Self {
+        let inner_h = header_h
+            + (row_count as f32) * Self::ROW_H
+            + (divider_count as f32) * Self::DIVIDER_H;
+        let total_h = (inner_h + Self::PAD_Y * 2.0).round();
+        Self {
+            header_h,
+            row_h: Self::ROW_H,
+            divider_h: Self::DIVIDER_H,
+            inner_h,
+            total_h,
+        }
+    }
+}
+
+/// Clamps a sidebar tooltip strictly inside the sidebar bounds so it can never be
+/// clipped behind the adjacent WebView2 HWND on the right edge.
+pub fn clamp_sidebar_tooltip_rect(
+    sidebar_rect: Rect,
+    anchor_rect: Rect,
+    tip_size: Vec2,
+) -> Rect {
+    const PAD: f32 = 6.0;
+    let min_x = sidebar_rect.min.x + PAD;
+    let max_x = (sidebar_rect.max.x - tip_size.x - PAD).max(min_x);
+    let x = (anchor_rect.center().x - tip_size.x * 0.5).clamp(min_x, max_x);
+
+    let below_y = anchor_rect.max.y + PAD;
+    let y = if below_y + tip_size.y <= sidebar_rect.max.y - PAD {
+        below_y
+    } else {
+        (anchor_rect.min.y - tip_size.y - PAD).max(sidebar_rect.min.y + PAD)
+    };
+    Rect::from_min_size(Pos2::new(x.round(), y.round()), tip_size)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,5 +489,52 @@ mod tests {
                 }
             }
         }
+    }
+
+    #[test]
+    fn context_menu_budget_matches_exact_allocated_height_with_zero_dead_space() {
+        for header_h in [0.0_f32, ContextMenuBudget::TAB_HEADER_H] {
+            for row_count in 1..=20 {
+                for divider_count in 0..=6 {
+                    let b = ContextMenuBudget::compute(header_h, row_count, divider_count);
+                    let expected_inner = header_h
+                        + (row_count as f32) * ContextMenuBudget::ROW_H
+                        + (divider_count as f32) * ContextMenuBudget::DIVIDER_H;
+                    assert!((b.inner_h - expected_inner).abs() < 0.001);
+                    let available_inner = b.total_h - ContextMenuBudget::PAD_Y * 2.0;
+                    let delta = (available_inner - expected_inner).abs();
+                    assert!(
+                        delta <= 0.5,
+                        "menu budget drift hdr={header_h} rows={row_count} divs={divider_count}: delta={delta}"
+                    );
+                }
+            }
+        }
+    }
+
+    #[test]
+    fn sidebar_tooltip_rect_stays_strictly_inside_sidebar_bounds() {
+        let sb = Rect::from_min_max(Pos2::new(0.0, 0.0), Pos2::new(248.0, 760.0));
+        // Right-edge Veil button near sidebar boundary
+        let veil_btn = Rect::from_min_size(Pos2::new(208.0, 260.0), Vec2::new(28.0, 28.0));
+        let tip = Vec2::new(150.0, 26.0);
+        let r = clamp_sidebar_tooltip_rect(sb, veil_btn, tip);
+        assert!(r.min.x >= sb.min.x + 6.0);
+        assert!(r.max.x <= sb.max.x - 6.0);
+        assert!(r.min.y >= sb.min.y + 6.0);
+        assert!(r.max.y <= sb.max.y - 6.0);
+
+        // Left-edge button
+        let left_btn = Rect::from_min_size(Pos2::new(8.0, 12.0), Vec2::new(24.0, 24.0));
+        let rl = clamp_sidebar_tooltip_rect(sb, left_btn, tip);
+        assert!(rl.min.x >= sb.min.x + 6.0);
+        assert!(rl.max.x <= sb.max.x - 6.0);
+
+        // Bottom dock button near bottom edge flips above anchor
+        let bot_btn = Rect::from_min_size(Pos2::new(210.0, 722.0), Vec2::new(26.0, 26.0));
+        let rb = clamp_sidebar_tooltip_rect(sb, bot_btn, tip);
+        assert!(rb.max.y <= bot_btn.min.y);
+        assert!(rb.max.x <= sb.max.x - 6.0);
+        assert!(rb.min.y >= sb.min.y + 6.0);
     }
 }
