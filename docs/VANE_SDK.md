@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.38` (`VaneSDK v0.5.0`)** replaces the native OS `<select>` popup in the Start Page **Media Insights** region selector (`#vane-news-region`) with a custom rounded frosted-glass popover menu (`14px` radius, `32px` option rows, active checkmark, rotating chevron, `prefers-reduced-motion` guard, and keyboard `Escape`/`ArrowUp`/`ArrowDown` navigation).
+
 **`v1.6.37` (`VaneSDK v0.5.0`)** converts the Start Page **Customize** button (`38×38`, `z-index: 45`), **Media Insights** **Refresh** button (`34×34`), and header **Off / Partial / Full** mode toggles (`30×28` segments) to crisp icon-only controls with tooltips, and compacts the **vShield** popover to `296×412` with balanced `12px` outer padding, `32px` uniform site-control rows, and an unclipped `32px` footer action.
 
 **`v1.6.36` (`VaneSDK v0.5.0`)** adds a Google-inspired **At a Glance** header (live date, greeting, clock, and vShield chip) above a widened centered `760px` Start Page search pill, and restructures **Media Insights** into a 2-tier header (`34px` Region/Refresh/Mode controls + single horizontal topic strip), matched-height carousel + horizontal side cards (`316px`), unified glass/translucent surfaces, and footer clearance for `Customize`.

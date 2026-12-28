@@ -625,7 +625,7 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   to {{ opacity: 1; transform: translateY(0); }}
 }}
 @media (prefers-reduced-motion: reduce) {{
-  .newtab-inner, .newtab-wide {{ animation: none !important; }}
+  .newtab-inner, .newtab-wide, .news-region-wrap.open .news-region-menu {{ animation: none !important; }}
   * {{ transition-duration: 0.01ms !important; }}
 }}
 .nt-glance {{
@@ -1507,6 +1507,8 @@ html[data-theme="dark"] .customize-btn:hover {{
   justify-content: space-between;
   gap: 12px;
   flex-wrap: wrap;
+  position: relative;
+  z-index: 20;
 }}
 .news-head-left {{
   display: inline-flex;
@@ -1752,21 +1754,106 @@ html[data-theme="dark"] .customize-btn:hover {{
   min-width: 0;
   flex: 1;
 }}
-.news-region-sel {{
-  appearance: none;
-  -webkit-appearance: none;
+.news-region-wrap {{
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+}}
+.news-region-btn {{
   height: 34px;
-  background-color: var(--nt-tile);
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%2364748B' stroke-width='2.4' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M6 9l6 6 6-6'/%3E%3C/svg%3E");
-  background-repeat: no-repeat;
-  background-position: right 11px center;
-  color: var(--nt-ink);
-  border: 1px solid var(--nt-line);
   border-radius: 999px;
-  padding: 0 30px 0 13px;
+  border: 1px solid var(--nt-line);
+  background: var(--nt-tile);
+  color: var(--nt-ink);
+  padding: 0 11px 0 14px;
+  display: inline-flex;
+  align-items: center;
+  gap: 7px;
   font-size: 12.5px;
   font-weight: 500;
   cursor: pointer;
+  white-space: nowrap;
+  transition: border-color 120ms ease, box-shadow 120ms ease, transform 120ms ease;
+}}
+.news-region-btn:hover,
+.news-region-wrap.open .news-region-btn {{
+  border-color: var(--accent);
+}}
+.news-region-wrap.open .news-region-btn {{
+  box-shadow: 0 0 0 2px var(--accent-soft);
+}}
+.news-region-chev {{
+  width: 13px;
+  height: 13px;
+  flex-shrink: 0;
+  opacity: 0.72;
+  transition: transform 140ms cubic-bezier(0.2, 0, 0, 1);
+}}
+.news-region-wrap.open .news-region-chev {{
+  transform: rotate(180deg);
+}}
+.news-region-menu {{
+  display: none;
+  position: absolute;
+  top: calc(100% + 6px);
+  left: 0;
+  min-width: 184px;
+  max-width: calc(100vw - 32px);
+  padding: 6px;
+  border-radius: 14px;
+  background: var(--nt-tile);
+  color: var(--nt-ink);
+  border: 1px solid var(--nt-line);
+  box-shadow: 0 12px 32px rgba(15, 23, 42, 0.16);
+  z-index: 60;
+  flex-direction: column;
+  gap: 2px;
+}}
+.news-region-wrap.open .news-region-menu {{
+  display: flex;
+  animation: menuDrop 120ms cubic-bezier(0.2, 0, 0, 1) both;
+}}
+@keyframes menuDrop {{
+  from {{ opacity: 0; transform: translateY(-4px) scale(0.98); }}
+  to {{ opacity: 1; transform: translateY(0) scale(1); }}
+}}
+html[data-theme="dark"] .news-region-menu {{
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.46);
+}}
+.news-region-opt {{
+  width: 100%;
+  height: 32px;
+  padding: 0 10px;
+  border: none;
+  border-radius: 9px;
+  background: transparent;
+  color: inherit;
+  font-family: inherit;
+  font-size: 12.5px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+  cursor: pointer;
+  text-align: left;
+  transition: background 100ms ease, color 100ms ease;
+}}
+.news-region-opt:hover,
+.news-region-opt:focus-visible {{
+  background: rgba(128, 128, 128, 0.12);
+  outline: none;
+}}
+.news-region-opt.active {{
+  background: var(--accent-soft);
+  color: var(--accent);
+  font-weight: 600;
+}}
+.news-region-opt svg {{
+  width: 14px;
+  height: 14px;
+  flex-shrink: 0;
+  color: var(--accent);
 }}
 .cws-grid {{
   display: grid;
@@ -1813,7 +1900,7 @@ html[data-theme="dark"] .customize-btn:hover {{
   z-index: 2;
 }}
 .newtab-wrap.has-wp .seg-btn,
-.newtab-wrap.has-wp .news-region-sel,
+.newtab-wrap.has-wp .news-region-btn,
 .newtab-wrap.has-wp .news-ctrl-btn,
 .newtab-wrap.has-wp .nt-glance-chip,
 .newtab-wrap.has-wp .sf-seg,
@@ -1826,7 +1913,7 @@ html[data-theme="dark"] .customize-btn:hover {{
   box-shadow: 0 4px 18px rgba(15, 23, 42, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.85);
 }}
 html[data-theme="dark"] .newtab-wrap.has-wp .seg-btn,
-html[data-theme="dark"] .newtab-wrap.has-wp .news-region-sel,
+html[data-theme="dark"] .newtab-wrap.has-wp .news-region-btn,
 html[data-theme="dark"] .newtab-wrap.has-wp .news-ctrl-btn,
 html[data-theme="dark"] .newtab-wrap.has-wp .nt-glance-chip,
 html[data-theme="dark"] .newtab-wrap.has-wp .sf-seg,
@@ -1834,6 +1921,20 @@ html[data-theme="dark"] .newtab-wrap.has-wp .customize-btn {{
   background-color: rgba(28, 30, 38, 0.84);
   color: #F5F5F7;
   border-color: rgba(255, 255, 255, 0.18);
+}}
+.newtab-wrap.has-wp .news-region-menu {{
+  background: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(24px) saturate(180%);
+  backdrop-filter: blur(24px) saturate(180%);
+  color: #1C1C1E;
+  border-color: rgba(255, 255, 255, 0.78);
+  box-shadow: 0 14px 36px rgba(15, 23, 42, 0.22), inset 0 1px 0 rgba(255, 255, 255, 0.90);
+}}
+html[data-theme="dark"] .newtab-wrap.has-wp .news-region-menu {{
+  background: rgba(28, 30, 38, 0.92);
+  color: #F5F5F7;
+  border-color: rgba(255, 255, 255, 0.16);
+  box-shadow: 0 16px 40px rgba(0, 0, 0, 0.48), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }}
 .newtab-wrap.has-wp .seg-btn.active,
 .newtab-wrap.has-wp .sf-seg button.active {{
@@ -3070,10 +3171,60 @@ button.row:hover {{
       return;
     }}
   }});
-  const regSel = document.getElementById("vane-news-region");
-  if (regSel) {{
-    regSel.addEventListener("change", function() {{
-      post("vane_cmd:news_region:" + regSel.value);
+  const regWrap = document.getElementById("vane-news-region");
+  const regBtn = document.getElementById("vane-news-region-btn");
+  const regMenu = document.getElementById("vane-news-region-menu");
+  if (regWrap && regBtn && regMenu) {{
+    const closeReg = function() {{
+      regWrap.classList.remove("open");
+      regBtn.setAttribute("aria-expanded", "false");
+    }};
+    regBtn.addEventListener("click", function(ev) {{
+      ev.stopPropagation();
+      const willOpen = !regWrap.classList.contains("open");
+      regWrap.classList.toggle("open", willOpen);
+      regBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
+    }});
+    regMenu.addEventListener("click", function(ev) {{
+      const opt = ev.target.closest(".news-region-opt[data-region]");
+      if (!opt) return;
+      ev.stopPropagation();
+      const code = opt.getAttribute("data-region") || "global";
+      const lbl = regBtn.querySelector(".news-region-lbl");
+      const nameEl = opt.querySelector("span");
+      if (lbl && nameEl) lbl.textContent = nameEl.textContent;
+      closeReg();
+      post("vane_cmd:news_region:" + code);
+    }});
+    document.addEventListener("click", function(ev) {{
+      if (!regWrap.contains(ev.target)) closeReg();
+    }});
+    regWrap.addEventListener("keydown", function(ev) {{
+      const opts = Array.prototype.slice.call(regMenu.querySelectorAll(".news-region-opt"));
+      if (ev.key === "Escape") {{
+        if (regWrap.classList.contains("open")) {{
+          ev.preventDefault();
+          closeReg();
+          regBtn.focus();
+        }}
+        return;
+      }}
+      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {{
+        ev.preventDefault();
+        if (!regWrap.classList.contains("open")) {{
+          regWrap.classList.add("open");
+          regBtn.setAttribute("aria-expanded", "true");
+          const curIdx = opts.findIndex(function(o) {{ return o.classList.contains("active"); }});
+          const target = opts[curIdx >= 0 ? curIdx : 0];
+          if (target) target.focus();
+          return;
+        }}
+        if (!opts.length) return;
+        const idx = opts.indexOf(document.activeElement);
+        const step = ev.key === "ArrowDown" ? 1 : -1;
+        const next = idx < 0 ? (step > 0 ? 0 : opts.length - 1) : (idx + step + opts.length) % opts.length;
+        opts[next].focus();
+      }}
     }});
   }}
   const cwsForm = document.getElementById("vane-cws-form");
@@ -3674,12 +3825,16 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let reg_opts: String = crate::news::NEWS_REGIONS
             .iter()
             .map(|(code, label)| {
-                let sel = if data.news_region.eq_ignore_ascii_case(code) {
-                    " selected"
+                let is_sel = data.news_region.eq_ignore_ascii_case(code);
+                let sel_cls = if is_sel { " active" } else { "" };
+                let check_svg = if is_sel {
+                    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>"#
                 } else {
                     ""
                 };
-                format!(r#"<option value="{code}"{sel}>{label}</option>"#)
+                format!(
+                    r#"<button type="button" class="news-region-opt{sel_cls}" role="option" aria-selected="{is_sel}" data-region="{code}"><span>{label}</span>{check_svg}</button>"#
+                )
             })
             .collect();
         let region_label = crate::news::NEWS_REGIONS
@@ -3687,10 +3842,11 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
             .find(|(code, _)| data.news_region.eq_ignore_ascii_case(code))
             .map(|(_, label)| *label)
             .unwrap_or("Global");
+        let region_label_escaped = html_escape(region_label);
         let story_count = data.news_items.len();
         let refresh_btn = r#"<button type="button" class="news-ctrl-btn" data-cmd="news_refresh" title="Refresh stories" aria-label="Refresh stories"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg></button>"#;
         let region_select = format!(
-            r#"<select id="vane-news-region" class="news-region-sel" aria-label="News region">{reg_opts}</select>"#
+            r#"<div id="vane-news-region" class="news-region-wrap"><button type="button" id="vane-news-region-btn" class="news-region-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="News region"><span class="news-region-lbl">{region_label_escaped}</span><svg class="news-region-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div id="vane-news-region-menu" class="news-region-menu" role="listbox" aria-label="News region">{reg_opts}</div></div>"#
         );
 
         let body_cards = if data.news_items.is_empty() {

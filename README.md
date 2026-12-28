@@ -2,6 +2,10 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.38)
+
+- **Custom Rounded Region Dropdown:** Replaced the native square OS `<select>` menu on the Start Page **Media Insights** region selector with a custom frosted-glass Vane popover (`14px` radius, `32px` rounded options, active checkmark, animated rotating chevron, outside-click/Escape dismissal, and Up/Down arrow keyboard navigation) matching the pill controls beside it.
+
 ## Highlights (v1.6.37)
 
 - **Homepage Icon-Only Controls:** Converted the floating **Customize** button into a `38px` circle icon button with `z-index: 45` so it never ducks behind news cards, converted **Refresh** into a `34px` circle icon button, and replaced the **Media Insights** `Off / Partial / Full` text segment with icon-only toggles (with accessible tooltips).
