@@ -16725,7 +16725,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.32 · Made by koiwaumare",
+                                            "Version 1.6.33 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -16774,7 +16774,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.32 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.33 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),

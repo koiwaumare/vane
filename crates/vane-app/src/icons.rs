@@ -368,31 +368,24 @@ pub fn draw_nav_icon_btn(
         }
         NavIcon::Reload => {
             let r = 4.9_f32;
-            let start = 0.16_f32 * PI;
-            let sweep = 1.66_f32 * PI;
-            let end = start + sweep; // -0.18 * PI (~2 o'clock)
-            let arc_sweep = sweep - 0.08_f32;
-            let arc_stroke = Stroke::new(1.55_f32, color);
-            let pts: Vec<Pos2> = (0..=26)
+            let cy = c.y + 0.7;
+            let start = -0.30_f32 * PI; // ~1:15 o'clock
+            let sweep = 1.80_f32 * PI;  // 324 deg clockwise to 12:00 top center
+            let end = start + sweep;    // 1.50 * PI (-90 deg, top center)
+            let pts: Vec<Pos2> = (0..=28)
                 .map(|i| {
-                    let a = start + arc_sweep * (i as f32 / 26.0);
-                    Pos2::new(c.x + a.cos() * r, c.y + a.sin() * r)
+                    let a = start + sweep * (i as f32 / 28.0);
+                    Pos2::new(c.x + a.cos() * r, cy + a.sin() * r)
                 })
                 .collect();
-            ui.painter().add(Shape::line(pts, arc_stroke));
+            ui.painter().add(Shape::line(pts, stroke));
 
-            let end_pt = Pos2::new(c.x + end.cos() * r, c.y + end.sin() * r);
-            let t = Vec2::new(-end.sin(), end.cos()); // clockwise unit tangent
-            let n = Vec2::new(end.cos(), end.sin());  // outward unit normal
-            let tip = end_pt + t * 1.4;
-            let base = end_pt - t * 2.1;
-            let left = base - n * 2.2;
-            let right = base + n * 2.2;
-            ui.painter().add(Shape::convex_polygon(
-                vec![tip, left, right],
-                color,
-                Stroke::NONE,
-            ));
+            // Clean '>' chevron arrowhead at 12 o'clock pointing right
+            let tip = Pos2::new(c.x + end.cos() * r, cy + end.sin() * r);
+            ui.painter()
+                .line_segment([tip, Pos2::new(tip.x - 2.5, tip.y - 2.1)], stroke);
+            ui.painter()
+                .line_segment([tip, Pos2::new(tip.x - 2.5, tip.y + 2.1)], stroke);
         }
     }
 

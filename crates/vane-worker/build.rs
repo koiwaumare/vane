@@ -38,8 +38,8 @@ fn main() {
 1 24 "{manifest_rc_escaped}"
 
 1 VERSIONINFO
-FILEVERSION 1,6,32,0
-PRODUCTVERSION 1,6,32,0
+FILEVERSION 1,6,33,0
+PRODUCTVERSION 1,6,33,0
 FILEFLAGSMASK 0x3fL
 FILEFLAGS 0x0L
 FILEOS 0x40004L
@@ -52,12 +52,12 @@ BEGIN
         BEGIN
             VALUE "CompanyName", "Vane\0"
             VALUE "FileDescription", "Vane Engine Worker\0"
-            VALUE "FileVersion", "1.6.32.0\0"
+            VALUE "FileVersion", "1.6.33.0\0"
             VALUE "InternalName", "vEngineWorker\0"
             VALUE "LegalCopyright", "Copyright (c) 2026 Vane\0"
             VALUE "OriginalFilename", "vEngineWorker.exe\0"
             VALUE "ProductName", "Vane\0"
-            VALUE "ProductVersion", "1.6.32\0"
+            VALUE "ProductVersion", "1.6.33\0"
         END
     END
     BLOCK "VarFileInfo"

@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.33` (`VaneSDK v0.5.0`)** updates `NavIcon::Reload` to a `324°` clockwise open circle ending at 12 o'clock with a right-pointing `>` chevron arrowhead.
+
 **`v1.6.32` (`VaneSDK v0.5.0`)** upgrades `NavIcon::Reload` to a crisp circle with a solid clockwise triangle arrowhead and eliminates the Favorite / Bookmark pause-until-reload stall by loading WebView2 profile extensions once per context instead of on every tab, dropping stale views before raising reclaimed `SpareWebView`s synchronously (`wake_and_raise_webview` + `core.Stop()` on reused WebViews), and reconciling `visible_panes` after popovers before `sync_panes_smart()`.
 
 **`v1.6.31` (`VaneSDK v0.5.0`)** adds emoji icon support to `BookmarkFolder` (curated + custom picker + `seguisym.ttf` fallback), redesigns the **vShield** popover (`324×418`) with reliable hover/sidebar toggling (`toggle_shield_popover` + foreground grace), aligns Settings sections with Vane SDK naming (`vCore`, `vElements`, `vVault`, `vShield`, `vAcoustics`, `Vane Studio`, `vTransfers`, `vPulse`, `vPlugins`, `VaneOS`, `Vane SDK`), restores the upright `NavIcon::Reload` arrowhead geometry, and speeds up tab and Favorite opening via batched init scripts, `InternalPageData::minimal()`, idle-pre-warmed hidden `SpareWebView` pools (`AtomicU64` tab-ID slots), normalized Favorite tab reuse, and background DNS pre-warming.
