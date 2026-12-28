@@ -8096,6 +8096,22 @@ impl eframe::App for VaneApp {
         if let Some(ref mut cef) = self.cef_osr {
             cef.sync_visible_tabs(&self.visible_cef_tabs);
         }
+        if !self.state.split_view.enabled {
+            let cur_active = self.state.active_tab_id;
+            let active_already_visible = visible_panes.iter().any(|(id, _)| *id == cur_active);
+            if let Some(cur_idx) = self.tab_index(cur_active) {
+                let cur_url = self.state.tabs[cur_idx].url.clone();
+                if !active_already_visible
+                    && !self.should_render_cef_osr(cur_active, &cur_url)
+                    && !self.should_render_native(cur_active, &cur_url)
+                {
+                    self.ensure_tab_loaded(cur_active, frame, self.last_pane_rect);
+                    visible_panes.clear();
+                    visible_panes.push((cur_active, self.last_pane_rect));
+                    ctx.request_repaint();
+                }
+            }
+        }
         self.engine.sync_panes_smart(
             &visible_panes,
             self.resizing_split || self.resizing_sidebar || self.resizing_ai_panel,
@@ -8659,10 +8675,12 @@ impl VaneApp {
             } else {
                 self.navigate_tab(focused_id, &url, frame);
             }
+            ctx.request_repaint();
         }
         if let Some(url) = fav_new_tab {
             let id = self.open_new_tab(&url, true);
             self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+            ctx.request_repaint();
         }
         if let Some(url) = fav_split {
             let primary = self.state.active_tab_id;
@@ -10097,6 +10115,7 @@ impl VaneApp {
         }
         if let Some(url) = nav_to {
             self.navigate_tab(focused_id, &url, frame);
+            ctx.request_repaint();
         }
         if let Some(id) = switch_to {
             self.switch_to_tab(id);
@@ -12420,9 +12439,11 @@ impl VaneApp {
             self.bookmarks_popover_open = false;
             let id = self.open_new_tab(&url, true);
             self.ensure_tab_loaded(id, frame, self.last_pane_rect);
+            ctx.request_repaint();
         } else if let Some(url) = nav_url {
             self.bookmarks_popover_open = false;
             self.navigate_tab(focused_id, &url, frame);
+            ctx.request_repaint();
         } else if close_pop {
             self.bookmarks_popover_open = false;
             self.popover_was_focused = false;
@@ -16704,7 +16725,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.31 · Made by koiwaumare",
+                                            "Version 1.6.32 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -16753,7 +16774,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.31 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.32 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),

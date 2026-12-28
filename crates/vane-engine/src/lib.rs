@@ -855,6 +855,39 @@ fn set_bounds_sync(view: &WebView, rect: ContentRect) {
     let _ = view.set_bounds(to_wry_rect(rect));
 }
 
+#[cfg(target_os = "windows")]
+fn wake_and_raise_webview(view: &WebView, rect: ContentRect) {
+    let _ = view.set_visible(true);
+    let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
+    set_bounds_sync(view, rect);
+    unsafe {
+        let controller = view.controller();
+        let mut host_hwnd = core::mem::zeroed();
+        if controller.ParentWindow(&mut host_hwnd).is_ok() && !host_hwnd.0.is_null() {
+            use windows_sys::Win32::UI::WindowsAndMessaging::{
+                SetWindowPos, HWND_TOP, SWP_NOACTIVATE, SWP_SHOWWINDOW,
+            };
+            let _ = SetWindowPos(
+                host_hwnd.0 as windows_sys::Win32::Foundation::HWND,
+                HWND_TOP,
+                rect.x,
+                rect.y,
+                rect.width.max(1),
+                rect.height.max(1),
+                SWP_NOACTIVATE | SWP_SHOWWINDOW,
+            );
+        }
+        let _ = controller.SetIsVisible(true);
+        let _ = controller.NotifyParentWindowPositionChanged();
+    }
+}
+
+#[cfg(not(target_os = "windows"))]
+fn wake_and_raise_webview(view: &WebView, rect: ContentRect) {
+    let _ = view.set_visible(true);
+    let _ = view.set_bounds(to_wry_rect(rect));
+}
+
 fn to_wry_rect(rect: ContentRect) -> Rect {
     Rect {
         position: PhysicalPosition::new(rect.x, rect.y).into(),
@@ -2365,6 +2398,7 @@ pub struct VaneEngine {
     active_staging_dir: PathBuf,
     enabled_ext_count: usize,
     extensions_synced: bool,
+    extensions_loaded_into_profile: bool,
     cdp_port: u16,
     cdp_port_plain: u16,
     devtools_hwnd: Option<isize>,
@@ -2602,6 +2636,7 @@ impl VaneEngine {
             staging_dir,
             enabled_ext_count: 0,
             extensions_synced: false,
+            extensions_loaded_into_profile: false,
             cdp_port,
             cdp_port_plain,
             devtools_hwnd: None,
@@ -2655,6 +2690,7 @@ impl VaneEngine {
         self.spare_generation = self.spare_generation.wrapping_add(1);
         self.spare_web = None;
         self.spare_internal = None;
+        self.extensions_loaded_into_profile = false;
         match sync_active_extensions_dir_versioned(&self.staging_dir, extensions) {
             Ok((gen_dir, count)) => {
                 self.active_staging_dir = gen_dir;
@@ -2743,6 +2779,7 @@ impl VaneEngine {
         let stamp_path = self.staging_dir.with_extension("stamp");
         let _ = fs::remove_file(&stamp_path);
         self.extensions_synced = false;
+        self.extensions_loaded_into_profile = false;
         self.spare_generation = self.spare_generation.wrapping_add(1);
         self.spare_web = None;
         self.spare_internal = None;
@@ -3264,15 +3301,21 @@ impl VaneEngine {
                     Theme::Light
                 });
             if use_ext && self.active_staging_dir.exists() {
-                builder = builder
-                    .with_browser_extensions_enabled(true)
-                    .with_extensions_path(&self.active_staging_dir);
+                builder = builder.with_browser_extensions_enabled(true);
+                if !self.extensions_loaded_into_profile {
+                    builder = builder.with_extensions_path(&self.active_staging_dir);
+                }
             }
         }
 
         let webview = builder
             .build_as_child(parent)
             .map_err(|e| format!("vEngine (vRender) failed to start: {e}"))?;
+
+        #[cfg(target_os = "windows")]
+        if use_ext && self.active_staging_dir.exists() {
+            self.extensions_loaded_into_profile = true;
+        }
 
         #[cfg(target_os = "windows")]
         attach_download_operation_observer(
@@ -3435,9 +3478,15 @@ impl VaneEngine {
                     && sp.dark_mode == internal_data.dark_mode
                     && sp.generation == self.spare_generation
                 {
+                    if let Some(old_view) = self.views.remove(&tab_id) {
+                        let _ = old_view.set_visible(false);
+                        drop(old_view);
+                    }
+                    if let Some(old_slot) = self.tab_id_slots.remove(&tab_id) {
+                        old_slot.store(0, Ordering::Relaxed);
+                    }
                     sp.tab_id_slot.store(tab_id, Ordering::Relaxed);
-                    let _ = sp.view.set_bounds(to_wry_rect(rect));
-                    let _ = sp.view.set_visible(true);
+                    wake_and_raise_webview(&sp.view, rect);
                     if (zoom - 1.0).abs() > 0.01 {
                         let _ = sp.view.zoom(zoom);
                     }
@@ -3451,20 +3500,18 @@ impl VaneEngine {
                             .map_err(|e| format!("Failed to render internal page: {e}"))
                     } else {
                         self.internal_tabs.remove(&tab_id);
-                        sp.view
+                        let r = sp
+                            .view
                             .load_url(url)
-                            .map_err(|e| format!("Navigation failed: {e}"))
+                            .map_err(|e| format!("Navigation failed: {e}"));
+                        let _ = sp.view.focus();
+                        r
                     };
-                    let prev_view = self.views.insert(tab_id, sp.view);
-                    if let Some(old_slot) = self.tab_id_slots.insert(tab_id, sp.tab_id_slot) {
-                        old_slot.store(0, Ordering::Relaxed);
-                    }
+                    self.views.insert(tab_id, sp.view);
+                    self.tab_id_slots.insert(tab_id, sp.tab_id_slot);
                     self.view_context_kind.insert(tab_id, ctx_kind);
                     self.last_rects.insert(tab_id, rect);
                     self.last_visible.insert(tab_id, true);
-                    if let Some(old) = prev_view {
-                        drop(old);
-                    }
                     return load_res;
                 }
             }
@@ -3521,6 +3568,7 @@ impl VaneEngine {
         zoom: f64,
         is_private: bool,
     ) -> Result<(), String> {
+        self.last_tab_activity = std::time::Instant::now();
         let was_internal = self.internal_tabs.contains(&tab_id);
         let target_internal = is_vane_url(url) || url == "about:blank";
         if was_internal != target_internal {
@@ -3548,8 +3596,25 @@ impl VaneEngine {
                     .map_err(|e| format!("Failed to render internal page: {e}"))
             } else {
                 self.internal_tabs.remove(&tab_id);
-                view.load_url(url)
-                    .map_err(|e| format!("Navigation failed: {e}"))
+                #[cfg(target_os = "windows")]
+                {
+                    unsafe {
+                        if let Ok(core) = view.controller().CoreWebView2() {
+                            let _ = core.Stop();
+                        }
+                    }
+                    let _ = view.set_memory_usage_level(MemoryUsageLevel::Normal);
+                }
+                if self.last_visible.get(&tab_id).copied() != Some(true) {
+                    wake_and_raise_webview(view, rect);
+                    self.last_visible.insert(tab_id, true);
+                    self.last_rects.insert(tab_id, rect);
+                }
+                let r = view
+                    .load_url(url)
+                    .map_err(|e| format!("Navigation failed: {e}"));
+                let _ = view.focus();
+                r
             }
         } else {
             self.open_tab(

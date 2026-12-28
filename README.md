@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.32)
+
+- **Circle-with-Arrow Reload Icon:** Updated `NavIcon::Reload` to a nearly-closed `299°` clockwise circle paired with a crisp solid triangle arrowhead.
+- **Instant Favorite & Bookmark Opening (No Manual Reload):** Stopped redundant per-tab `AddBrowserExtension` registration on the shared WebView2 profile, woke reclaimed `SpareWebView` / reused WebViews synchronously on top (`wake_and_raise_webview` + `core.Stop()` for stale pending navigations), and reconciled `visible_panes` after popovers so newly opened or switched bookmark tabs display immediately without pausing or requiring manual reload.
+
 ## Highlights (v1.6.31)
 
 - **Emoji Icons for Folders:** Added persisted `BookmarkFolder.icon` emoji support, Windows `seguisym.ttf` symbol/emoji fallback, and a curated 16-tile emoji + custom emoji picker inside the **New Folder** popover, rendered across both the sidebar and Bookmarks popover.
