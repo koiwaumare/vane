@@ -55,7 +55,7 @@ pub use cef_osr::{
 };
 pub use capture::{
     capture_window_rect, copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard,
-    crop_captured_to_png_bytes, read_image_dims_from_bytes, save_rgba_as_pdf, save_rgba_as_png,
+    copy_image_file_to_clipboard, crop_captured_to_png_bytes, read_image_dims_from_bytes, save_rgba_as_pdf, save_rgba_as_png,
     vane_captures_dir, CapturedFrame,
 };
 pub use cws::{
@@ -178,6 +178,7 @@ pub enum EngineEvent {
     TrackerBlocked { tab_id: u64, rule: String },
     PopupBlocked { tab_id: u64, rule: String },
     MediaStateChanged { tab_id: u64, media: MediaInfo },
+    PipReturnToTab { tab_id: u64 },
     AudioLevel { tab_id: u64, level: f32, bands: [f32; 16] },
     ContextMenuRequested { tab_id: u64, info: ContextMenuInfo },
     FullScreenChanged { tab_id: u64, active: bool },
@@ -698,6 +699,171 @@ pub fn configure_child_popup_frame<W: HasWindowHandle>(
     }
 }
 
+/// Applies true physical capsule-pill + optional detached-sheet HWND region clipping
+/// on opaque WGL popups (`Vane Search`, `Vane Quick Search`) so zero square corners
+/// ever leak outside the capsule pill or inside the gap between pill and sheet.
+#[allow(clippy::too_many_arguments)]
+pub fn configure_capsule_popup_region<W: HasWindowHandle>(
+    parent: &W,
+    title: &str,
+    dark_mode: bool,
+    width_px: i32,
+    height_px: i32,
+    pill_h_px: i32,
+    gap_px: i32,
+    sheet_h_px: i32,
+    sheet_radius_px: i32,
+) {
+    #[cfg(windows)]
+    {
+        use core::ffi::c_void;
+        use core::mem::size_of;
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::Graphics::Dwm::{
+            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_COLOR_NONE,
+            DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE, DWMWCP_DONOTROUND,
+        };
+        use windows_sys::Win32::Graphics::Gdi::{
+            CombineRgn, CreateRoundRectRgn, DeleteObject, SetWindowRgn, RGN_OR,
+        };
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, FindWindowW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+        };
+
+        #[repr(C)]
+        struct EnumCtx<'a> {
+            target_pid: u32,
+            target_title: &'a [u16],
+            found: HWND,
+        }
+
+        unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam as *mut EnumCtx<'_>);
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != ctx.target_pid {
+                return 1;
+            }
+            let mut buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 && &buf[..len as usize] == ctx.target_title {
+                ctx.found = hwnd;
+                return 0;
+            }
+            1
+        }
+
+        type RegionKey = (isize, bool, i32, i32, i32, i32, i32, i32);
+        static RGN_CACHE: OnceLock<Mutex<HashMap<String, RegionKey>>> = OnceLock::new();
+        let cache = RGN_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+
+        let w = width_px.max(1);
+        let h = height_px.max(1);
+        let ph = pill_h_px.clamp(1, h);
+        let sh = sheet_h_px.max(0);
+        let gap = gap_px.max(0);
+        let srad = sheet_radius_px.max(2);
+
+        let mut hwnd: HWND = core::ptr::null_mut();
+        if let Ok(guard) = cache.lock() {
+            if let Some(&key) = guard.get(title) {
+                let cand = key.0 as HWND;
+                if !cand.is_null() && unsafe { IsWindow(cand) } != 0 {
+                    if key == (key.0, dark_mode, w, h, ph, gap, sh, srad) {
+                        return;
+                    }
+                    hwnd = cand;
+                }
+            }
+        }
+
+        if hwnd.is_null() {
+            let mut target_pid: u32 = 0;
+            if let Ok(wh) = parent.window_handle() {
+                if let raw_window_handle::RawWindowHandle::Win32(handle) = wh.as_raw() {
+                    let parent_hwnd = handle.hwnd.get() as HWND;
+                    if !parent_hwnd.is_null() {
+                        unsafe { GetWindowThreadProcessId(parent_hwnd, &mut target_pid); }
+                    }
+                }
+            }
+            if target_pid == 0 {
+                return;
+            }
+            let title_w_null: Vec<u16> = title.encode_utf16().chain(core::iter::once(0)).collect();
+            let fast = unsafe { FindWindowW(core::ptr::null(), title_w_null.as_ptr()) };
+            if !fast.is_null() {
+                let mut found_pid: u32 = 0;
+                unsafe { GetWindowThreadProcessId(fast, &mut found_pid); }
+                if found_pid == target_pid {
+                    hwnd = fast;
+                }
+            }
+            if hwnd.is_null() {
+                let title_utf16: Vec<u16> = title.encode_utf16().collect();
+                let mut ectx = EnumCtx { target_pid, target_title: &title_utf16, found: core::ptr::null_mut() };
+                unsafe { EnumWindows(Some(enum_cb), &mut ectx as *mut EnumCtx<'_> as LPARAM); }
+                hwnd = ectx.found;
+            }
+        }
+
+        if hwnd.is_null() {
+            return;
+        }
+
+        unsafe {
+            let corner: i32 = DWMWCP_DONOTROUND;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+                &corner as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+            let no_border: u32 = DWMWA_COLOR_NONE;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_BORDER_COLOR as u32,
+                &no_border as *const u32 as *const c_void,
+                size_of::<u32>() as u32,
+            );
+            let dark: i32 = if dark_mode { 1 } else { 0 };
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+                &dark as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+            let no_anim: i32 = 1;
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                3 /* DWMWA_TRANSITIONS_FORCEDISABLED */,
+                &no_anim as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+
+            let rgn_pill = CreateRoundRectRgn(0, 0, w + 1, ph + 1, ph, ph);
+            if !rgn_pill.is_null() {
+                if sh > 0 && ph + gap < h {
+                    let rgn_sheet = CreateRoundRectRgn(0, ph + gap, w + 1, h + 1, srad * 2, srad * 2);
+                    if !rgn_sheet.is_null() {
+                        let _ = CombineRgn(rgn_pill, rgn_pill, rgn_sheet, RGN_OR);
+                        let _ = DeleteObject(rgn_sheet);
+                    }
+                }
+                let _ = SetWindowRgn(hwnd, rgn_pill, 1);
+            }
+        }
+
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(title.to_string(), (hwnd as isize, dark_mode, w, h, ph, gap, sh, srad));
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        let _ = (parent, title, dark_mode, width_px, height_px, pill_h_px, gap_px, sheet_h_px, sheet_radius_px);
+    }
+}
+
 pub fn start_native_window_drag<W: HasWindowHandle>(parent: &W) {
     #[cfg(windows)]
     if let Ok(wh) = parent.window_handle() {
@@ -983,12 +1149,16 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   window.__vaneMediaHooked = true;
   let lastKey = '';
   function getMedia(){
+    const pip = document.pictureInPictureElement;
+    if(pip && (pip.tagName === 'VIDEO' || pip.tagName === 'AUDIO')) return pip;
     const els = Array.from(document.querySelectorAll('video,audio'));
     let chosen = els.find(e => !e.paused && !e.ended && e.readyState > 1);
     if(!chosen) chosen = els.find(e => e.readyState > 1 && (e.duration > 5 || e.currentTime > 0));
     return chosen || null;
   }
   function getVideo(){
+    const pip = document.pictureInPictureElement;
+    if(pip && pip.tagName === 'VIDEO') return pip;
     const vids = Array.from(document.querySelectorAll('video'));
     let chosen = vids.find(v => !v.paused && !v.ended && v.readyState > 0);
     if(!chosen) chosen = vids.sort((a,b) => (b.clientWidth*b.clientHeight) - (a.clientWidth*a.clientHeight)).find(v => v.readyState > 0);
@@ -1001,13 +1171,50 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     }
     return chosen || null;
   }
-  try {
-    if(navigator.mediaSession && typeof navigator.mediaSession.setActionHandler === 'function'){
-      navigator.mediaSession.setActionHandler('enterpictureinpicture', function(){
-        if(window.__vaneMediaEnterPip) window.__vaneMediaEnterPip();
+  function isVisibleControl(el){
+    if(!el) return false;
+    try {
+      if(el.disabled || el.getAttribute('aria-disabled') === 'true') return false;
+      const cs = window.getComputedStyle(el);
+      if(cs.display === 'none' || cs.visibility === 'hidden' || cs.opacity === '0') return false;
+      const r = el.getBoundingClientRect();
+      return r.width > 0 && r.height > 0;
+    } catch(_){ return false; }
+  }
+  function bindMediaSessionHandlers(){
+    try {
+      if(!navigator.mediaSession || typeof navigator.mediaSession.setActionHandler !== 'function') return;
+      const safe = function(action, fn){ try { navigator.mediaSession.setActionHandler(action, fn); } catch(_){} };
+      safe('enterpictureinpicture', function(){ if(window.__vaneMediaEnterPip) window.__vaneMediaEnterPip(); });
+      safe('play', function(){ const m = getMedia(); if(m) m.play().catch(()=>{}); setTimeout(report, 80); });
+      safe('pause', function(){ const m = getMedia(); if(m) m.pause(); setTimeout(report, 80); });
+      safe('previoustrack', function(){ if(window.__vaneMediaPrev) window.__vaneMediaPrev(); });
+      safe('nexttrack', function(){ if(window.__vaneMediaNext) window.__vaneMediaNext(); });
+      safe('seekbackward', function(details){
+        const m = getMedia();
+        const off = (details && isFinite(details.seekOffset)) ? Number(details.seekOffset) : 10;
+        if(m){ m.currentTime = Math.max(0, (m.currentTime || 0) - off); setTimeout(report, 80); }
       });
-    }
-  } catch(_){}
+      safe('seekforward', function(details){
+        const m = getMedia();
+        const off = (details && isFinite(details.seekOffset)) ? Number(details.seekOffset) : 10;
+        if(m){
+          const lim = (isFinite(m.duration) && m.duration > 0) ? m.duration : ((m.currentTime || 0) + off);
+          m.currentTime = Math.min(lim, (m.currentTime || 0) + off);
+          setTimeout(report, 80);
+        }
+      });
+      safe('seekto', function(details){
+        const m = getMedia();
+        if(m && details && isFinite(details.seekTime)){
+          if(details.fastSeek && typeof m.fastSeek === 'function'){ m.fastSeek(details.seekTime); }
+          else { m.currentTime = Math.max(0, Number(details.seekTime)); }
+          setTimeout(report, 80);
+        }
+      });
+    } catch(_){}
+  }
+  bindMediaSessionHandlers();
   function report(){
     try {
       const m = getMedia();
@@ -1055,17 +1262,22 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   };
   window.__vaneMediaNext = function(){
     const btn = document.querySelector('.ytp-next-button, [data-testid="control-button-skip-forward"], button[aria-label*="Next" i]');
-    if(btn){ btn.click(); setTimeout(report, 250); return; }
+    const usable = isVisibleControl(btn) && (!btn.classList.contains('ytp-next-button') || (btn.getAttribute('href') && btn.getAttribute('href').length > 1));
+    if(usable){ btn.click(); setTimeout(report, 250); return; }
     const m = getMedia();
-    if(m && m.duration){ m.currentTime = Math.min(m.duration, m.currentTime + 15); }
-    setTimeout(report, 120);
+    if(m){
+      const lim = (isFinite(m.duration) && m.duration > 0) ? m.duration : ((m.currentTime || 0) + 10);
+      m.currentTime = Math.min(lim, (m.currentTime || 0) + 10);
+    }
+    setTimeout(report, 100);
   };
   window.__vaneMediaPrev = function(){
     const btn = document.querySelector('.ytp-prev-button, [data-testid="control-button-skip-back"], button[aria-label*="Previous" i]');
-    if(btn){ btn.click(); setTimeout(report, 250); return; }
+    const usable = isVisibleControl(btn) && (!btn.classList.contains('ytp-prev-button') || (btn.getAttribute('href') && btn.getAttribute('href').length > 1));
+    if(usable){ btn.click(); setTimeout(report, 250); return; }
     const m = getMedia();
-    if(m){ m.currentTime = Math.max(0, m.currentTime - 15); }
-    setTimeout(report, 120);
+    if(m){ m.currentTime = Math.max(0, (m.currentTime || 0) - 10); }
+    setTimeout(report, 100);
   };
   window.__vaneMediaTogglePip = function(){
     try {
@@ -1626,7 +1838,22 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     }
   };
   ['play','playing','loadedmetadata','loadeddata','canplay','pause','volumechange','ended','enterpictureinpicture','leavepictureinpicture'].forEach(function(evName){
-    document.addEventListener(evName, report, true);
+    document.addEventListener(evName, function(ev){
+      if(evName === 'enterpictureinpicture'){ bindMediaSessionHandlers(); }
+      if(evName === 'leavepictureinpicture'){
+        const target = ev && ev.target;
+        setTimeout(function(){
+          if(target && !target.paused && !target.ended && !document.pictureInPictureElement){
+            if(window.ipc && window.ipc.postMessage){
+              window.ipc.postMessage('vane_pip_return');
+            }
+          }
+          report();
+        }, 60);
+        return;
+      }
+      report();
+    }, true);
   });
   let lastFs = false;
   function reportFs(){
@@ -3046,6 +3273,9 @@ impl VaneEngine {
                         });
                         rp_ipc();
                     }
+                } else if body == "vane_pip_return" {
+                    let _ = tx_ipc.send(EngineEvent::PipReturnToTab { tab_id });
+                    rp_ipc();
                 } else if let Some(json_str) = body.strip_prefix("vane_media:") {
                     if let Ok(val) = serde_json::from_str::<serde_json::Value>(json_str) {
                         let media = MediaInfo {
@@ -3738,25 +3968,25 @@ impl VaneEngine {
 
     pub fn media_toggle_play(&self, tab_id: u64) {
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view.evaluate_script("if(window.__vaneMediaToggle)window.__vaneMediaToggle();");
+            eval_js_gesture_or_fallback(view, "if(window.__vaneMediaToggle)window.__vaneMediaToggle();");
         }
     }
 
     pub fn media_next(&self, tab_id: u64) {
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view.evaluate_script("if(window.__vaneMediaNext)window.__vaneMediaNext();");
+            eval_js_gesture_or_fallback(view, "if(window.__vaneMediaNext)window.__vaneMediaNext();");
         }
     }
 
     pub fn media_prev(&self, tab_id: u64) {
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view.evaluate_script("if(window.__vaneMediaPrev)window.__vaneMediaPrev();");
+            eval_js_gesture_or_fallback(view, "if(window.__vaneMediaPrev)window.__vaneMediaPrev();");
         }
     }
 
     pub fn media_toggle_mute(&self, tab_id: u64) {
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view.evaluate_script("if(window.__vaneMediaMute)window.__vaneMediaMute();");
+            eval_js_gesture_or_fallback(view, "if(window.__vaneMediaMute)window.__vaneMediaMute();");
         }
     }
 
@@ -4139,9 +4369,10 @@ impl VaneEngine {
     pub fn media_seek(&self, tab_id: u64, ratio: f64) {
         let clamped = ratio.clamp(0.0, 1.0);
         if let Some(view) = self.views.get(&tab_id) {
-            let _ = view.evaluate_script(&format!(
-                "if(window.__vaneMediaSeek)window.__vaneMediaSeek({clamped:.4});"
-            ));
+            eval_js_gesture_or_fallback(
+                view,
+                &format!("if(window.__vaneMediaSeek)window.__vaneMediaSeek({clamped:.4});"),
+            );
         }
     }
 

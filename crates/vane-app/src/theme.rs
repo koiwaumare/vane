@@ -612,9 +612,12 @@ pub fn paint_elevated_pill(
     paint_elevated_pill_with_stroke(painter, rect, radius, fill, border, 1.0, shadow_alpha);
 }
 
-/// System-wide button & floating capsule material painter driven by `p.button_material`.
-/// Supports Liquid Glass (curved dome sheen + specular lip + rim), Windows Fluent
-/// (Windows translucent elevation), Opaque Matte (crisp hairline), and Material You (tonal).
+/// System-wide button & floating capsule material shader driven by `p.button_material`.
+/// Renders 4 unmistakably distinct finishes across Light and Dark modes:
+/// - `LiquidGlass`: dual-layer elevation, 3-band feathered dome sheen, top specular lip, bottom caustic rim
+/// - `WindowsFluent`: crisp 6px WinUI elevation with directional top highlight & deeper bottom bevel
+/// - `OpaqueMatte`: quiet matte surface with zero shadow/sheen and sharp hairline border
+/// - `MaterialYou`: softened pill-rounded tonal container tinted by active accent, zero harsh resting stroke
 pub fn paint_material_surface(
     painter: &egui::Painter,
     rect: Rect,
@@ -626,118 +629,173 @@ pub fn paint_material_surface(
 ) {
     let dark = p.is_dark();
     let ht = hover_t.clamp(0.0, 1.0);
-    let r = radius.min(rect.height() * 0.5).max(0.0);
-    let inset_h = (r * 0.55).clamp(4.0, 14.0).min(rect.width() * 0.25);
+    let max_r = rect.height() * 0.5;
+    let is_capsule = radius >= max_r - 0.5 || radius >= 18.0;
+    let r = match p.button_material {
+        ButtonMaterialStyle::WindowsFluent => {
+            if is_capsule { max_r } else { 6.0_f32.min(max_r) }
+        }
+        ButtonMaterialStyle::OpaqueMatte => {
+            if is_capsule { max_r } else { radius.min(8.0).min(max_r) }
+        }
+        ButtonMaterialStyle::MaterialYou => {
+            if is_capsule { max_r } else { (radius + 4.0).min(max_r) }
+        }
+        ButtonMaterialStyle::LiquidGlass => {
+            if is_capsule { max_r } else { radius.max(9.0).min(max_r) }
+        }
+    };
+    let inset_h = (r * 0.58).clamp(4.0, 16.0).min(rect.width() * 0.25);
 
     match p.button_material {
         ButtonMaterialStyle::LiquidGlass => {
-            // 1) Soft optical contact shadow
-            let sh_a = if primary {
-                if dark { 72u8 } else { 42u8 }
+            // 1) Dual-layer optical elevation shadow (accent glow on primary, cool drop on secondary)
+            let sh_outer_a = if primary {
+                if dark { 88u8 } else { 52u8 }
             } else if dark {
-                56u8
+                72u8
             } else {
-                24u8
+                32u8
             };
-            let sh_col = if primary {
-                Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), sh_a)
+            let sh_outer_col = if primary {
+                Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), sh_outer_a)
             } else {
-                Color32::from_rgba_unmultiplied(0x06, 0x09, 0x12, sh_a)
+                Color32::from_rgba_unmultiplied(0x05, 0x08, 0x10, sh_outer_a)
             };
-            let sh_rect = rect.translate(egui::vec2(0.0, if pressed { 1.0 } else { 2.5 })).expand2(egui::vec2(0.5, 0.5));
-            painter.rect_filled(sh_rect, r + 0.5, sh_col);
+            let sh_y = if pressed { 1.0 } else { 3.0 };
+            painter.rect_filled(
+                rect.translate(egui::vec2(0.0, sh_y)).expand2(egui::vec2(1.0, 0.8)),
+                r + 1.0,
+                sh_outer_col,
+            );
+            painter.rect_filled(
+                rect.translate(egui::vec2(0.0, if pressed { 0.5 } else { 1.5 })),
+                r,
+                Color32::from_rgba_unmultiplied(0x04, 0x06, 0x0C, if dark { 54 } else { 20 }),
+            );
 
-            // 2) Core translucent/glass body
+            // 2) Core translucent glass body
             let body = if primary {
-                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.14);
-                if pressed { lerp_color(b, Color32::BLACK, 0.10) } else { b }
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.16);
+                if pressed { lerp_color(b, Color32::BLACK, 0.12) } else { b }
             } else {
                 let base = if dark {
-                    lerp_color(p.surface, p.surface_elevated, 0.28)
+                    lerp_color(p.surface, Color32::from_rgb(0x3A, 0x42, 0x52), 0.34)
                 } else {
-                    lerp_color(p.surface_elevated, Color32::WHITE, 0.45)
+                    lerp_color(p.surface_elevated, Color32::WHITE, 0.62)
                 };
-                let hov = lerp_color(base, p.surface_hover, ht * 0.85);
-                if pressed { lerp_color(hov, p.ink, 0.06) } else { hov }
+                let hov = lerp_color(base, lerp_color(p.surface_hover, p.accent, 0.14), ht);
+                if pressed { lerp_color(hov, p.ink, 0.08) } else { hov }
             };
             painter.rect_filled(rect, r, body);
 
-            // 3) Upper curved dome sheen (refract-liquid-glass inspired)
-            let sheen_h = (rect.height() * 0.42).max(6.0);
-            let sheen_rect = Rect::from_min_size(rect.min + egui::vec2(1.0, 1.0), egui::vec2((rect.width() - 2.0).max(0.0), sheen_h));
-            let sheen_a = if primary {
-                if dark { 52u8 } else { 62u8 }
-            } else if dark {
-                20u8
-            } else {
-                120u8
-            };
+            // 3) 3-band feathered upper curved dome gradient (top 48%)
             let cp = painter.with_clip_rect(rect.shrink(0.5));
-            cp.rect_filled(sheen_rect, (r - 1.0).max(0.0), Color32::from_rgba_unmultiplied(255, 255, 255, sheen_a));
-
-            // 4) Top specular lip + delicate bottom bevel
-            let lip_a = if primary {
-                if dark { 118u8 } else { 155u8 }
+            let dome_top_a = if primary {
+                if dark { 76u8 } else { 92u8 }
             } else if dark {
-                (62.0 + ht * 32.0) as u8
+                34u8
             } else {
-                220u8
+                148u8
+            };
+            let bands = [
+                (0.0_f32, 0.16_f32, 1.0_f32),
+                (0.16_f32, 0.32_f32, 0.52_f32),
+                (0.32_f32, 0.48_f32, 0.18_f32),
+            ];
+            for (y0, y1, factor) in bands {
+                let br = Rect::from_min_max(
+                    egui::pos2(rect.min.x + 1.0, rect.min.y + rect.height() * y0),
+                    egui::pos2(rect.max.x - 1.0, rect.min.y + rect.height() * y1),
+                );
+                let ba = (dome_top_a as f32 * factor).round() as u8;
+                cp.rect_filled(
+                    br,
+                    (r * (1.0 - y0 * 0.45)).max(0.0),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, ba),
+                );
+            }
+
+            // 4) Luminous top specular lip + accent-tinted bottom caustic rim
+            let lip_a = if primary {
+                if dark { 185u8 } else { 220u8 }
+            } else if dark {
+                (165.0 + ht * 55.0).min(245.0) as u8
+            } else {
+                245u8
             };
             painter.line_segment(
                 [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, lip_a)),
+                Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, lip_a)),
             );
-            let bot_a = if dark { 20u8 } else { 16u8 };
+            let caustic_col = if primary || ht > 0.15 {
+                let a = if primary { 110u8 } else { (ht * 96.0).round() as u8 };
+                Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), a)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 115 })
+            };
             painter.line_segment(
                 [egui::pos2(rect.min.x + inset_h, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h, rect.max.y - 1.0)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, bot_a)),
+                Stroke::new(1.0_f32, caustic_col),
             );
 
-            // 5) Crisp glass rim stroke
+            // 5) Crisp luminous glass rim stroke
             let rim = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 88 } else { 110 })
+                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 128 } else { 150 })
             } else if dark {
-                lerp_color(Color32::from_rgba_unmultiplied(255, 255, 255, 42), p.accent.gamma_multiply(0.75), ht * 0.7)
+                lerp_color(Color32::from_rgba_unmultiplied(255, 255, 255, 68), p.accent.gamma_multiply(0.88), ht * 0.72)
             } else {
-                lerp_color(Color32::from_rgba_unmultiplied(15, 23, 42, 32), p.accent.gamma_multiply(0.72), ht * 0.7)
+                lerp_color(Color32::from_rgba_unmultiplied(15, 23, 42, 42), p.accent.gamma_multiply(0.82), ht * 0.72)
             };
             painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
         }
         ButtonMaterialStyle::WindowsFluent => {
+            // Crisp WinUI elevation: flat neutral fill, sharp directional top/bottom bevel, zero dome sheen
             let body = if primary {
-                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.10);
-                if pressed { lerp_color(b, Color32::BLACK, 0.08) } else { b }
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.11);
+                if pressed { lerp_color(b, Color32::BLACK, 0.10) } else { b }
             } else {
-                let base = if dark { p.surface } else { p.surface_elevated };
+                let base = if dark {
+                    Color32::from_rgb(0x2B, 0x2F, 0x38)
+                } else {
+                    Color32::from_rgb(0xFB, 0xFB, 0xFD)
+                };
                 let hov = lerp_color(base, p.surface_hover, ht);
-                if pressed { lerp_color(hov, p.canvas, 0.14) } else { hov }
+                if pressed { lerp_color(hov, p.canvas, 0.16) } else { hov }
             };
             painter.rect_filled(rect, r, body);
             let rim = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 58)
             } else {
-                lerp_color(p.border, p.accent.gamma_multiply(0.55), ht * 0.65)
+                lerp_color(p.border, p.accent.gamma_multiply(0.60), ht * 0.65)
             };
             painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
+            // Bright top highlight rim
             painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+                [egui::pos2(rect.min.x + inset_h * 0.7, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h * 0.7, rect.min.y + 1.0)],
                 Stroke::new(
                     1.0_f32,
-                    if dark {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 26)
-                    } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, 190)
-                    },
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 52 } else { 220 }),
+                ),
+            );
+            // Deeper bottom elevation bevel
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h * 0.7, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h * 0.7, rect.max.y - 1.0)],
+                Stroke::new(
+                    1.2_f32,
+                    Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 90 } else { 45 }),
                 ),
             );
         }
         ButtonMaterialStyle::OpaqueMatte => {
+            // Quiet flat matte: zero shadow, zero sheen, sharp hairline border
             let body = if primary {
-                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.10);
-                if pressed { lerp_color(b, Color32::BLACK, 0.08) } else { b }
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.08);
+                if pressed { lerp_color(b, Color32::BLACK, 0.10) } else { b }
             } else {
                 let base = if dark { p.surface } else { p.surface_elevated };
-                lerp_color(base, p.surface_hover, ht)
+                let hov = lerp_color(base, p.surface_hover, ht);
+                if pressed { lerp_color(hov, p.canvas, 0.12) } else { hov }
             };
             painter.rect_filled(rect, r, body);
             let border = if primary {
@@ -746,29 +804,109 @@ pub fn paint_material_surface(
                 lerp_color(p.border, p.accent.gamma_multiply(0.55), ht * 0.65)
             };
             painter.rect_stroke(rect, r, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-            if dark && !primary {
-                painter.line_segment(
-                    [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 18)),
+        }
+        ButtonMaterialStyle::MaterialYou => {
+            // Expressive tonal container tinted by active accent, pill-softened, zero harsh resting stroke
+            if primary {
+                painter.rect_filled(
+                    rect.translate(egui::vec2(0.0, 2.0)).expand2(egui::vec2(1.0, 0.8)),
+                    r + 1.0,
+                    Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), if dark { 52 } else { 36 }),
+                );
+            }
+            let body = if primary {
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.14);
+                if pressed { lerp_color(b, Color32::BLACK, 0.08) } else { b }
+            } else {
+                let base_mix = if dark { 0.26 } else { 0.14 };
+                let hov_mix = if dark { 0.36 } else { 0.22 };
+                let mix = base_mix + (hov_mix - base_mix) * ht;
+                let tonal = lerp_color(p.surface, p.accent, mix);
+                if pressed { lerp_color(tonal, p.accent, 0.10) } else { tonal }
+            };
+            painter.rect_filled(rect, r, body);
+            if ht > 0.05 && !primary {
+                painter.rect_stroke(
+                    rect,
+                    r,
+                    Stroke::new(1.0_f32, p.accent.gamma_multiply(0.32 * ht)),
+                    egui::StrokeKind::Inside,
                 );
             }
         }
+    }
+}
+
+/// Harmonizes cards, panels, and dock containers with the active `ButtonMaterialStyle`.
+pub fn paint_material_card(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    p: Palette,
+    elevated: bool,
+) {
+    let dark = p.is_dark();
+    let base_fill = if elevated { p.surface_elevated } else { p.surface };
+    let r = match p.button_material {
+        ButtonMaterialStyle::WindowsFluent => radius.min(8.0),
+        ButtonMaterialStyle::MaterialYou => radius.max(14.0),
+        ButtonMaterialStyle::OpaqueMatte => radius.min(12.0),
+        ButtonMaterialStyle::LiquidGlass => radius.max(12.0),
+    };
+    let inset_h = (r * 0.65).clamp(6.0, 18.0).min(rect.width() * 0.25);
+
+    match p.button_material {
+        ButtonMaterialStyle::LiquidGlass => {
+            painter.rect_filled(
+                rect.translate(egui::vec2(0.0, 2.5)).expand2(egui::vec2(0.5, 0.5)),
+                r + 0.5,
+                Color32::from_rgba_unmultiplied(0x04, 0x07, 0x0E, if dark { 68 } else { 22 }),
+            );
+            let fill = if dark {
+                lerp_color(base_fill, Color32::from_rgb(0x28, 0x30, 0x3E), 0.26)
+            } else {
+                lerp_color(base_fill, Color32::WHITE, 0.35)
+            };
+            painter.rect_filled(rect, r, fill);
+            painter.rect_stroke(
+                rect,
+                r,
+                Stroke::new(
+                    1.0_f32,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 42 } else { 180 }),
+                ),
+                egui::StrokeKind::Inside,
+            );
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 90 } else { 220 })),
+            );
+        }
+        ButtonMaterialStyle::WindowsFluent => {
+            painter.rect_filled(rect, r, base_fill);
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 34 } else { 190 })),
+            );
+            painter.line_segment(
+                [egui::pos2(rect.min.x + inset_h, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h, rect.max.y - 1.0)],
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 68 } else { 28 })),
+            );
+        }
+        ButtonMaterialStyle::OpaqueMatte => {
+            painter.rect_filled(rect, r, base_fill);
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
+        }
         ButtonMaterialStyle::MaterialYou => {
-            let body = if primary {
-                lerp_color(p.accent, Color32::WHITE, ht * 0.12)
-            } else {
-                let tonal = lerp_color(p.surface, p.accent, if dark { 0.18 } else { 0.10 });
-                lerp_color(tonal, p.accent_soft, ht * 0.6)
-            };
-            painter.rect_filled(rect, r, body);
-            let border = if primary {
-                Color32::TRANSPARENT
-            } else {
-                lerp_color(p.border, p.accent.gamma_multiply(0.55), ht * 0.65)
-            };
-            if border != Color32::TRANSPARENT {
-                painter.rect_stroke(rect, r, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
-            }
+            let fill = lerp_color(base_fill, p.accent, if dark { 0.11 } else { 0.06 });
+            painter.rect_filled(rect, r, fill);
+            painter.rect_stroke(
+                rect,
+                r,
+                Stroke::new(1.0_f32, lerp_color(p.hairline, p.accent, 0.18)),
+                egui::StrokeKind::Inside,
+            );
         }
     }
 }

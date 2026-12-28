@@ -324,43 +324,6 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
 <title>{escaped_title}</title>
 <style>
 :root {{ {vars} }}
-html[data-material="liquid_glass"] .btn-primary,
-html[data-material="liquid_glass"] .btn-ghost,
-html[data-material="liquid_glass"] .chip {{
-  border-radius: 999px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.28), 0 4px 12px rgba(0,0,0,0.14);
-  backdrop-filter: blur(18px) saturate(180%);
-}}
-html[data-material="windows_fluent"] .btn-primary,
-html[data-material="windows_fluent"] .btn-ghost {{
-  border-radius: 8px;
-  box-shadow: inset 0 1px 0 rgba(255,255,255,0.14), 0 2px 6px rgba(0,0,0,0.12);
-}}
-html[data-material="opaque_matte"] .btn-primary,
-html[data-material="opaque_matte"] .btn-ghost {{
-  border-radius: 8px;
-  box-shadow: none;
-  backdrop-filter: none;
-}}
-html[data-material="material_you"] .btn-primary,
-html[data-material="material_you"] .btn-ghost,
-html[data-material="material_you"] .chip {{
-  border-radius: 999px;
-  box-shadow: none;
-}}
-.cap-grid {{ display: grid; grid-template-columns: repeat(auto-fill, minmax(248px, 1fr)); gap: 14px; margin-top: 14px; }}
-.cap-card {{ background: var(--surface); border: 1px solid var(--border); border-radius: 14px; overflow: hidden; display: flex; flex-direction: column; transition: transform 140ms ease, border-color 140ms ease; }}
-.cap-card:hover {{ transform: translateY(-2px); border-color: var(--accent); }}
-.cap-thumb {{ height: 112px; display: flex; align-items: flex-start; justify-content: flex-end; padding: 10px; background: linear-gradient(145deg, rgba(37,99,235,0.26), rgba(15,23,42,0.52)); }}
-.cap-badge {{ padding: 2px 8px; border-radius: 999px; font-size: 11px; font-weight: 600; background: rgba(0,0,0,0.58); color: #FFFFFF; letter-spacing: 0.04em; }}
-.cap-body {{ padding: 12px; display: flex; flex-direction: column; gap: 6px; }}
-.cap-title {{ font-size: 13px; font-weight: 600; color: var(--ink); white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }}
-.cap-meta {{ font-size: 11px; color: var(--muted); }}
-.cap-actions {{ display: flex; flex-wrap: wrap; gap: 6px; margin-top: 6px; }}
-@media (prefers-reduced-motion: reduce) {{
-  .cap-card {{ transition: none; }}
-  .cap-card:hover {{ transform: none; }}
-}}
 * {{ box-sizing: border-box; }}
 ::selection {{ background: var(--accent-soft); color: var(--ink); }}
 ::-webkit-scrollbar {{ width: 6px; height: 6px; }}
@@ -3256,7 +3219,260 @@ button.row:hover {{
   font-weight: 600;
   cursor: pointer;
 }}
+/* --- Vane Capture Gallery & Lightbox --- */
+.cap-toolbar {{
+  display: flex;
+  gap: 10px;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  margin-bottom: 14px;
+}}
+.cap-search {{
+  flex: 1;
+  min-width: 200px;
+  max-width: 360px;
+  height: 34px;
+  padding: 0 14px;
+  border-radius: 999px;
+  border: 1px solid var(--border);
+  background: var(--canvas);
+  color: var(--ink);
+  font-size: 13px;
+  outline: none;
+}}
+.cap-search:focus {{
+  border-color: var(--accent);
+}}
+.cap-filters {{
+  display: flex;
+  gap: 6px;
+  flex-wrap: wrap;
+  align-items: center;
+}}
+.cap-filter.active {{
+  background: var(--accent) !important;
+  color: var(--accent-on) !important;
+  border-color: var(--accent) !important;
+}}
+.cap-grid {{
+  display: grid;
+  grid-template-columns: repeat(auto-fill, minmax(264px, 1fr));
+  gap: 14px;
+}}
+.cap-card {{
+  background: var(--surface);
+  border: 1px solid var(--border);
+  border-radius: 14px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+  transition: transform 140ms ease, border-color 140ms ease, box-shadow 140ms ease;
+}}
+.cap-card:hover {{
+  transform: translateY(-2px);
+  border-color: var(--accent);
+  box-shadow: 0 10px 26px rgba(0, 0, 0, 0.22);
+}}
+.cap-thumb {{
+  position: relative;
+  aspect-ratio: 16 / 10;
+  width: 100%;
+  background: linear-gradient(145deg, rgba(14, 165, 233, 0.20), rgba(15, 23, 42, 0.56));
+  overflow: hidden;
+  cursor: pointer;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+}}
+.cap-thumb img {{
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+}}
+.cap-thumb-doc {{
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  justify-content: center;
+  gap: 6px;
+  color: #E2E8F0;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: 0.04em;
+}}
+.cap-badges {{
+  position: absolute;
+  top: 8px;
+  right: 8px;
+  display: flex;
+  gap: 4px;
+}}
+.cap-badge {{
+  padding: 2px 8px;
+  border-radius: 999px;
+  font-size: 11px;
+  font-weight: 600;
+  background: rgba(12, 14, 18, 0.72);
+  color: #F8FAFC;
+  -webkit-backdrop-filter: blur(8px);
+  backdrop-filter: blur(8px);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  letter-spacing: 0.02em;
+}}
+.cap-body {{
+  padding: 12px;
+  display: flex;
+  flex-direction: column;
+  gap: 6px;
+  flex: 1;
+}}
+.cap-title {{
+  font-size: 13px;
+  font-weight: 600;
+  color: var(--ink);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.cap-meta {{
+  font-size: 11.5px;
+  color: var(--muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.cap-actions {{
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-top: auto;
+  padding-top: 6px;
+}}
+.cap-actions .btn-primary,
+.cap-actions .btn-ghost {{
+  padding: 5px 11px;
+  font-size: 12px;
+  line-height: 1.2;
+}}
+.cap-empty {{
+  padding: 44px 24px;
+  text-align: center;
+  color: var(--muted);
+  border: 1px dashed var(--border);
+  border-radius: 14px;
+  background: var(--canvas);
+}}
+.cap-empty strong {{
+  display: block;
+  color: var(--ink);
+  font-size: 14px;
+  margin-bottom: 6px;
+}}
+.cap-lightbox {{
+  display: none;
+  position: fixed;
+  inset: 0;
+  z-index: 90;
+  background: rgba(8, 10, 14, 0.86);
+  -webkit-backdrop-filter: blur(18px);
+  backdrop-filter: blur(18px);
+  align-items: center;
+  justify-content: center;
+  flex-direction: column;
+  gap: 12px;
+  padding: 28px;
+}}
+.cap-lightbox.open {{
+  display: flex;
+}}
+.cap-lightbox img {{
+  max-width: min(92vw, 1280px);
+  max-height: 78vh;
+  border-radius: 12px;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 24px 64px rgba(0, 0, 0, 0.56);
+  background: #0E1013;
+}}
+.cap-lb-bar {{
+  display: flex;
+  align-items: center;
+  gap: 10px;
+  color: #F4F6FA;
+  font-size: 13px;
+}}
+
+/* --- Unified Button & Control Material Overrides (cascade-final) --- */
+html[data-material="liquid_glass"] .btn-primary,
+html[data-material="liquid_glass"] .btn-ghost,
+html[data-material="liquid_glass"] .chip,
+html[data-material="liquid_glass"] .seg-btn,
+html[data-material="liquid_glass"] .news-ctrl-btn,
+html[data-material="liquid_glass"] .news-region-btn,
+html[data-material="liquid_glass"] .nt-glance-chip,
+html[data-material="liquid_glass"] .customize-btn,
+html[data-material="liquid_glass"] .vane-go {{
+  border-radius: 999px !important;
+  -webkit-backdrop-filter: blur(20px) saturate(185%) !important;
+  backdrop-filter: blur(20px) saturate(185%) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.36), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 6px 18px rgba(0, 0, 0, 0.18) !important;
+  background-image: linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.05) 48%, rgba(255, 255, 255, 0.0) 100%) !important;
+}}
+html[data-material="windows_fluent"] .btn-primary,
+html[data-material="windows_fluent"] .btn-ghost,
+html[data-material="windows_fluent"] .chip,
+html[data-material="windows_fluent"] .seg-btn,
+html[data-material="windows_fluent"] .news-ctrl-btn,
+html[data-material="windows_fluent"] .news-region-btn,
+html[data-material="windows_fluent"] .nt-glance-chip,
+html[data-material="windows_fluent"] .customize-btn,
+html[data-material="windows_fluent"] .vane-go {{
+  border-radius: 6px !important;
+  background-image: none !important;
+  border-top-color: rgba(255, 255, 255, 0.22) !important;
+  border-bottom-color: rgba(0, 0, 0, 0.30) !important;
+  box-shadow: 0 1px 3px rgba(0, 0, 0, 0.18) !important;
+}}
+html[data-material="opaque_matte"] .btn-primary,
+html[data-material="opaque_matte"] .btn-ghost,
+html[data-material="opaque_matte"] .chip,
+html[data-material="opaque_matte"] .seg-btn,
+html[data-material="opaque_matte"] .news-ctrl-btn,
+html[data-material="opaque_matte"] .news-region-btn,
+html[data-material="opaque_matte"] .nt-glance-chip,
+html[data-material="opaque_matte"] .customize-btn,
+html[data-material="opaque_matte"] .vane-go {{
+  border-radius: 8px !important;
+  background-image: none !important;
+  box-shadow: none !important;
+  -webkit-backdrop-filter: none !important;
+  backdrop-filter: none !important;
+}}
+html[data-material="material_you"] .btn-primary,
+html[data-material="material_you"] .btn-ghost,
+html[data-material="material_you"] .chip,
+html[data-material="material_you"] .seg-btn,
+html[data-material="material_you"] .news-ctrl-btn,
+html[data-material="material_you"] .news-region-btn,
+html[data-material="material_you"] .nt-glance-chip,
+html[data-material="material_you"] .customize-btn,
+html[data-material="material_you"] .vane-go {{
+  border-radius: 999px !important;
+  background-image: none !important;
+  border-color: transparent !important;
+  box-shadow: none !important;
+}}
+html[data-material="material_you"] .btn-ghost,
+html[data-material="material_you"] .chip,
+html[data-material="material_you"] .news-ctrl-btn,
+html[data-material="material_you"] .news-region-btn,
+html[data-material="material_you"] .nt-glance-chip {{
+  background-color: color-mix(in srgb, var(--surface) 78%, var(--accent) 22%) !important;
+}}
 @media (prefers-reduced-motion: reduce) {{
+  .cap-card {{ transition: none; }}
+  .cap-card:hover {{ transform: none; }}
   *, *::before, *::after {{
     transition-duration: 0.01ms !important;
     animation-duration: 0.01ms !important;
@@ -8061,7 +8277,9 @@ fn build_shield_dashboard(data: &InternalPageData) -> (String, String) {
 
 fn build_captures(data: &InternalPageData) -> (String, String) {
     let mut cards = String::new();
+    let mut total_bytes: u64 = 0;
     for cap in data.captures.iter().rev() {
+        total_bytes = total_bytes.saturating_add(cap.size_bytes);
         let fmt_up = cap.format.to_ascii_uppercase();
         let mode_lbl = match cap.mode.as_str() {
             "full" => "Full Page",
@@ -8083,39 +8301,70 @@ fn build_captures(data: &InternalPageData) -> (String, String) {
         let title = html_escape(&cap.title);
         let path_esc = html_escape(&cap.file_path);
         let id_esc = html_escape(&cap.id);
-        let grad = match cap.format.as_str() {
-            "jpeg" => "linear-gradient(145deg, rgba(225,29,72,0.34), rgba(180,83,9,0.28), rgba(15,23,42,0.58))",
-            "pdf" => "linear-gradient(145deg, rgba(16,185,129,0.30), rgba(15,118,110,0.34), rgba(15,23,42,0.58))",
-            _ => "linear-gradient(145deg, rgba(14,165,233,0.34), rgba(37,99,235,0.30), rgba(15,23,42,0.58))",
+        let is_pdf = cap.format.eq_ignore_ascii_case("pdf");
+        let thumb_uri = if !is_pdf {
+            crate::capture::build_capture_thumbnail_data_uri(
+                std::path::Path::new(&cap.file_path),
+                420,
+            )
+        } else {
+            None
         };
-        let studio_btn = if cap.format == "pdf" {
+        let grad = match cap.format.as_str() {
+            "jpeg" => "linear-gradient(145deg, rgba(225,29,72,0.34), rgba(180,83,9,0.28), rgba(15,23,42,0.62))",
+            "pdf" => "linear-gradient(145deg, rgba(16,185,129,0.28), rgba(15,118,110,0.32), rgba(15,23,42,0.64))",
+            _ => "linear-gradient(145deg, rgba(14,165,233,0.30), rgba(37,99,235,0.28), rgba(15,23,42,0.62))",
+        };
+        let thumb_inner = if let Some(ref uri) = thumb_uri {
+            format!(r#"<img src="{uri}" loading="lazy" alt="{title}" />"#)
+        } else if is_pdf {
+            r#"<div class="cap-thumb-doc"><svg width="28" height="28" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8"><path d="M14 2H6a2 2 0 0 0-2 2v16a2 2 0 0 0 2 2h12a2 2 0 0 0 2-2V8z"/><path d="M14 2v6h6"/><path d="M8 13h8M8 17h5"/></svg><span>PDF Document</span></div>"#.to_string()
+        } else {
+            format!(r#"<div class="cap-thumb-doc"><span>{fmt_up}</span></div>"#)
+        };
+        let studio_btn = if is_pdf {
             format!(r#"<button type="button" class="btn-ghost" data-cmd="vane:capture_pdf_studio:{path_esc}">PDF Studio</button>"#)
+        } else {
+            format!(r#"<button type="button" class="btn-ghost" data-cmd="vane:capture_copy:{path_esc}">Copy</button>"#)
+        };
+        let lb_attr = if thumb_uri.is_some() {
+            format!(r#"data-lb-title="{title}" data-lb-path="{path_esc}""#)
         } else {
             String::new()
         };
         cards.push_str(&format!(
             r#"<article class="cap-card" data-fmt="{fmt_lc}" data-search="{search_lc}">
-  <div class="cap-thumb" style="background:{grad};">
-    <span class="cap-badge">{fmt_up}</span>
+  <div class="cap-thumb" style="background:{grad};" {lb_attr}>
+    {thumb_inner}
+    <div class="cap-badges">
+      <span class="cap-badge">{mode_lbl}</span>
+      <span class="cap-badge">{fmt_up}</span>
+    </div>
   </div>
   <div class="cap-body">
-    <div class="cap-title">{title}</div>
+    <div class="cap-title" title="{title}">{title}</div>
     <div class="cap-meta">{dims} · {sz} · {host}</div>
     <div class="cap-actions">
       <button type="button" class="btn-primary" data-cmd="vane:capture_open:{path_esc}">Open</button>
-      <button type="button" class="btn-ghost" data-cmd="vane:capture_folder:{path_esc}">Folder</button>
       {studio_btn}
+      <button type="button" class="btn-ghost" data-cmd="vane:capture_folder:{path_esc}">Folder</button>
       <button type="button" class="btn-ghost" data-cmd="vane:capture_delete:{id_esc}">Delete</button>
     </div>
   </div>
 </article>"#,
             fmt_lc = html_escape(&cap.format.to_ascii_lowercase()),
-            search_lc = html_escape(&format!("{} {} {}", cap.title, cap.source_url, cap.format).to_ascii_lowercase()),
+            search_lc = html_escape(&format!("{} {} {} {}", cap.title, cap.source_url, cap.format, mode_lbl).to_ascii_lowercase()),
         ));
     }
+    let total_mb = total_bytes as f64 / (1024.0 * 1024.0);
+    let storage_lbl = if total_mb >= 1.0 {
+        format!("{total_mb:.1} MB")
+    } else {
+        format!("{:.0} KB", (total_bytes as f64 / 1024.0).max(0.0))
+    };
     if cards.is_empty() {
         cards.push_str(
-            r#"<div class="empty-state" style="padding:36px 20px;text-align:center;color:var(--muted);">No captures saved yet. Press Ctrl+Shift+S or use the Vane Capture button in the sidebar to save a screenshot or PDF.</div>"#,
+            r#"<div class="cap-empty"><strong>No captures saved yet</strong>Press Ctrl+Shift+S or click Vane Capture in the sidebar to save a visible screen, cropped region, or full-page PDF.</div>"#,
         );
     }
     let body = format!(
@@ -8123,9 +8372,9 @@ fn build_captures(data: &InternalPageData) -> (String, String) {
   <header class="page-header">
     <div>
       <h1 class="page-title">Vane Capture</h1>
-      <p class="page-sub">Screenshots and full-page PDF captures saved locally ({count} items)</p>
+      <p class="page-sub">{count} saved locally · {storage_lbl}</p>
     </div>
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;">
+    <div class="page-actions">
       <button type="button" class="btn-primary" data-cmd="vane:capture_start">New Capture</button>
       <button type="button" class="btn-ghost" data-cmd="vane:capture_open_dir">Open Folder</button>
       <button type="button" class="btn-ghost" data-cmd="vane:capture_clear">Clear List</button>
@@ -8133,10 +8382,10 @@ fn build_captures(data: &InternalPageData) -> (String, String) {
   </header>
   {nav}
   <section class="group">
-    <div style="display:flex;gap:8px;flex-wrap:wrap;align-items:center;justify-content:space-between;margin-bottom:10px;">
-      <input id="cap-search" type="search" placeholder="Search captures..." style="flex:1;min-width:180px;max-width:340px;padding:7px 14px;border-radius:999px;border:1px solid var(--border);background:var(--canvas);color:var(--ink);font-size:13px;" />
-      <div style="display:flex;gap:6px;flex-wrap:wrap;">
-        <button type="button" class="chip cap-filter" data-f="all">All</button>
+    <div class="cap-toolbar">
+      <input id="cap-search" class="cap-search" type="search" placeholder="Search captures by title, site, or format..." aria-label="Search captures" />
+      <div class="cap-filters">
+        <button type="button" class="chip cap-filter active" data-f="all">All</button>
         <button type="button" class="chip cap-filter" data-f="png">PNG</button>
         <button type="button" class="chip cap-filter" data-f="jpeg">JPEG</button>
         <button type="button" class="chip cap-filter" data-f="pdf">PDF</button>
@@ -8145,10 +8394,23 @@ fn build_captures(data: &InternalPageData) -> (String, String) {
     <div class="cap-grid">{cards}</div>
   </section>
 </main>
+<div id="cap-lightbox" class="cap-lightbox" role="dialog" aria-modal="true" aria-label="Capture preview">
+  <img id="cap-lb-img" alt="Capture preview" />
+  <div class="cap-lb-bar">
+    <span id="cap-lb-title"></span>
+    <button type="button" class="btn-ghost" id="cap-lb-open">Open File</button>
+    <button type="button" class="btn-primary" id="cap-lb-close">Close</button>
+  </div>
+</div>
 <script>
 (function(){{
   let curF = 'all';
   const qEl = document.getElementById('cap-search');
+  const lb = document.getElementById('cap-lightbox');
+  const lbImg = document.getElementById('cap-lb-img');
+  const lbTitle = document.getElementById('cap-lb-title');
+  const lbOpen = document.getElementById('cap-lb-open');
+  const lbClose = document.getElementById('cap-lb-close');
   function applyFilter(){{
     const q = (qEl ? qEl.value : '').trim().toLowerCase();
     document.querySelectorAll('.cap-card').forEach(function(el){{
@@ -8161,9 +8423,24 @@ fn build_captures(data: &InternalPageData) -> (String, String) {
   document.querySelectorAll('.cap-filter').forEach(function(btn){{
     btn.addEventListener('click', function(){{
       curF = btn.getAttribute('data-f') || 'all';
+      document.querySelectorAll('.cap-filter').forEach(function(b){{ b.classList.toggle('active', b === btn); }});
       applyFilter();
     }});
   }});
+  document.querySelectorAll('.cap-thumb[data-lb-path]').forEach(function(el){{
+    el.addEventListener('click', function(){{
+      const img = el.querySelector('img');
+      if (!img || !lb || !lbImg) return;
+      lbImg.src = img.src;
+      if (lbTitle) lbTitle.textContent = el.getAttribute('data-lb-title') || '';
+      if (lbOpen) lbOpen.setAttribute('data-cmd', 'vane:capture_open:' + (el.getAttribute('data-lb-path') || ''));
+      lb.classList.add('open');
+    }});
+  }});
+  function closeLb(){{ if (lb) lb.classList.remove('open'); }}
+  if (lbClose) lbClose.addEventListener('click', closeLb);
+  if (lb) lb.addEventListener('click', function(ev){{ if (ev.target === lb) closeLb(); }});
+  window.addEventListener('keydown', function(ev){{ if (ev.key === 'Escape') closeLb(); }});
 }})();
 </script>"#,
         count = data.captures.len(),

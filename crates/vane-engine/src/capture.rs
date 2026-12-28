@@ -417,6 +417,72 @@ pub fn read_image_dims_from_bytes(bytes: &[u8]) -> (u32, u32) {
     (0, 0)
 }
 
+/// Copies an existing PNG image file on disk into the Windows clipboard as CF_DIB.
+pub fn copy_image_file_to_clipboard(path: &std::path::Path) -> Result<(), String> {
+    let img = image::open(path)
+        .map_err(|e| format!("Could not read image {}: {e}", path.display()))?
+        .to_rgba8();
+    let (w, h) = img.dimensions();
+    copy_rgba_to_windows_clipboard(img.as_raw(), w, h)
+}
+
+/// Builds a compact cached `data:image/...;base64,...` thumbnail URI for `vane://captures`.
+/// PNGs are resized proportionally to `max_w`; JPEGs pass through as base64 up to 1.5 MB.
+pub fn build_capture_thumbnail_data_uri(path: &std::path::Path, max_w: u32) -> Option<String> {
+    use std::collections::HashMap;
+    use std::sync::{Mutex, OnceLock};
+
+    let meta = std::fs::metadata(path).ok()?;
+    let mtime = meta
+        .modified()
+        .ok()
+        .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
+        .map(|d| d.as_secs())
+        .unwrap_or(0);
+    let key = (path.to_string_lossy().to_string(), mtime, meta.len(), max_w);
+
+    static THUMB_CACHE: OnceLock<Mutex<HashMap<(String, u64, u64, u32), String>>> = OnceLock::new();
+    let cache = THUMB_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+    if let Ok(guard) = cache.lock() {
+        if let Some(hit) = guard.get(&key) {
+            return Some(hit.clone());
+        }
+    }
+
+    let ext = path
+        .extension()
+        .and_then(|s| s.to_str())
+        .unwrap_or("")
+        .to_ascii_lowercase();
+    let uri = if ext == "png" {
+        let img = image::open(path).ok()?;
+        let (w, h) = (img.width(), img.height());
+        let scaled = if w > max_w && max_w > 0 {
+            let nh = ((h as f64) * (max_w as f64 / w as f64)).round().max(1.0) as u32;
+            img.resize_exact(max_w, nh, image::imageops::FilterType::Triangle)
+        } else {
+            img
+        };
+        let mut bytes = Vec::new();
+        let mut cur = std::io::Cursor::new(&mut bytes);
+        scaled.write_to(&mut cur, image::ImageFormat::Png).ok()?;
+        format!("data:image/png;base64,{}", encode_base64(&bytes))
+    } else if (ext == "jpg" || ext == "jpeg") && meta.len() <= 1_572_864 {
+        let bytes = std::fs::read(path).ok()?;
+        format!("data:image/jpeg;base64,{}", encode_base64(&bytes))
+    } else {
+        return None;
+    };
+
+    if let Ok(mut guard) = cache.lock() {
+        if guard.len() > 96 {
+            guard.clear();
+        }
+        guard.insert(key, uri.clone());
+    }
+    Some(uri)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -433,6 +499,9 @@ mod tests {
         assert!(png_sz > 24);
         let png_bytes = std::fs::read(&png_path).unwrap();
         assert_eq!(read_image_dims_from_bytes(&png_bytes), (2, 2));
+
+        let thumb = build_capture_thumbnail_data_uri(&png_path, 380).unwrap();
+        assert!(thumb.starts_with("data:image/png;base64,"));
 
         let pdf_sz = save_rgba_as_pdf(&rgba, 2, 2, &pdf_path).unwrap();
         assert!(pdf_sz > 100);

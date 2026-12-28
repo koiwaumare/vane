@@ -143,7 +143,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
             resolved_density,
             tab_row_h: 24.0,
             acoustics_bar_h: 28.0,
-            media_card_h: 80.0,
+            media_card_h: 68.0,
             dl_pill_h: 40.0,
             dock_row_h: 32.0,
             card_pad: 12,
@@ -155,7 +155,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
             resolved_density,
             tab_row_h: 32.0,
             acoustics_bar_h: 36.0,
-            media_card_h: 96.0,
+            media_card_h: 76.0,
             dl_pill_h: 48.0,
             dock_row_h: 36.0,
             card_pad: 20,
@@ -167,7 +167,7 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
             resolved_density: VElementsDensity::Balanced,
             tab_row_h: 28.0,
             acoustics_bar_h: 32.0,
-            media_card_h: 88.0,
+            media_card_h: 72.0,
             dl_pill_h: 44.0,
             dock_row_h: 36.0,
             card_pad: 16,
@@ -181,9 +181,8 @@ pub fn resolve_tokens(viewport: Vec2, pref: VElementsDensity) -> VElementsTokens
 impl SidebarLayoutBudget {
     /// Computes an exact non-overlapping vertical budget for the expanded sidebar.
     ///
-    /// Guarantees `acoustics_h` is reserved whenever `has_acoustics` is enabled
-    /// (even with no active media card), and covers separator + padding around
-    /// the bottom dock so dock icons never clip past the viewport bottom.
+    /// Reserves ONE unified Media + Vane Acoustics dock card whenever either media
+    /// is active or Vane Acoustics is enabled (zero double-counting gap).
     pub fn compute(
         avail_h: f32,
         has_media: bool,
@@ -191,16 +190,12 @@ impl SidebarLayoutBudget {
         has_active_dl: bool,
         tokens: VElementsTokens,
     ) -> Self {
-        let media_h = if has_media {
+        let media_h = if has_media || has_acoustics {
             tokens.media_card_h + GRID_2
         } else {
             0.0
         };
-        let acoustics_h = if has_acoustics {
-            tokens.acoustics_bar_h + GRID_2
-        } else {
-            0.0
-        };
+        let acoustics_h = 0.0;
         let dl_h = if has_active_dl {
             tokens.dl_pill_h + GRID_2
         } else {
@@ -304,11 +299,13 @@ mod tests {
                                 has_dl,
                                 tokens,
                             );
-                            if has_acoustics {
-                                assert!(b.acoustics_h > 0.0);
+                            if has_media || has_acoustics {
+                                assert!(b.media_h > 0.0);
                             } else {
-                                assert_eq!(b.acoustics_h, 0.0);
+                                assert_eq!(b.media_h, 0.0);
                             }
+                            assert_eq!(b.acoustics_h, 0.0);
+                            assert!((b.reserved_bottom_h - (b.media_h + b.dl_h + b.dock_h)).abs() < 0.001);
                             assert!((b.dock_h - tokens.dock_row_h).abs() < f32::EPSILON);
                             if avail_h >= b.reserved_bottom_h + 56.0 {
                                 assert!(

@@ -61,8 +61,23 @@ pub fn vane_segmented(
     current: usize,
     p: theme::Palette,
 ) -> Option<usize> {
-    let track_bg = p.surface;
-    let thumb_bg = p.surface_active;
+    let track_r_val = match p.button_material {
+        vane_core::ButtonMaterialStyle::MaterialYou => 999.0_f32,
+        vane_core::ButtonMaterialStyle::WindowsFluent => 6.0_f32,
+        vane_core::ButtonMaterialStyle::LiquidGlass => 10.0_f32,
+        vane_core::ButtonMaterialStyle::OpaqueMatte => 8.0_f32,
+    };
+    let thumb_r_val = match p.button_material {
+        vane_core::ButtonMaterialStyle::MaterialYou => 999.0_f32,
+        vane_core::ButtonMaterialStyle::WindowsFluent => 4.0_f32,
+        vane_core::ButtonMaterialStyle::LiquidGlass => 8.0_f32,
+        vane_core::ButtonMaterialStyle::OpaqueMatte => 6.0_f32,
+    };
+    let track_bg = if p.button_material == vane_core::ButtonMaterialStyle::MaterialYou {
+        lerp_color(p.surface, p.accent, if p.is_dark() { 0.14 } else { 0.08 })
+    } else {
+        p.surface
+    };
     let hover_bg = p.surface_hover;
     let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let mut widths = Vec::with_capacity(options.len());
@@ -73,8 +88,10 @@ pub fn vane_segmented(
         total_w += w;
     }
     let (track_r, _) = ui.allocate_exact_size(Vec2::new(total_w, 32.0), Sense::hover());
-    ui.painter().rect_filled(track_r, 8.0, track_bg);
-    ui.painter().rect_stroke(track_r, 8.0, Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+    ui.painter().rect_filled(track_r, track_r_val, track_bg);
+    if p.button_material != vane_core::ButtonMaterialStyle::MaterialYou {
+        ui.painter().rect_stroke(track_r, track_r_val, Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+    }
 
     let mut picked = None;
     let mut x = track_r.min.x + 4.0;
@@ -85,23 +102,24 @@ pub fn vane_segmented(
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let is_cur = i == current;
+        let ht = motion::snappy_hover_t(ctx, id.with(("segh", i)), sresp.hovered());
         if is_cur {
-            ui.painter().rect_filled(sr, 6.0, thumb_bg);
-            ui.painter().rect_stroke(
-                sr,
-                6.0,
-                Stroke::new(1.0_f32, p.border),
-                egui::StrokeKind::Inside,
-            );
-        } else if sresp.hovered() {
-            ui.painter().rect_filled(sr, 6.0, hover_bg);
+            theme::paint_material_surface(ui.painter(), sr, thumb_r_val, p, p.button_material == vane_core::ButtonMaterialStyle::MaterialYou, ht, sresp.is_pointer_button_down_on());
+            theme::paint_press_wave(ui.painter(), ctx, id.with(("segw", i)), sr, thumb_r_val, &sresp, p);
+        } else if ht > 0.01 {
+            ui.painter().rect_filled(sr, thumb_r_val, hover_bg.gamma_multiply(ht));
         }
+        let fg = if is_cur {
+            if p.button_material == vane_core::ButtonMaterialStyle::MaterialYou { p.accent_on } else { p.ink }
+        } else {
+            p.ink_muted
+        };
         ui.painter().text(
             sr.center(),
             egui::Align2::CENTER_CENTER,
             opt,
             font.clone(),
-            if is_cur { p.ink } else { p.ink_muted },
+            fg,
         );
         if sresp.clicked() && !is_cur {
             picked = Some(i);
@@ -288,7 +306,7 @@ pub fn vane_rail_pill_button(
     (rect, resp, icon_col)
 }
 
-/// Calibrated 8px rounded field input matching Settings buttons and active Palette.
+/// Calibrated field input matching Settings buttons and active `ButtonMaterialStyle`.
 #[allow(clippy::too_many_arguments)]
 pub fn vane_field_input(
     ui: &mut Ui,
@@ -305,17 +323,51 @@ pub fn vane_field_input(
     let h = height.max(28.0);
     let (rect, _) = ui.allocate_exact_size(Vec2::new(w, h), Sense::hover());
     let has_focus = ui.memory(|m| m.has_focus(id));
-    let fill = if ui.visuals().dark_mode { p.surface } else { p.canvas };
-    ui.painter().rect_filled(rect, crate::velements::VRadius::default().md, fill);
-    ui.painter().rect_stroke(
-        rect,
-        crate::velements::VRadius::default().md,
-        Stroke::new(
-            if has_focus { 1.5_f32 } else { 1.0_f32 },
-            if has_focus { p.accent } else { p.border },
-        ),
-        egui::StrokeKind::Inside,
-    );
+    let dark = ui.visuals().dark_mode;
+    let r = match p.button_material {
+        vane_core::ButtonMaterialStyle::MaterialYou => h * 0.5,
+        vane_core::ButtonMaterialStyle::WindowsFluent => 6.0,
+        vane_core::ButtonMaterialStyle::LiquidGlass => 10.0,
+        vane_core::ButtonMaterialStyle::OpaqueMatte => crate::velements::VRadius::default().md,
+    };
+    let fill = match p.button_material {
+        vane_core::ButtonMaterialStyle::MaterialYou => {
+            lerp_color(if dark { p.surface } else { p.canvas }, p.accent, if dark { 0.14 } else { 0.06 })
+        }
+        vane_core::ButtonMaterialStyle::LiquidGlass => {
+            if dark { lerp_color(p.surface, Color32::from_rgb(0x2F, 0x36, 0x45), 0.30) } else { Color32::WHITE }
+        }
+        _ => if dark { p.surface } else { p.canvas },
+    };
+    ui.painter().rect_filled(rect, r, fill);
+    if p.button_material == vane_core::ButtonMaterialStyle::LiquidGlass {
+        let inset_h = (r * 0.6).clamp(4.0, 14.0);
+        ui.painter().line_segment(
+            [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 64 } else { 220 })),
+        );
+    }
+    let stroke_col = if has_focus {
+        p.accent
+    } else if p.button_material == vane_core::ButtonMaterialStyle::MaterialYou {
+        Color32::TRANSPARENT
+    } else {
+        p.border
+    };
+    if stroke_col != Color32::TRANSPARENT {
+        ui.painter().rect_stroke(
+            rect,
+            r,
+            Stroke::new(if has_focus { 1.5_f32 } else { 1.0_f32 }, stroke_col),
+            egui::StrokeKind::Inside,
+        );
+    }
+    if p.button_material == vane_core::ButtonMaterialStyle::WindowsFluent && has_focus {
+        ui.painter().line_segment(
+            [egui::pos2(rect.min.x + 6.0, rect.max.y - 1.0), egui::pos2(rect.max.x - 6.0, rect.max.y - 1.0)],
+            Stroke::new(2.0_f32, p.accent),
+        );
+    }
     let inner = egui::Rect::from_min_max(
         egui::pos2(rect.min.x + 12.0, rect.min.y + 4.0),
         egui::pos2(rect.max.x - 12.0, rect.max.y - 4.0),

@@ -408,22 +408,21 @@ pub fn draw_dock_icon_btn(
     };
 
     let ht = motion::snappy_hover_t(ui.ctx(), resp.id.with("dock_t"), resp.hovered() || active);
-    if ht > 0.01 {
-        let base_fill = if active { p.surface_active } else { p.surface_hover };
-        ui.painter()
-            .rect_filled(rect, 8.0, lerp_color(Color32::TRANSPARENT, base_fill, ht));
-        if active {
-            ui.painter().rect_stroke(
-                rect,
-                8.0,
-                Stroke::new(1.0_f32, p.border),
-                egui::StrokeKind::Inside,
-            );
-        }
+    if active || ht > 0.01 {
+        crate::theme::paint_material_surface(
+            ui.painter(),
+            rect,
+            8.0,
+            p,
+            active,
+            ht,
+            resp.is_pointer_button_down_on(),
+        );
+        crate::theme::paint_press_wave(ui.painter(), ui.ctx(), resp.id, rect, 8.0, &resp, p);
     }
 
     let color = if active {
-        p.accent
+        p.accent_on
     } else {
         lerp_color(p.ink_muted, p.ink, ht)
     };
