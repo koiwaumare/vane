@@ -5592,7 +5592,7 @@ checksum = "3a3b425286980a367278453f3b6d28cdcb134b574e5a35824a6ff5eebad50bb6"
 
 [[package]]
 name = "vane-app"
-version = "1.6.38"
+version = "1.6.39"
 dependencies = [
  "eframe",
  "image",
@@ -5606,7 +5606,7 @@ dependencies = [
 
 [[package]]
 name = "vane-core"
-version = "1.6.38"
+version = "1.6.39"
 dependencies = [
  "serde",
  "serde_json",
@@ -5615,7 +5615,7 @@ dependencies = [
 
 [[package]]
 name = "vane-engine"
-version = "1.6.38"
+version = "1.6.39"
 dependencies = [
  "cef",
  "cpal",
@@ -5636,7 +5636,7 @@ dependencies = [
 
 [[package]]
 name = "vane-sdk"
-version = "1.6.38"
+version = "1.6.39"
 dependencies = [
  "boa_engine",
  "cookie",
@@ -5652,7 +5652,7 @@ dependencies = [
 
 [[package]]
 name = "vane-worker"
-version = "1.6.38"
+version = "1.6.39"
 dependencies = [
  "cef",
  "image",

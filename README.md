@@ -2,6 +2,11 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.39)
+
+- **Magazine Glass Mosaic News Feed (Concept B):** Rebuilt Start Page **Media Insights** with split `50/50` twin cinematic hero covers (left interactive carousel with animated `7s` progress bar + right full-bleed cover), full-bleed dark-scrim photography on almost every card, frosted glass **Quick Briefing** / **Top Reads** / **More Stories** digest panels, rotating section layouts (`Left`, `Center`, `Right`), expressive `scale(1.065)` photo zoom, card lift, diagonal arrow glide, and rising `"Read story"` hover reveal.
+- **Zero-Reload In-Place News Updates:** Switching news categories, region, display mode, or clicking Refresh now updates only `#vane-media-insights-host` via `window.__vanePatchNews(...)` with a subtle crossfade and spinning Refresh icon instead of reloading `vane://newtab` or jumping scroll.
+
 ## Highlights (v1.6.38)
 
 - **Custom Rounded Region Dropdown:** Replaced the native square OS `<select>` menu on the Start Page **Media Insights** region selector with a custom frosted-glass Vane popover (`14px` radius, `32px` rounded options, active checkmark, animated rotating chevron, outside-click/Escape dismissal, and Up/Down arrow keyboard navigation) matching the pill controls beside it.

@@ -580,16 +580,21 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   color: var(--ink);
   font-size: 12.5px;
 }}
-.newtab-wrap.has-wp .news-card,
-.newtab-wrap.card-glass .news-card,
-.newtab-wrap.card-translucent .news-card,
-.newtab-wrap.has-wp .news-side-card,
-.newtab-wrap.card-glass .news-side-card,
-.newtab-wrap.card-translucent .news-side-card {{
-  background: var(--nt-news-bg, var(--nt-tile));
-  -webkit-backdrop-filter: var(--nt-news-blur, var(--nt-blur, none));
-  backdrop-filter: var(--nt-news-blur, var(--nt-blur, none));
-  box-shadow: var(--nt-shadow, none);
+.newtab-wrap.has-wp .mg-brief-card,
+.newtab-wrap.card-glass .mg-brief-card,
+.newtab-wrap.card-translucent .mg-brief-card {{
+  background: var(--nt-news-bg, rgba(255, 255, 255, 0.82));
+  -webkit-backdrop-filter: blur(24px) saturate(185%);
+  backdrop-filter: blur(24px) saturate(185%);
+  border-color: rgba(255, 255, 255, 0.68);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.05), 0 4px 10px -2px rgba(0, 0, 0, 0.10), 0 18px 34px -10px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.82);
+}}
+html[data-theme="dark"] .newtab-wrap.has-wp .mg-brief-card,
+html[data-theme="dark"] .newtab-wrap.card-glass .mg-brief-card,
+html[data-theme="dark"] .newtab-wrap.card-translucent .mg-brief-card {{
+  background: rgba(24, 28, 38, 0.80);
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.24), 0 18px 34px -10px rgba(0, 0, 0, 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.10);
 }}
 .newtab-wrap.card-glass .recent-list,
 .newtab-wrap.card-translucent .recent-list,
@@ -626,6 +631,9 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
 }}
 @media (prefers-reduced-motion: reduce) {{
   .newtab-inner, .newtab-wide, .news-region-wrap.open .news-region-menu {{ animation: none !important; }}
+  .mg-cover img, .mg-spot img, .mg-slide img, .mg-brief-thumb img {{ transform: none !important; }}
+  .mg-prog-fill, #vane-media-insights-host.mi-loading .news-ctrl-btn svg {{ animation: none !important; }}
+  .mi-body {{ transition: none !important; }}
   * {{ transition-duration: 0.01ms !important; }}
 }}
 .nt-glance {{
@@ -1062,8 +1070,26 @@ html[data-theme="dark"] .news-more-btn:hover {{
 .news-more-btn:active {{
   transform: scale(0.96);
 }}
-.news-card.pg-hidden {{
+.mg-band.pg-hidden {{
   display: none !important;
+}}
+#vane-media-insights-host {{
+  width: 100%;
+}}
+.mi-body {{
+  transition: opacity 240ms cubic-bezier(0.22, 1, 0.36, 1), transform 240ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+#vane-media-insights-host.mi-loading .mi-body {{
+  opacity: 0.40;
+  transform: translateY(2px);
+  pointer-events: none;
+}}
+@keyframes vaneSpin {{
+  from {{ transform: rotate(0deg); }}
+  to {{ transform: rotate(360deg); }}
+}}
+#vane-media-insights-host.mi-loading .news-ctrl-btn svg {{
+  animation: vaneSpin 720ms linear infinite;
 }}
 .privacy-left {{
   display: flex;
@@ -1286,58 +1312,339 @@ html[data-theme="dark"] .sf-row {{
 .sf-row:last-child {{
   border-bottom: none;
 }}
-.news-grid {{
+.mg-bands {{
+  display: flex;
+  flex-direction: column;
+  gap: 18px;
+}}
+.mg-band {{
   display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
   gap: 16px;
+  align-items: stretch;
 }}
-@media (max-width: 1180px) {{
-  .news-grid {{ grid-template-columns: repeat(3, minmax(0, 1fr)); }}
+.mg-band.mosaic-left {{
+  grid-template-columns: minmax(0, 7fr) minmax(0, 5fr);
 }}
-@media (max-width: 860px) {{
-  .news-grid {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+.mg-band.mosaic-right {{
+  grid-template-columns: minmax(0, 5fr) minmax(0, 7fr);
 }}
-@media (max-width: 560px) {{
-  .news-grid {{ grid-template-columns: 1fr; }}
+.mg-band.mosaic-center {{
+  grid-template-columns: repeat(3, minmax(0, 1fr));
 }}
-.news-card {{
+.mg-band.mosaic-tail {{
+  grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+}}
+@media (max-width: 1020px) {{
+  .mg-band.mosaic-left,
+  .mg-band.mosaic-right,
+  .mg-band.mosaic-center {{
+    grid-template-columns: 1fr;
+  }}
+}}
+.mg-cover {{
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  min-height: 320px;
+  height: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(145deg, #1E2433 0%, #10141D 100%);
+  padding: 0;
+  text-align: left;
+  cursor: pointer;
+  color: #FFFFFF;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 6px 14px -4px rgba(0, 0, 0, 0.14), 0 22px 38px -12px rgba(0, 0, 0, 0.24);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease, border-color 220ms ease;
+}}
+.mg-cover:hover,
+.mg-spot:hover {{
+  transform: translateY(-3px);
+  border-color: rgba(255, 255, 255, 0.32);
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.18), 0 14px 24px -6px rgba(0, 0, 0, 0.22), 0 28px 46px -12px rgba(0, 0, 0, 0.30);
+}}
+.mg-cover:focus-visible,
+.mg-spot:focus-visible,
+.mg-carousel:focus-visible,
+.mg-brief-row:focus-visible {{
+  outline: 2px solid var(--accent);
+  outline-offset: 2px;
+}}
+.mg-cover img,
+.mg-spot img {{
+  position: absolute;
+  inset: 0;
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+.mg-cover:hover img,
+.mg-spot:hover img {{
+  transform: scale(1.065);
+}}
+.mg-scrim {{
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 320px;
+  padding: 18px 20px 20px;
   display: flex;
   flex-direction: column;
   justify-content: space-between;
-  gap: 12px;
-  background: var(--nt-tile);
-  border: 1px solid var(--nt-line);
-  border-radius: 16px;
-  padding: 16px;
+  background: linear-gradient(180deg, rgba(8, 11, 18, 0.22) 0%, rgba(8, 11, 18, 0.06) 36%, rgba(8, 11, 18, 0.78) 74%, rgba(8, 11, 18, 0.96) 100%);
+}}
+.mg-spot {{
+  position: relative;
+  border-radius: 18px;
+  overflow: hidden;
+  min-height: 152px;
+  height: 100%;
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  background: linear-gradient(145deg, #1E2433 0%, #10141D 100%);
+  padding: 0;
   text-align: left;
   cursor: pointer;
-  color: var(--nt-ink);
-  transition: border-color 120ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1);
+  color: #FFFFFF;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 4px 10px -2px rgba(0, 0, 0, 0.12), 0 16px 28px -10px rgba(0, 0, 0, 0.22);
+  transition: transform 260ms cubic-bezier(0.22, 1, 0.36, 1), box-shadow 260ms ease, border-color 220ms ease;
 }}
-.news-card:hover,
-.news-side-card:hover {{
-  border-color: var(--accent);
-  transform: translateY(-1px);
+.mg-spot-scrim {{
+  position: relative;
+  z-index: 2;
+  width: 100%;
+  height: 100%;
+  min-height: 152px;
+  padding: 14px 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  background: linear-gradient(180deg, rgba(8, 11, 18, 0.24) 0%, rgba(8, 11, 18, 0.10) 38%, rgba(8, 11, 18, 0.88) 100%);
 }}
-.news-title {{
-  font-size: 13.5px;
+.mg-spot-stack {{
+  display: grid;
+  grid-template-rows: repeat(2, minmax(0, 1fr));
+  gap: 16px;
+  min-height: 320px;
+}}
+.mg-top-row {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}}
+.mg-badge {{
+  display: inline-block;
+  font-size: 11px;
   font-weight: 600;
-  line-height: 1.38;
-  letter-spacing: -0.012em;
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.18);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  padding: 4px 10px;
+  letter-spacing: 0.01em;
+}}
+.mg-ext {{
+  width: 28px;
+  height: 28px;
+  border-radius: 999px;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  color: #FFFFFF;
+  background: rgba(12, 16, 24, 0.48);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  flex-shrink: 0;
+  transition: background 180ms ease;
+}}
+.mg-ext svg {{
+  width: 13px;
+  height: 13px;
+  transition: transform 220ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+.mg-cover:hover .mg-ext,
+.mg-spot:hover .mg-ext {{
+  background: rgba(12, 16, 24, 0.72);
+}}
+.mg-cover:hover .mg-ext svg,
+.mg-spot:hover .mg-ext svg {{
+  transform: translate(2px, -2px);
+}}
+.mg-bottom {{
+  display: flex;
+  flex-direction: column;
+  gap: 7px;
+}}
+.mg-title {{
+  color: #FFFFFF;
+  font-size: 19px;
+  font-weight: 700;
+  line-height: 1.25;
+  letter-spacing: -0.022em;
   margin: 0;
-  color: var(--nt-ink);
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.50);
   display: -webkit-box;
   -webkit-line-clamp: 3;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }}
-.news-meta {{
+.mg-spot-title {{
+  color: #FFFFFF;
+  font-size: 14.5px;
+  font-weight: 700;
+  line-height: 1.3;
+  letter-spacing: -0.016em;
+  margin: 0;
+  text-shadow: 0 1px 6px rgba(0, 0, 0, 0.48);
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}}
+.mg-foot {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 10px;
+}}
+.mg-meta {{
+  font-size: 12px;
+  color: rgba(255, 255, 255, 0.84);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+}}
+.mg-read-pill {{
+  display: inline-flex;
+  align-items: center;
+  gap: 4px;
+  font-size: 11px;
+  font-weight: 600;
+  color: #FFFFFF;
+  background: rgba(255, 255, 255, 0.18);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.28);
+  border-radius: 999px;
+  padding: 4px 10px;
+  white-space: nowrap;
+  opacity: 0;
+  transform: translateY(6px);
+  transition: opacity 220ms ease, transform 260ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+.mg-read-pill svg {{
+  width: 12px;
+  height: 12px;
+}}
+.mg-cover:hover .mg-read-pill,
+.mg-cover:focus-visible .mg-read-pill {{
+  opacity: 1;
+  transform: translateY(0);
+}}
+.mg-brief-card {{
+  background: var(--nt-tile);
+  border: 1px solid var(--nt-line);
+  border-radius: 18px;
+  padding: 16px;
+  display: flex;
+  flex-direction: column;
+  justify-content: space-between;
+  min-width: 0;
+  color: var(--nt-ink);
+  box-shadow: 0 2px 6px -2px rgba(0, 0, 0, 0.08), 0 0 0 1px rgba(25, 28, 33, 0.04);
+}}
+.mg-brief-head {{
   display: flex;
   align-items: center;
   justify-content: space-between;
   gap: 8px;
-  font-size: 11.5px;
+  padding-bottom: 10px;
+  margin-bottom: 4px;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.22);
+}}
+.mg-brief-label {{
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+}}
+.mg-brief-sub {{
+  font-size: 11px;
   color: var(--nt-muted);
+}}
+.mg-brief-list {{
+  display: flex;
+  flex-direction: column;
+  flex: 1;
+  justify-content: space-between;
+}}
+.mg-brief-row {{
+  display: flex;
+  align-items: center;
+  gap: 12px;
+  padding: 9px 4px;
+  border: 0;
+  border-bottom: 1px solid rgba(128, 128, 128, 0.16);
+  background: transparent;
+  text-align: left;
+  cursor: pointer;
+  color: inherit;
+  border-radius: 10px;
+  transition: background 140ms ease, transform 180ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+.mg-brief-row:last-child {{
+  border-bottom: 0;
+}}
+.mg-brief-row:hover {{
+  background: rgba(128, 128, 128, 0.10);
+  transform: translateX(2px);
+}}
+.mg-brief-thumb {{
+  width: 58px;
+  height: 48px;
+  border-radius: 10px;
+  overflow: hidden;
+  flex-shrink: 0;
+  background: rgba(15, 23, 42, 0.12);
+}}
+.mg-brief-thumb img {{
+  width: 100%;
+  height: 100%;
+  object-fit: cover;
+  display: block;
+  transition: transform 380ms cubic-bezier(0.22, 1, 0.36, 1);
+}}
+.mg-brief-row:hover .mg-brief-thumb img {{
+  transform: scale(1.07);
+}}
+.mg-brief-meta {{
+  min-width: 0;
+  flex: 1;
+  display: flex;
+  flex-direction: column;
+  gap: 3px;
+}}
+.mg-brief-title {{
+  font-size: 12.5px;
+  font-weight: 600;
+  line-height: 1.34;
+  letter-spacing: -0.012em;
+  display: -webkit-box;
+  -webkit-line-clamp: 2;
+  -webkit-box-orient: vertical;
+  overflow: hidden;
+}}
+.mg-brief-src {{
+  font-size: 11px;
+  color: var(--nt-muted);
+  white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
 }}
 .news-cat {{
   display: inline-block;
@@ -1593,166 +1900,175 @@ html[data-theme="dark"] .customize-btn:hover {{
   white-space: nowrap;
 }}
 .news-cat-strip .seg-btn svg {{ width: 14px; height: 14px; flex-shrink: 0; }}
-.news-mag-top {{
+.mg-top {{
   display: grid;
-  grid-template-columns: minmax(0, 1.55fr) minmax(0, 1fr);
+  grid-template-columns: repeat(2, minmax(0, 1fr));
   gap: 16px;
-  margin-bottom: 16px;
+  margin-bottom: 18px;
   align-items: stretch;
 }}
-@media (max-width: 820px) {{
-  .news-mag-top {{
+@media (max-width: 860px) {{
+  .mg-top {{
     grid-template-columns: 1fr;
   }}
 }}
-.news-carousel {{
+.mg-carousel {{
   position: relative;
-  border-radius: 16px;
+  border-radius: 18px;
   overflow: hidden;
-  background: #141821;
-  min-height: 316px;
+  background: #10141D;
+  min-height: 332px;
   height: 100%;
-  border: 1px solid var(--border);
+  border: 1px solid rgba(255, 255, 255, 0.16);
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.08), 0 6px 14px -4px rgba(0, 0, 0, 0.14), 0 22px 38px -12px rgba(0, 0, 0, 0.24);
 }}
-.nc-slide {{
+.mg-slide {{
   position: absolute;
   inset: 0;
   opacity: 0;
   pointer-events: none;
-  transition: opacity 260ms ease;
+  transition: opacity 460ms cubic-bezier(0.22, 1, 0.36, 1);
   cursor: pointer;
   border: 0;
   padding: 0;
   width: 100%;
   height: 100%;
   text-align: left;
-  background: #141821;
+  background: #10141D;
 }}
-.nc-slide.active {{
+.mg-slide.active {{
   opacity: 1;
   pointer-events: auto;
 }}
-.nc-slide img {{
+.mg-slide img {{
   width: 100%;
   height: 100%;
   object-fit: cover;
   display: block;
+  transition: transform 560ms cubic-bezier(0.22, 1, 0.36, 1);
 }}
-.nc-scrim {{
+.mg-carousel:hover .mg-slide.active img {{
+  transform: scale(1.065);
+}}
+.mg-slide-scrim {{
   position: absolute;
   inset: 0;
-  background: linear-gradient(180deg, rgba(10,14,22,0.05) 30%, rgba(10,14,22,0.88) 100%);
+  background: linear-gradient(180deg, rgba(8, 11, 18, 0.18) 0%, rgba(8, 11, 18, 0.06) 36%, rgba(8, 11, 18, 0.78) 74%, rgba(8, 11, 18, 0.96) 100%);
   display: flex;
   flex-direction: column;
   justify-content: flex-end;
-  padding: 20px 20px 30px;
+  padding: 20px 22px 36px;
 }}
-.nc-badge {{
-  display: inline-block;
-  align-self: flex-start;
-  font-size: 11px;
-  font-weight: 600;
+.mg-slide-title {{
   color: #FFFFFF;
-  background: rgba(37,99,235,0.88);
-  border-radius: 999px;
-  padding: 3px 9px;
-  margin-bottom: 8px;
-}}
-.nc-title {{
-  color: #FFFFFF;
-  font-size: 18px;
+  font-size: 20px;
   font-weight: 700;
-  line-height: 1.28;
-  margin: 0 0 6px;
-  text-shadow: 0 1px 4px rgba(0,0,0,0.45);
+  line-height: 1.24;
+  letter-spacing: -0.024em;
+  margin: 8px 0 8px;
+  text-shadow: 0 2px 8px rgba(0, 0, 0, 0.50);
   display: -webkit-box;
   -webkit-line-clamp: 2;
   -webkit-box-orient: vertical;
   overflow: hidden;
 }}
-.nc-meta {{
-  color: rgba(255,255,255,0.86);
-  font-size: 12px;
+.mg-count {{
+  position: absolute;
+  top: 14px;
+  right: 14px;
+  z-index: 3;
+  font-size: 11px;
+  font-weight: 600;
+  color: rgba(255, 255, 255, 0.94);
+  background: rgba(12, 16, 24, 0.54);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  border-radius: 999px;
+  padding: 3px 9px;
 }}
-.nc-arrow {{
+.mg-arrow {{
   position: absolute;
   top: 50%;
   transform: translateY(-50%);
-  width: 30px;
-  height: 30px;
+  width: 34px;
+  height: 34px;
   border-radius: 999px;
-  border: 1px solid rgba(255,255,255,0.28);
-  background: rgba(15,20,30,0.68);
+  border: 1px solid rgba(255, 255, 255, 0.24);
+  background: rgba(12, 16, 24, 0.56);
+  -webkit-backdrop-filter: blur(12px);
+  backdrop-filter: blur(12px);
   color: #FFFFFF;
-  font-size: 15px;
+  opacity: 0.84;
   cursor: pointer;
   z-index: 3;
   display: flex;
   align-items: center;
   justify-content: center;
+  transition: opacity 160ms ease, background 160ms ease, transform 160ms cubic-bezier(0.22, 1, 0.36, 1);
 }}
-.nc-arrow.prev {{ left: 10px; }}
-.nc-arrow.next {{ right: 10px; }}
-.nc-dots {{
+.mg-arrow:hover {{
+  opacity: 1;
+  background: rgba(12, 16, 24, 0.82);
+}}
+.mg-arrow:active {{
+  transform: translateY(-50%) scale(0.92);
+}}
+.mg-arrow svg {{
+  width: 15px;
+  height: 15px;
+}}
+.mg-arrow.prev {{ left: 12px; }}
+.mg-arrow.next {{ right: 12px; }}
+.mg-dots {{
   position: absolute;
   left: 0;
   right: 0;
-  bottom: 10px;
+  bottom: 14px;
   display: flex;
   justify-content: center;
   gap: 6px;
   z-index: 3;
 }}
-.nc-dot {{
+.mg-dot {{
   width: 7px;
   height: 7px;
   border-radius: 999px;
   border: 0;
-  background: rgba(255,255,255,0.42);
+  background: rgba(255, 255, 255, 0.42);
   padding: 0;
   cursor: pointer;
+  transition: width 240ms cubic-bezier(0.22, 1, 0.36, 1), background 200ms ease;
 }}
-.nc-dot.active {{
-  width: 18px;
+.mg-dot.active {{
+  width: 24px;
   background: #FFFFFF;
 }}
-.news-side-stack {{
-  display: grid;
-  grid-template-rows: repeat(2, minmax(0, 1fr));
-  gap: 16px;
+.mg-prog {{
+  position: absolute;
+  left: 0;
+  right: 0;
+  bottom: 0;
+  height: 3px;
+  background: rgba(255, 255, 255, 0.16);
+  z-index: 4;
 }}
-.news-side-card {{
-  display: flex;
-  flex-direction: row;
-  align-items: stretch;
-  gap: 14px;
-  padding: 14px;
-  border-radius: 16px;
-  background: var(--nt-tile);
-  border: 1px solid var(--nt-line);
-  text-align: left;
-  cursor: pointer;
-  color: var(--nt-ink);
-  min-width: 0;
-  transition: border-color 120ms ease, transform 120ms cubic-bezier(0.2, 0, 0, 1);
-}}
-.news-side-thumb {{
-  width: 120px;
+.mg-prog-fill {{
   height: 100%;
-  min-height: 112px;
-  object-fit: cover;
-  border-radius: 10px;
-  flex-shrink: 0;
-  background: var(--nt-bg);
-  display: block;
+  width: 100%;
+  background: rgba(255, 255, 255, 0.92);
+  transform-origin: left center;
+  transform: scaleX(0);
 }}
-.news-side-body {{
-  display: flex;
-  flex-direction: column;
-  justify-content: space-between;
-  gap: 8px;
-  min-width: 0;
-  flex: 1;
+.mg-prog-fill.running {{
+  animation: mgProg 7s linear forwards;
+}}
+.mg-carousel:hover .mg-prog-fill.running {{
+  animation-play-state: paused;
+}}
+@keyframes mgProg {{
+  from {{ transform: scaleX(0); }}
+  to {{ transform: scaleX(1); }}
 }}
 .news-region-wrap {{
   position: relative;
@@ -2913,7 +3229,11 @@ button.row:hover {{
     const cmdEl = ev.target.closest("[data-cmd]");
     if (cmdEl) {{
       ev.preventDefault();
-      post("vane_cmd:" + cmdEl.getAttribute("data-cmd"));
+      const cmdVal = cmdEl.getAttribute("data-cmd") || "";
+      if (cmdVal === "news_refresh" && window.__vaneNewsLoading) {{
+        window.__vaneNewsLoading(true);
+      }}
+      post("vane_cmd:" + cmdVal);
     }}
   }});
   const searchForm = document.getElementById("vane-search-form");
@@ -3167,66 +3487,74 @@ button.row:hover {{
     const catBtn = ev.target.closest("[data-news-cat]");
     if (catBtn) {{
       const cat = catBtn.getAttribute("data-news-cat") || "all";
+      document.querySelectorAll("[data-news-cat]").forEach(function(b) {{
+        b.classList.toggle("active", b === catBtn);
+      }});
+      if (window.__vaneNewsLoading) window.__vaneNewsLoading(true);
       post("vane_cmd:news_category:" + cat);
       return;
     }}
-  }});
-  const regWrap = document.getElementById("vane-news-region");
-  const regBtn = document.getElementById("vane-news-region-btn");
-  const regMenu = document.getElementById("vane-news-region-menu");
-  if (regWrap && regBtn && regMenu) {{
-    const closeReg = function() {{
-      regWrap.classList.remove("open");
-      regBtn.setAttribute("aria-expanded", "false");
-    }};
-    regBtn.addEventListener("click", function(ev) {{
+    const regBtnHit = ev.target.closest("[id='vane-news-region-btn']");
+    if (regBtnHit) {{
       ev.stopPropagation();
-      const willOpen = !regWrap.classList.contains("open");
-      regWrap.classList.toggle("open", willOpen);
-      regBtn.setAttribute("aria-expanded", willOpen ? "true" : "false");
-    }});
-    regMenu.addEventListener("click", function(ev) {{
-      const opt = ev.target.closest(".news-region-opt[data-region]");
-      if (!opt) return;
+      const wrap = document.getElementById("vane-news-region");
+      if (wrap) {{
+        const willOpen = !wrap.classList.contains("open");
+        wrap.classList.toggle("open", willOpen);
+        regBtnHit.setAttribute("aria-expanded", willOpen ? "true" : "false");
+      }}
+      return;
+    }}
+    const regOpt = ev.target.closest(".news-region-opt[data-region]");
+    if (regOpt) {{
       ev.stopPropagation();
-      const code = opt.getAttribute("data-region") || "global";
-      const lbl = regBtn.querySelector(".news-region-lbl");
-      const nameEl = opt.querySelector("span");
+      const wrap = document.getElementById("vane-news-region");
+      const btn = document.getElementById("vane-news-region-btn");
+      const code = regOpt.getAttribute("data-region") || "global";
+      const lbl = btn ? btn.querySelector(".news-region-lbl") : null;
+      const nameEl = regOpt.querySelector("span");
       if (lbl && nameEl) lbl.textContent = nameEl.textContent;
-      closeReg();
+      if (wrap) wrap.classList.remove("open");
+      if (btn) btn.setAttribute("aria-expanded", "false");
+      if (window.__vaneNewsLoading) window.__vaneNewsLoading(true);
       post("vane_cmd:news_region:" + code);
-    }});
-    document.addEventListener("click", function(ev) {{
-      if (!regWrap.contains(ev.target)) closeReg();
-    }});
-    regWrap.addEventListener("keydown", function(ev) {{
-      const opts = Array.prototype.slice.call(regMenu.querySelectorAll(".news-region-opt"));
-      if (ev.key === "Escape") {{
-        if (regWrap.classList.contains("open")) {{
-          ev.preventDefault();
-          closeReg();
-          regBtn.focus();
-        }}
+      return;
+    }}
+    const openWrap = document.getElementById("vane-news-region");
+    if (openWrap && !openWrap.contains(ev.target)) {{
+      openWrap.classList.remove("open");
+      const b = document.getElementById("vane-news-region-btn");
+      if (b) b.setAttribute("aria-expanded", "false");
+    }}
+  }});
+  document.addEventListener("keydown", function(ev) {{
+    const wrap = document.getElementById("vane-news-region");
+    if (!wrap || !wrap.contains(document.activeElement)) return;
+    const btn = document.getElementById("vane-news-region-btn");
+    const opts = Array.prototype.slice.call(wrap.querySelectorAll(".news-region-opt"));
+    if (ev.key === "Escape" && wrap.classList.contains("open")) {{
+      ev.preventDefault();
+      wrap.classList.remove("open");
+      if (btn) {{ btn.setAttribute("aria-expanded", "false"); btn.focus(); }}
+      return;
+    }}
+    if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {{
+      ev.preventDefault();
+      if (!wrap.classList.contains("open")) {{
+        wrap.classList.add("open");
+        if (btn) btn.setAttribute("aria-expanded", "true");
+        const curIdx = opts.findIndex(function(o) {{ return o.classList.contains("active"); }});
+        const target = opts[curIdx >= 0 ? curIdx : 0];
+        if (target) target.focus();
         return;
       }}
-      if (ev.key === "ArrowDown" || ev.key === "ArrowUp") {{
-        ev.preventDefault();
-        if (!regWrap.classList.contains("open")) {{
-          regWrap.classList.add("open");
-          regBtn.setAttribute("aria-expanded", "true");
-          const curIdx = opts.findIndex(function(o) {{ return o.classList.contains("active"); }});
-          const target = opts[curIdx >= 0 ? curIdx : 0];
-          if (target) target.focus();
-          return;
-        }}
-        if (!opts.length) return;
-        const idx = opts.indexOf(document.activeElement);
-        const step = ev.key === "ArrowDown" ? 1 : -1;
-        const next = idx < 0 ? (step > 0 ? 0 : opts.length - 1) : (idx + step + opts.length) % opts.length;
-        opts[next].focus();
-      }}
-    }});
-  }}
+      if (!opts.length) return;
+      const idx = opts.indexOf(document.activeElement);
+      const step = ev.key === "ArrowDown" ? 1 : -1;
+      const next = idx < 0 ? (step > 0 ? 0 : opts.length - 1) : (idx + step + opts.length) % opts.length;
+      opts[next].focus();
+    }}
+  }});
   const cwsForm = document.getElementById("vane-cws-form");
   if (cwsForm) {{
     cwsForm.addEventListener("submit", function(ev) {{
@@ -3276,31 +3604,110 @@ button.row:hover {{
     updateGlance();
     setInterval(updateGlance, 15000);
   }}
-  const carousel = document.getElementById("vane-news-carousel");
-  if (carousel) {{
-    const slides = Array.from(carousel.querySelectorAll(".nc-slide"));
-    const dots = Array.from(carousel.querySelectorAll(".nc-dot"));
-    let idx = 0;
-    let paused = false;
-    function showSlide(next) {{
-      if (slides.length === 0) return;
-      idx = (next + slides.length) % slides.length;
-      slides.forEach(function(s, i) {{ s.classList.toggle("active", i === idx); }});
-      dots.forEach(function(d, i) {{ d.classList.toggle("active", i === idx); }});
+  function initMediaInsights() {{
+    if (window.__vaneCarouselTimer) {{
+      clearInterval(window.__vaneCarouselTimer);
+      window.__vaneCarouselTimer = null;
     }}
-    const prevBtn = carousel.querySelector(".nc-arrow.prev");
-    const nextBtn = carousel.querySelector(".nc-arrow.next");
-    if (prevBtn) prevBtn.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(idx - 1); }});
-    if (nextBtn) nextBtn.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(idx + 1); }});
-    dots.forEach(function(d, i) {{
-      d.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(i); }});
-    }});
-    carousel.addEventListener("mouseenter", function() {{ paused = true; }});
-    carousel.addEventListener("mouseleave", function() {{ paused = false; }});
-    if (slides.length > 1) {{
-      setInterval(function() {{ if (!paused) showSlide(idx + 1); }}, 7000);
+    const carousel = document.getElementById("vane-news-carousel");
+    if (carousel) {{
+      const slides = Array.from(carousel.querySelectorAll(".mg-slide"));
+      const dots = Array.from(carousel.querySelectorAll(".mg-dot"));
+      const countEl = carousel.querySelector(".mg-count");
+      const progFill = carousel.querySelector(".mg-prog-fill");
+      let idx = 0;
+      let paused = false;
+      function restartProgress() {{
+        if (!progFill) return;
+        progFill.classList.remove("running");
+        void progFill.offsetWidth;
+        if (slides.length > 1) progFill.classList.add("running");
+      }}
+      function showSlide(next) {{
+        if (slides.length === 0) return;
+        idx = (next + slides.length) % slides.length;
+        slides.forEach(function(s, i) {{ s.classList.toggle("active", i === idx); }});
+        dots.forEach(function(d, i) {{ d.classList.toggle("active", i === idx); }});
+        if (countEl) countEl.textContent = (idx + 1) + " / " + slides.length;
+        restartProgress();
+      }}
+      const prevBtn = carousel.querySelector(".mg-arrow.prev");
+      const nextBtn = carousel.querySelector(".mg-arrow.next");
+      if (prevBtn) prevBtn.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(idx - 1); }});
+      if (nextBtn) nextBtn.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(idx + 1); }});
+      dots.forEach(function(d, i) {{
+        d.addEventListener("click", function(e) {{ e.stopPropagation(); showSlide(i); }});
+      }});
+      carousel.addEventListener("keydown", function(e) {{
+        if (e.key === "ArrowLeft") {{ e.preventDefault(); showSlide(idx - 1); }}
+        else if (e.key === "ArrowRight") {{ e.preventDefault(); showSlide(idx + 1); }}
+      }});
+      carousel.addEventListener("mouseenter", function() {{ paused = true; }});
+      carousel.addEventListener("mouseleave", function() {{ paused = false; }});
+      restartProgress();
+      if (slides.length > 1) {{
+        window.__vaneCarouselTimer = setInterval(function() {{
+          if (!paused) showSlide(idx + 1);
+        }}, 7000);
+      }}
+    }}
+    const newsGrid = document.getElementById("vane-news-grid");
+    const newsPager = document.getElementById("vane-news-pager");
+    if (newsGrid && newsPager) {{
+      const bands = Array.from(newsGrid.querySelectorAll(".mg-band"));
+      const pageSize = 2;
+      const totalPages = Math.max(1, Math.ceil(bands.length / pageSize));
+      let curPage = 1;
+      let showAll = false;
+      function renderNewsPage() {{
+        bands.forEach(function(b, i) {{
+          const vis = showAll || (i >= (curPage - 1) * pageSize && i < curPage * pageSize);
+          b.classList.toggle("pg-hidden", !vis);
+        }});
+        newsPager.innerHTML = "";
+        if (totalPages > 1) {{
+          const seg = document.createElement("div");
+          seg.className = "news-pager-seg";
+          for (let p = 1; p <= totalPages; p++) {{
+            const b = document.createElement("button");
+            b.type = "button";
+            b.className = "news-pg-btn" + (!showAll && p === curPage ? " active" : "");
+            b.textContent = String(p);
+            b.addEventListener("click", function() {{ showAll = false; curPage = p; renderNewsPage(); }});
+            seg.appendChild(b);
+          }}
+          newsPager.appendChild(seg);
+          const more = document.createElement("button");
+          more.type = "button";
+          more.className = "news-more-btn";
+          more.innerHTML = showAll
+            ? 'Show Less <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
+            : 'Show More <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
+          more.addEventListener("click", function() {{ showAll = !showAll; curPage = 1; renderNewsPage(); }});
+          newsPager.appendChild(more);
+        }}
+      }}
+      renderNewsPage();
     }}
   }}
+  window.__vaneNewsLoading = function(on) {{
+    const h = document.getElementById("vane-media-insights-host");
+    if (h) h.classList.toggle("mi-loading", !!on);
+  }};
+  window.__vanePatchNews = function(html) {{
+    const h = document.getElementById("vane-media-insights-host");
+    if (!h) return;
+    if (window.__vaneCarouselTimer) {{
+      clearInterval(window.__vaneCarouselTimer);
+      window.__vaneCarouselTimer = null;
+    }}
+    h.innerHTML = html;
+    initMediaInsights();
+    requestAnimationFrame(function() {{
+      h.classList.remove("mi-loading");
+    }});
+  }};
+  initMediaInsights();
   // Live Start Page Search suggestions dropdown (powered by Vane Command + History + Web Suggest)
   const ntInput = document.getElementById("vane-search-input");
   const ntDrop = document.getElementById("vane-nt-dropdown");
@@ -3430,45 +3837,7 @@ button.row:hover {{
       window.__vaneExtProgress("working", 20, "Downloading extension from Chrome Web Store...");
     }});
   }}
-  // News pagination (1, 2, 3, 4 + Show More News)
-  const newsGrid = document.getElementById("vane-news-grid");
-  const newsPager = document.getElementById("vane-news-pager");
-  if (newsGrid && newsPager) {{
-    const cards = Array.from(newsGrid.querySelectorAll(".news-card"));
-    const pageSize = 8;
-    const totalPages = Math.max(1, Math.ceil(cards.length / pageSize));
-    let curPage = 1;
-    let showAll = false;
-    function renderNewsPage() {{
-      cards.forEach(function(c, i) {{
-        const vis = showAll || (i >= (curPage - 1) * pageSize && i < curPage * pageSize);
-        c.classList.toggle("pg-hidden", !vis);
-      }});
-      newsPager.innerHTML = "";
-      if (totalPages > 1) {{
-        const seg = document.createElement("div");
-        seg.className = "news-pager-seg";
-        for (let p = 1; p <= totalPages; p++) {{
-          const b = document.createElement("button");
-          b.type = "button";
-          b.className = "news-pg-btn" + (!showAll && p === curPage ? " active" : "");
-          b.textContent = String(p);
-          b.addEventListener("click", function() {{ showAll = false; curPage = p; renderNewsPage(); }});
-          seg.appendChild(b);
-        }}
-        newsPager.appendChild(seg);
-        const more = document.createElement("button");
-        more.type = "button";
-        more.className = "news-more-btn";
-        more.innerHTML = showAll
-          ? 'Show Less <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 15l6-6 6 6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>'
-          : 'Show More <svg width="12" height="12" viewBox="0 0 24 24" fill="none"><path d="M6 9l6 6 6-6" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"/></svg>';
-        more.addEventListener("click", function() {{ showAll = !showAll; curPage = 1; renderNewsPage(); }});
-        newsPager.appendChild(more);
-      }}
-    }}
-    renderNewsPage();
-  }}
+  // News pagination is initialized inside initMediaInsights() for zero-reload updates
   // Revamped Extensions Manager: search, rail tabs, CWS drawer & Details modal
   const extSearch = document.getElementById("vane-ext-search");
   if (extSearch) {{
@@ -3622,6 +3991,325 @@ fn favicon_or_emblem_html(title: &str, url: &str) -> String {
     } else {
         site_emblem_svg(title, url)
     }
+}
+
+/// Builds only the Start Page Media Insights section so category, region,
+/// mode, and refresh actions can patch the DOM in place without reloading.
+pub fn build_media_insights_html(data: &InternalPageData) -> String {
+    if data.is_private || data.news_feed_mode_id == "off" {
+        return String::new();
+    }
+    let mode_off = if data.news_feed_mode_id == "off" { "active" } else { "" };
+    let mode_part = if data.news_feed_mode_id == "partial" { "active" } else { "" };
+    let mode_full = if data.news_feed_mode_id == "full" { "active" } else { "" };
+    let mode_seg = format!(
+        r#"<div class="sf-seg" role="group" aria-label="Media Insights display"><button type="button" class="{mode_off}" data-cmd="news_mode:off" title="Hide Media Insights" aria-label="Hide Media Insights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button><button type="button" class="{mode_part}" data-cmd="news_mode:partial" title="Compact list view" aria-label="Compact list view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg></button><button type="button" class="{mode_full}" data-cmd="news_mode:full" title="Full magazine view" aria-label="Full magazine view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button></div>"#
+    );
+
+    let reg_opts: String = crate::news::NEWS_REGIONS
+        .iter()
+        .map(|(code, label)| {
+            let is_sel = data.news_region.eq_ignore_ascii_case(code);
+            let sel_cls = if is_sel { " active" } else { "" };
+            let check_svg = if is_sel {
+                r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>"#
+            } else {
+                ""
+            };
+            format!(
+                r#"<button type="button" class="news-region-opt{sel_cls}" role="option" aria-selected="{is_sel}" data-region="{code}"><span>{label}</span>{check_svg}</button>"#
+            )
+        })
+        .collect();
+    let region_label = crate::news::NEWS_REGIONS
+        .iter()
+        .find(|(code, _)| data.news_region.eq_ignore_ascii_case(code))
+        .map(|(_, label)| *label)
+        .unwrap_or("Global");
+    let region_label_escaped = html_escape(region_label);
+    let story_count = data.news_items.len();
+    let refresh_btn = r#"<button type="button" class="news-ctrl-btn" data-cmd="news_refresh" title="Refresh stories" aria-label="Refresh stories"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg></button>"#;
+    let region_select = format!(
+        r#"<div id="vane-news-region" class="news-region-wrap"><button type="button" id="vane-news-region-btn" class="news-region-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="News region"><span class="news-region-lbl">{region_label_escaped}</span><svg class="news-region-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div id="vane-news-region-menu" class="news-region-menu" role="listbox" aria-label="News region">{reg_opts}</div></div>"#
+    );
+
+    let ext_icon = r#"<span class="mg-ext" aria-hidden="true"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round"><path d="M7 17L17 7M10 7h7v7"/></svg></span>"#;
+    let cta_icon = r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg>"#;
+
+    let render_cover = |it: &(String, String, String, String, String, String)| -> String {
+        let (title, url, source, category, published, image_url) = it;
+        let dt = if published.is_empty() {
+            html_escape(source)
+        } else {
+            format!("{} · {}", html_escape(source), html_escape(published))
+        };
+        let img = if !image_url.trim().is_empty() {
+            format!(
+                r#"<img src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
+                html_escape(image_url)
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<button type="button" class="mg-cover" data-nav="{}">{img}<div class="mg-scrim"><div class="mg-top-row"><span class="mg-badge">{}</span>{ext_icon}</div><div class="mg-bottom"><p class="mg-title">{}</p><div class="mg-foot"><span class="mg-meta">{dt}</span><span class="mg-read-pill">Read story{cta_icon}</span></div></div></div></button>"#,
+            html_escape(url),
+            html_escape(category),
+            html_escape(title),
+        )
+    };
+
+    let render_spot = |it: &(String, String, String, String, String, String)| -> String {
+        let (title, url, source, category, published, image_url) = it;
+        let dt = if published.is_empty() {
+            html_escape(source)
+        } else {
+            format!("{} · {}", html_escape(source), html_escape(published))
+        };
+        let img = if !image_url.trim().is_empty() {
+            format!(
+                r#"<img src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
+                html_escape(image_url)
+            )
+        } else {
+            String::new()
+        };
+        format!(
+            r#"<button type="button" class="mg-spot" data-nav="{}">{img}<div class="mg-spot-scrim"><div class="mg-top-row"><span class="mg-badge">{}</span>{ext_icon}</div><div class="mg-bottom"><p class="mg-spot-title">{}</p><span class="mg-meta">{dt}</span></div></div></button>"#,
+            html_escape(url),
+            html_escape(category),
+            html_escape(title),
+        )
+    };
+
+    let render_brief = |heading: &str, sub: &str, items: &[(String, String, String, String, String, String)]| -> String {
+        let mut rows = String::new();
+        for (title, url, source, category, published, image_url) in items {
+            let dt = if published.is_empty() {
+                format!("{} · {}", html_escape(source), html_escape(category))
+            } else {
+                format!("{} · {}", html_escape(source), html_escape(published))
+            };
+            let thumb = if !image_url.trim().is_empty() {
+                format!(
+                    r#"<div class="mg-brief-thumb"><img src="{}" alt="" loading="lazy" onerror="this.parentElement.style.display='none';"></div>"#,
+                    html_escape(image_url)
+                )
+            } else {
+                String::new()
+            };
+            rows.push_str(&format!(
+                r#"<button type="button" class="mg-brief-row" data-nav="{}">{thumb}<span class="mg-brief-meta"><span class="mg-brief-title">{}</span><span class="mg-brief-src">{dt}</span></span></button>"#,
+                html_escape(url),
+                html_escape(title),
+            ));
+        }
+        format!(
+            r#"<div class="mg-brief-card"><div class="mg-brief-head"><span class="mg-brief-label">{heading}</span><span class="mg-brief-sub">{sub}</span></div><div class="mg-brief-list">{rows}</div></div>"#
+        )
+    };
+
+    let body_cards = if data.news_items.is_empty() {
+        r#"<div class="recent-list" style="margin-top:14px;"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Fetching curated stories for your region &amp; category with zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
+    } else if data.news_feed_mode_id == "partial" {
+        let mut rows = String::from(r#"<div class="recent-list" style="margin-top:14px;">"#);
+        for (title, url, source, category, published, image_url) in data.news_items.iter().take(4) {
+            let meta = if published.is_empty() {
+                format!("{source} · {category}")
+            } else {
+                format!("{source} · {published}")
+            };
+            let thumb = if !image_url.trim().is_empty() {
+                format!(
+                    r#"<img class="news-thumb" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
+                    html_escape(image_url)
+                )
+            } else {
+                format!(r#"<span class="news-cat">{}</span>"#, html_escape(category))
+            };
+            rows.push_str(&format!(
+                r#"<button type="button" class="recent-row" data-nav="{}">{thumb}<span class="recent-card-meta"><span class="recent-card-title">{}</span><span class="recent-card-host">{}</span></span></button>"#,
+                html_escape(url),
+                html_escape(title),
+                html_escape(&meta),
+            ));
+        }
+        rows.push_str("</div>");
+        rows
+    } else {
+        fn news_category_svg(cid: &str) -> &'static str {
+            match cid {
+                "all" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.2H22l-6 4.4 2.3 7.2L12 16.4 5.7 20.8 8 13.6 2 9.2h7.6z"/></svg>"#,
+                "world" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>"#,
+                "tech" | "technology" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg>"#,
+                "business" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>"#,
+                "sports" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M4.6 8.5c4.5 2 10.3 2 14.8 0M4.6 15.5c4.5-2 10.3-2 14.8 0"/></svg>"#,
+                "entertainment" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><polygon points="10,9 16,12 10,15" fill="currentColor" stroke="none"/></svg>"#,
+                "science" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/></svg>"#,
+                _ => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/></svg>"#,
+            }
+        }
+        let mut cat_bar = String::from(r#"<div class="news-cat-strip" role="tablist" aria-label="News categories">"#);
+        for (cid, clabel) in crate::news::NEWS_CATEGORIES {
+            let active_cls = if data.news_category.eq_ignore_ascii_case(cid) {
+                "seg-btn active"
+            } else {
+                "seg-btn"
+            };
+            cat_bar.push_str(&format!(
+                r#"<button type="button" class="{active_cls}" data-news-cat="{cid}">{}<span>{clabel}</span></button>"#,
+                news_category_svg(cid)
+            ));
+        }
+        cat_bar.push_str("</div>");
+
+        // Top Band: Split 50/50 Twin Cinematic Hero Covers (Left Carousel + Right Full-Bleed Cover)
+        let hero_count = data.news_items.len().min(4);
+        let mut slides_html = String::new();
+        let mut dots_html = String::new();
+        for (i, (title, url, source, category, published, image_url)) in
+            data.news_items.iter().take(hero_count).enumerate()
+        {
+            let act = if i == 0 { " active" } else { "" };
+            let meta = if published.is_empty() {
+                html_escape(source)
+            } else {
+                format!("{} · {}", html_escape(source), html_escape(published))
+            };
+            let img = if !image_url.trim().is_empty() {
+                format!(
+                    r#"<img src="{}" alt="" onerror="this.style.display='none';">"#,
+                    html_escape(image_url)
+                )
+            } else {
+                String::new()
+            };
+            slides_html.push_str(&format!(
+                r#"<button type="button" class="mg-slide{act}" data-nav="{}">{img}<div class="mg-slide-scrim"><span class="mg-badge" style="align-self:flex-start;">{}</span><p class="mg-slide-title">{}</p><span class="mg-meta">{meta}</span></div></button>"#,
+                html_escape(url),
+                html_escape(category),
+                html_escape(title)
+            ));
+            dots_html.push_str(&format!(
+                r#"<button type="button" class="mg-dot{act}" aria-label="Story {}"></button>"#,
+                i + 1
+            ));
+        }
+        let carousel_html = format!(
+            r#"<div id="vane-news-carousel" class="mg-carousel" tabindex="0" aria-label="Featured stories">{slides_html}<span class="mg-count">1 / {hero_count}</span><button type="button" class="mg-arrow prev" aria-label="Previous story"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M15 18l-6-6 6-6"/></svg></button><button type="button" class="mg-arrow next" aria-label="Next story"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M9 18l6-6-6-6"/></svg></button><div class="mg-dots">{dots_html}</div><div class="mg-prog" aria-hidden="true"><div class="mg-prog-fill"></div></div></div>"#
+        );
+
+        let top_right = if let Some(second_hero) = data.news_items.get(hero_count) {
+            render_cover(second_hero)
+        } else {
+            String::new()
+        };
+        let top_band = if top_right.is_empty() {
+            format!(r#"<div class="mg-top" style="grid-template-columns:1fr;">{carousel_html}</div>"#)
+        } else {
+            format!(r#"<div class="mg-top">{carousel_html}{top_right}</div>"#)
+        };
+
+        // Rotating Magazine Glass Mosaic Bands
+        // Band 0 (Left): 7fr Wide Full-Bleed Cover + 5fr Frosted Quick Briefing (5 items)
+        // Band 1 (Center): 4fr Frosted Digest + 4fr Tall Cover + 4fr Dual Spotlights (6 items)
+        // Band 2 (Right): 5fr Dual Spotlights + 7fr Wide Full-Bleed Cover (3+ items) or 5fr Briefing + 7fr Cover (5 items)
+        let mut cursor = hero_count + if top_right.is_empty() { 0 } else { 1 };
+        let total = data.news_items.len();
+        let mut bands_html = String::new();
+        let mut band_idx = 0usize;
+        while cursor < total && band_idx < 6 {
+            let rem = total - cursor;
+            match band_idx % 3 {
+                0 if rem >= 5 => {
+                    let slice = &data.news_items[cursor..cursor + 5];
+                    let left = render_cover(&slice[0]);
+                    let right = render_brief("Quick Briefing", "Live digest", &slice[1..5]);
+                    bands_html.push_str(&format!(
+                        r#"<div class="mg-band mosaic-left">{left}{right}</div>"#
+                    ));
+                    cursor += 5;
+                }
+                1 if rem >= 6 => {
+                    let slice = &data.news_items[cursor..cursor + 6];
+                    let left = render_brief("Top Reads", "Curated mix", &slice[0..3]);
+                    let center = render_cover(&slice[3]);
+                    let right = format!(
+                        r#"<div class="mg-spot-stack">{}{}</div>"#,
+                        render_spot(&slice[4]),
+                        render_spot(&slice[5])
+                    );
+                    bands_html.push_str(&format!(
+                        r#"<div class="mg-band mosaic-center">{left}{center}{right}</div>"#
+                    ));
+                    cursor += 6;
+                }
+                2 if rem >= 5 => {
+                    let slice = &data.news_items[cursor..cursor + 5];
+                    let left = render_brief("More Stories", "Latest updates", &slice[0..4]);
+                    let right = render_cover(&slice[4]);
+                    bands_html.push_str(&format!(
+                        r#"<div class="mg-band mosaic-right">{left}{right}</div>"#
+                    ));
+                    cursor += 5;
+                }
+                _ if rem >= 3 => {
+                    let slice = &data.news_items[cursor..cursor + 3];
+                    let spots = format!(
+                        r#"<div class="mg-spot-stack">{}{}</div>"#,
+                        render_spot(&slice[0]),
+                        render_spot(&slice[1])
+                    );
+                    let feat = render_cover(&slice[2]);
+                    if band_idx % 2 == 0 {
+                        bands_html.push_str(&format!(
+                            r#"<div class="mg-band mosaic-left">{feat}{spots}</div>"#
+                        ));
+                    } else {
+                        bands_html.push_str(&format!(
+                            r#"<div class="mg-band mosaic-right">{spots}{feat}</div>"#
+                        ));
+                    }
+                    cursor += 3;
+                }
+                _ => {
+                    let slice = &data.news_items[cursor..total];
+                    let spots: String = slice.iter().map(render_spot).collect();
+                    bands_html.push_str(&format!(
+                        r#"<div class="mg-band mosaic-tail">{spots}</div>"#
+                    ));
+                    cursor = total;
+                }
+            }
+            band_idx += 1;
+        }
+
+        format!(
+            r#"{cat_bar}{top_band}<div id="vane-news-grid" class="mg-bands">{bands_html}</div><div id="vane-news-pager" class="news-pager"></div>"#
+        )
+    };
+
+    let meta_txt = if story_count == 0 {
+        region_label.to_string()
+    } else {
+        format!("{} &middot; {} stories", html_escape(region_label), story_count)
+    };
+    format!(
+        r#"<section class="safari-section" aria-label="Media Insights">
+      <div class="news-head-row">
+        <div class="news-head-left">
+          <h2 class="safari-section-title news-heading">Media Insights</h2>
+          <span class="news-sub-meta">{meta_txt}</span>
+        </div>
+        <div class="news-head-controls">
+          {region_select}
+          {refresh_btn}
+          {mode_seg}
+        </div>
+      </div>
+      <div class="mi-body">{body_cards}</div>
+    </section>"#
+    )
 }
 
 fn build_newtab(data: &InternalPageData) -> (String, String) {
@@ -3813,209 +4501,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     };
 
 
-    let mut insights_html = String::new();
-    if !data.is_private && data.news_feed_mode_id != "off" {
-        let mode_off = if data.news_feed_mode_id == "off" { "active" } else { "" };
-        let mode_part = if data.news_feed_mode_id == "partial" { "active" } else { "" };
-        let mode_full = if data.news_feed_mode_id == "full" { "active" } else { "" };
-        let mode_seg = format!(
-            r#"<div class="sf-seg" role="group" aria-label="Media Insights display"><button type="button" class="{mode_off}" data-cmd="news_mode:off" title="Hide Media Insights" aria-label="Hide Media Insights"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M17.94 17.94A10.07 10.07 0 0 1 12 20c-7 0-11-8-11-8a18.45 18.45 0 0 1 5.06-5.94"/><path d="M9.9 4.24A9.12 9.12 0 0 1 12 4c7 0 11 8 11 8a18.5 18.5 0 0 1-2.16 3.19"/><line x1="1" y1="1" x2="23" y2="23"/></svg></button><button type="button" class="{mode_part}" data-cmd="news_mode:partial" title="Compact list view" aria-label="Compact list view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="8" y1="6" x2="21" y2="6"/><line x1="8" y1="12" x2="21" y2="12"/><line x1="8" y1="18" x2="21" y2="18"/><circle cx="4" cy="6" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="12" r="1" fill="currentColor" stroke="none"/><circle cx="4" cy="18" r="1" fill="currentColor" stroke="none"/></svg></button><button type="button" class="{mode_full}" data-cmd="news_mode:full" title="Full magazine view" aria-label="Full magazine view"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="3" y="3" width="7" height="7" rx="1.5"/><rect x="14" y="3" width="7" height="7" rx="1.5"/><rect x="3" y="14" width="7" height="7" rx="1.5"/><rect x="14" y="14" width="7" height="7" rx="1.5"/></svg></button></div>"#
-        );
-
-        let reg_opts: String = crate::news::NEWS_REGIONS
-            .iter()
-            .map(|(code, label)| {
-                let is_sel = data.news_region.eq_ignore_ascii_case(code);
-                let sel_cls = if is_sel { " active" } else { "" };
-                let check_svg = if is_sel {
-                    r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="20 6 9 17 4 12"/></svg>"#
-                } else {
-                    ""
-                };
-                format!(
-                    r#"<button type="button" class="news-region-opt{sel_cls}" role="option" aria-selected="{is_sel}" data-region="{code}"><span>{label}</span>{check_svg}</button>"#
-                )
-            })
-            .collect();
-        let region_label = crate::news::NEWS_REGIONS
-            .iter()
-            .find(|(code, _)| data.news_region.eq_ignore_ascii_case(code))
-            .map(|(_, label)| *label)
-            .unwrap_or("Global");
-        let region_label_escaped = html_escape(region_label);
-        let story_count = data.news_items.len();
-        let refresh_btn = r#"<button type="button" class="news-ctrl-btn" data-cmd="news_refresh" title="Refresh stories" aria-label="Refresh stories"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 12a9 9 0 1 1-2.6-6.4L21 8"/><path d="M21 3v5h-5"/></svg></button>"#;
-        let region_select = format!(
-            r#"<div id="vane-news-region" class="news-region-wrap"><button type="button" id="vane-news-region-btn" class="news-region-btn" aria-haspopup="listbox" aria-expanded="false" aria-label="News region"><span class="news-region-lbl">{region_label_escaped}</span><svg class="news-region-chev" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M6 9l6 6 6-6"/></svg></button><div id="vane-news-region-menu" class="news-region-menu" role="listbox" aria-label="News region">{reg_opts}</div></div>"#
-        );
-
-        let body_cards = if data.news_items.is_empty() {
-            r#"<div class="recent-list"><div class="recent-row" style="cursor:default;"><span class="recent-card-meta"><span class="recent-card-title" style="font-weight:500;color:var(--nt-muted);">Fetching curated stories for your region &amp; category with zero tracking.</span></span><button type="button" class="glass-pill" data-cmd="news_refresh">Refresh</button></div></div>"#.to_string()
-        } else if data.news_feed_mode_id == "partial" {
-            let mut rows = String::from(r#"<div class="recent-list" style="margin-top:14px;">"#);
-            for (title, url, source, category, published, image_url) in data.news_items.iter().take(4) {
-                let meta = if published.is_empty() {
-                    format!("{source} · {category}")
-                } else {
-                    format!("{source} · {published}")
-                };
-                let thumb = if !image_url.trim().is_empty() {
-                    format!(
-                        r#"<img class="news-thumb" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
-                        html_escape(image_url)
-                    )
-                } else {
-                    format!(r#"<span class="news-cat">{}</span>"#, html_escape(category))
-                };
-                rows.push_str(&format!(
-                    r#"<button type="button" class="recent-row" data-nav="{}">{thumb}<span class="recent-card-meta"><span class="recent-card-title">{}</span><span class="recent-card-host">{}</span></span></button>"#,
-                    html_escape(url),
-                    html_escape(title),
-                    html_escape(&meta),
-                ));
-            }
-            rows.push_str("</div>");
-            rows
-        } else {
-            fn news_category_svg(cid: &str) -> &'static str {
-                match cid {
-                    "all" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M12 2l2.4 7.2H22l-6 4.4 2.3 7.2L12 16.4 5.7 20.8 8 13.6 2 9.2h7.6z"/></svg>"#,
-                    "world" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M3 12h18M12 3a14 14 0 0 1 0 18M12 3a14 14 0 0 0 0 18"/></svg>"#,
-                    "technology" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="7" y="7" width="10" height="10" rx="2"/><path d="M9 1v3M15 1v3M9 20v3M15 20v3M20 9h3M20 15h3M1 9h3M1 15h3"/></svg>"#,
-                    "business" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M3 17l6-6 4 4 8-8"/><path d="M15 7h6v6"/></svg>"#,
-                    "sports" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="9"/><path d="M4.6 8.5c4.5 2 10.3 2 14.8 0M4.6 15.5c4.5-2 10.3-2 14.8 0"/></svg>"#,
-                    "entertainment" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><rect x="3" y="5" width="18" height="14" rx="2.5"/><polygon points="10,9 16,12 10,15" fill="currentColor" stroke="none"/></svg>"#,
-                    "science" => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="M9 3h6M10 3v6l-5 9a2 2 0 0 0 1.8 3h10.4a2 2 0 0 0 1.8-3l-5-9V3"/></svg>"#,
-                    _ => r#"<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round"><circle cx="12" cy="12" r="8"/></svg>"#,
-                }
-            }
-            let mut cat_bar = String::from(r#"<div class="news-cat-strip" role="tablist" aria-label="News categories">"#);
-            for (cid, clabel) in crate::news::NEWS_CATEGORIES {
-                let active_cls = if data.news_category.eq_ignore_ascii_case(cid) {
-                    "seg-btn active"
-                } else {
-                    "seg-btn"
-                };
-                cat_bar.push_str(&format!(
-                    r#"<button type="button" class="{active_cls}" data-news-cat="{cid}">{}<span>{clabel}</span></button>"#,
-                    news_category_svg(cid)
-                ));
-            }
-            cat_bar.push_str("</div>");
-
-            // Featured interactive photo carousel (top 5 stories)
-            let hero_count = data.news_items.len().min(5);
-            let mut slides_html = String::new();
-            let mut dots_html = String::new();
-            for (i, (title, url, source, category, published, image_url)) in
-                data.news_items.iter().take(hero_count).enumerate()
-            {
-                let act = if i == 0 { " active" } else { "" };
-                let meta = if published.is_empty() {
-                    html_escape(source)
-                } else {
-                    format!("{} · {}", html_escape(source), html_escape(published))
-                };
-                let img = if !image_url.trim().is_empty() {
-                    format!(
-                        r#"<img src="{}" alt="" onerror="this.style.display='none';">"#,
-                        html_escape(image_url)
-                    )
-                } else {
-                    String::new()
-                };
-                slides_html.push_str(&format!(
-                    r#"<button type="button" class="nc-slide{act}" data-nav="{}">{img}<div class="nc-scrim"><span class="nc-badge">{}</span><p class="nc-title">{}</p><span class="nc-meta">{meta}</span></div></button>"#,
-                    html_escape(url),
-                    html_escape(category),
-                    html_escape(title)
-                ));
-                dots_html.push_str(&format!(
-                    r#"<button type="button" class="nc-dot{act}" aria-label="Story {}"></button>"#,
-                    i + 1
-                ));
-            }
-            let carousel_html = format!(
-                r#"<div id="vane-news-carousel" class="news-carousel">{slides_html}<button type="button" class="nc-arrow prev" aria-label="Previous story">&#8249;</button><button type="button" class="nc-arrow next" aria-label="Next story">&#8250;</button><div class="nc-dots">{dots_html}</div></div>"#
-            );
-
-            // Side highlight stack (2 horizontal photo cards matched to carousel height)
-            let mut side_html = String::from(r#"<div class="news-side-stack">"#);
-            for (title, url, source, category, published, image_url) in
-                data.news_items.iter().skip(hero_count).take(2)
-            {
-                let dt = if published.is_empty() {
-                    html_escape(source)
-                } else {
-                    format!("{} · {}", html_escape(source), html_escape(published))
-                };
-                let hero = if !image_url.trim().is_empty() {
-                    format!(
-                        r#"<img class="news-side-thumb" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
-                        html_escape(image_url)
-                    )
-                } else {
-                    String::new()
-                };
-                side_html.push_str(&format!(
-                    r#"<button type="button" class="news-side-card" data-nav="{}">{hero}<div class="news-side-body"><p class="news-title">{}</p><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></div></button>"#,
-                    html_escape(url),
-                    html_escape(title),
-                    html_escape(category),
-                ));
-            }
-            side_html.push_str("</div>");
-
-            let mut grid = format!(r#"{cat_bar}<div class="news-mag-top">{carousel_html}{side_html}</div><div id="vane-news-grid" class="news-grid">"#);
-            for (title, url, source, category, published, image_url) in
-                data.news_items.iter().skip(hero_count + 2).take(32)
-            {
-                let dt = if published.is_empty() {
-                    html_escape(source)
-                } else {
-                    format!("{} · {}", html_escape(source), html_escape(published))
-                };
-                let hero = if !image_url.trim().is_empty() {
-                    format!(
-                        r#"<img class="news-hero" src="{}" alt="" loading="lazy" onerror="this.style.display='none';">"#,
-                        html_escape(image_url)
-                    )
-                } else {
-                    String::new()
-                };
-                grid.push_str(&format!(
-                    r#"<button type="button" class="news-card" data-nav="{}"><div>{hero}<p class="news-title">{}</p></div><div class="news-meta"><span class="news-cat">{}</span><span>{dt}</span></div></button>"#,
-                    html_escape(url),
-                    html_escape(title),
-                    html_escape(category),
-                ));
-            }
-            grid.push_str(r#"</div><div id="vane-news-pager" class="news-pager"></div>"#);
-            grid
-        };
-
-        let meta_txt = if story_count == 0 {
-            region_label.to_string()
-        } else {
-            format!("{} &middot; {} stories", html_escape(region_label), story_count)
-        };
-        insights_html = format!(
-            r#"<section class="safari-section" aria-label="Media Insights">
-      <div class="news-head-row">
-        <div class="news-head-left">
-          <h2 class="safari-section-title news-heading">Media Insights</h2>
-          <span class="news-sub-meta">{meta_txt}</span>
-        </div>
-        <div class="news-head-controls">
-          {region_select}
-          {refresh_btn}
-          {mode_seg}
-        </div>
-      </div>
-      {body_cards}
-    </section>"#
-        );
-    }
+    let insights_html = build_media_insights_html(data);
 
     let mut recent_html = String::new();
     if !data.is_private && data.show_newtab_recent && !data.history.is_empty() {
@@ -4154,7 +4640,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     {privacy_html}
   </div>
   <div class="newtab-wide">
-    {insights_html}
+    <div id="vane-media-insights-host">{insights_html}</div>
   </div>
   <div class="newtab-inner" style="padding-top:0;">
     {recent_html}

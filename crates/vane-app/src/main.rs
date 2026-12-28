@@ -3088,6 +3088,50 @@ impl VaneApp {
         }
     }
 
+    fn set_open_newtab_news_loading(&self, loading: bool) {
+        let mut visible_ids = vec![self.state.active_tab_id];
+        if self.state.split_view.enabled {
+            if let Some(sec) = self.state.split_view.secondary_tab_id {
+                visible_ids.push(sec);
+            }
+        }
+        for t in &self.state.tabs {
+            if !t.is_private
+                && t.url.eq_ignore_ascii_case("vane://newtab")
+                && visible_ids.contains(&t.id)
+                && self.engine.has_tab(t.id)
+            {
+                self.engine.set_newtab_news_loading(t.id, loading);
+            }
+        }
+    }
+
+    fn patch_open_newtab_news(&mut self) {
+        let mut visible_ids = vec![self.state.active_tab_id];
+        if self.state.split_view.enabled {
+            if let Some(sec) = self.state.split_view.secondary_tab_id {
+                visible_ids.push(sec);
+            }
+        }
+        let mut patch_now: Vec<u64> = Vec::new();
+        for t in &self.state.tabs {
+            if !t.is_private && t.url.eq_ignore_ascii_case("vane://newtab") && self.engine.has_tab(t.id) {
+                if visible_ids.contains(&t.id) {
+                    patch_now.push(t.id);
+                    self.dirty_internal_tabs.remove(&t.id);
+                } else {
+                    self.dirty_internal_tabs.insert(t.id);
+                }
+            }
+        }
+        if !patch_now.is_empty() {
+            let data = self.build_internal_data_for(false);
+            for id in patch_now {
+                self.engine.patch_newtab_news(id, &data);
+            }
+        }
+    }
+
     fn sync_omnibox_to_focused(&mut self) {
         let id = self.focused_tab_id();
         if let Some(idx) = self.tab_index(id) {
@@ -3994,26 +4038,28 @@ impl VaneApp {
             if let Some(mode) = NewsFeedMode::from_id(mode_id) {
                 self.state.news_feed_mode = mode;
                 if mode != NewsFeedMode::Off && self.news_items.is_empty() {
-                    self.news_fetcher.request_refresh();
+                    self.news_fetcher
+                        .request_refresh_for(&self.state.news_region, &self.state.news_category);
                 }
-                self.refresh_open_internal_tabs();
+                self.patch_open_newtab_news();
                 self.persist();
             }
         } else if cmd == "news_refresh" {
             self.news_fetcher
                 .request_refresh_for(&self.state.news_region, &self.state.news_category);
+            self.set_open_newtab_news_loading(true);
             self.set_notice("Refreshing Media Insights...", false);
         } else if let Some(reg) = cmd.strip_prefix("news_region:") {
             self.state.news_region = reg.trim().to_ascii_lowercase();
             self.news_fetcher
                 .request_refresh_for(&self.state.news_region, &self.state.news_category);
-            self.refresh_open_internal_tabs();
+            self.set_open_newtab_news_loading(true);
             self.persist();
         } else if let Some(cat) = cmd.strip_prefix("news_category:") {
             self.state.news_category = cat.trim().to_ascii_lowercase();
             self.news_fetcher
                 .request_refresh_for(&self.state.news_region, &self.state.news_category);
-            self.refresh_open_internal_tabs();
+            self.set_open_newtab_news_loading(true);
             self.persist();
         } else if let Some(mode) = cmd.strip_prefix("newtab_card_style:") {
             let clean = match mode.trim().to_ascii_lowercase().as_str() {
@@ -5796,7 +5842,9 @@ impl eframe::App for VaneApp {
         if let Some(items) = self.news_fetcher.poll() {
             if !items.is_empty() {
                 self.news_items = items;
-                self.refresh_open_internal_tabs();
+                self.patch_open_newtab_news();
+            } else {
+                self.set_open_newtab_news_loading(false);
             }
         }
         // Daily wallpaper auto-refresh check (fetches new Bing photos when date changes)
@@ -16734,7 +16782,7 @@ impl VaneApp {
                                         ui.painter().text(
                                             pill.center(),
                                             egui::Align2::CENTER_CENTER,
-                                            "Version 1.6.38 · Made by koiwaumare",
+                                            "Version 1.6.39 · Made by koiwaumare",
                                             egui::FontId::proportional(ts.caption),
                                             p.accent,
                                         );
@@ -16783,7 +16831,7 @@ impl VaneApp {
                                 card(ui, &mut |ui| {
                                     card_header(ui, "Built-In Vane Suite", None);
                                     for (idx_s, (name, desc)) in [
-                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.38 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
+                                        ("vEngine Runtime", format!("VaneOS · vEngine 1.6.39 · {} · VaneSDK v0.5.0", if self.state.engine_backend == VEngineBackend::ChromiumCef { "Experimental CEF 158 OSR" } else { "Stable WebView2" })),
                                         ("Vane Acoustics", "10-band EQ, 400% boost, Spatial Audio width & room ambience".to_string()),
                                         ("Vane Notes", "Apple Notes-style 3-pane rich note taker with checklists, folders & auto-save".to_string()),
                                         ("Vane PDF Studio", "Read, annotate, sign, redact & export multi-page PDF documents".to_string()),

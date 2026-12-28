@@ -65,7 +65,9 @@ pub use cws::{
 };
 pub use favicon::{FaviconImage, FaviconLoader};
 pub use fx::FxRatesFetcher;
-pub use internal_pages::{build_internal_page_html, ExtensionCardData, InternalPageData};
+pub use internal_pages::{
+    build_internal_page_html, build_media_insights_html, ExtensionCardData, InternalPageData,
+};
 pub use vengine::{
     build_vengine_report, vengine_schematic_svg, VEngineArchitectureReport, VEngineSubsystem,
 };
@@ -4343,6 +4345,23 @@ impl VaneEngine {
                 "if(window.__vaneExtractPageContext)window.__vaneExtractPageContext();",
             );
         }
+    }
+
+    pub fn set_newtab_news_loading(&self, tab_id: u64, loading: bool) {
+        let flag = if loading { "true" } else { "false" };
+        self.eval_js(
+            tab_id,
+            &format!("if(window.__vaneNewsLoading){{window.__vaneNewsLoading({flag});}}"),
+        );
+    }
+
+    pub fn patch_newtab_news(&self, tab_id: u64, internal_data: &InternalPageData) {
+        let html = build_media_insights_html(internal_data);
+        let json = serde_json::to_string(&html).unwrap_or_else(|_| "\"\"".to_string());
+        self.eval_js(
+            tab_id,
+            &format!("if(window.__vanePatchNews){{window.__vanePatchNews({json});}}"),
+        );
     }
 
     pub fn eval_js(&self, tab_id: u64, script: &str) {
