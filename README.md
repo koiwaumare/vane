@@ -2,6 +2,12 @@
 
 Lightweight Windows desktop web browser built in Rust on the **VaneOS → vEngine → vModulo** modular architecture.
 
+## Highlights (v1.6.40)
+
+- **System Settings Revamp (macOS Sequoia + Frosted Glass Hybrid):** Moved the Settings search bar inside the top of a full-height frosted left sidebar, added uppercase group headers (`CORE`, `SECURITY`, `WORKSPACE`, `SYSTEM`) over Vane SDK module names, added a sticky right-pane Section Title header (`Open in Tab` + `Close` aligned right), gave scrollable cards proper right-gutter clearance so the scrollbar never touches borders, and added crisp top specular highlights on layered cards.
+- **Switchable Sidebar Icon Style:** Added a persisted `settings_icon_style` preference with a compact **Icons: Soft | Vibrant** footer toggle in the Settings sidebar so you can flip between soft-tinted and vibrant solid squircle icons live.
+- **Refined Vane SDK / About Tab:** Rebuilt the About card into a compact horizontal identity hero (`56×56` logo, version badge, tagline, right-aligned GitHub/Inspector/DevTools buttons) above stacked 2-line **Built-In Vane Suite** rows with soft vector icon badges and right-aligned status pills.
+
 ## Highlights (v1.6.39)
 
 - **Magazine Glass Mosaic News Feed (Concept B):** Rebuilt Start Page **Media Insights** with split `50/50` twin cinematic hero covers (left interactive carousel with animated `7s` progress bar + right full-bleed cover), full-bleed dark-scrim photography on almost every card, frosted glass **Quick Briefing** / **Top Reads** / **More Stories** digest panels, rotating section layouts (`Left`, `Center`, `Right`), expressive `scale(1.065)` photo zoom, card lift, diagonal arrow glide, and rising `"Read story"` hover reveal.

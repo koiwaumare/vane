@@ -65,6 +65,10 @@ fn default_newtab_card_style() -> String {
     "glass".to_string()
 }
 
+fn default_settings_icon_style() -> String {
+    "soft".to_string()
+}
+
 fn default_nt_search_opacity() -> u8 {
     94
 }
@@ -1426,6 +1430,8 @@ pub struct AppStateSnapshot {
     pub ext_blocked_sites: std::collections::BTreeMap<String, Vec<String>>,
     #[serde(default = "default_newtab_card_style")]
     pub newtab_card_style: String,
+    #[serde(default = "default_settings_icon_style")]
+    pub settings_icon_style: String,
     #[serde(default = "default_nt_search_opacity")]
     pub nt_search_opacity: u8,
     #[serde(default = "default_nt_search_blur")]
@@ -1633,6 +1639,7 @@ impl Default for AppStateSnapshot {
             shield_cosmetic_rules: std::collections::BTreeMap::new(),
             ext_blocked_sites: std::collections::BTreeMap::new(),
             newtab_card_style: default_newtab_card_style(),
+            settings_icon_style: default_settings_icon_style(),
             nt_search_opacity: default_nt_search_opacity(),
             nt_search_blur: default_nt_search_blur(),
             nt_card_opacity: default_nt_card_opacity(),

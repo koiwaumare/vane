@@ -113,8 +113,8 @@ pub fn apple_segmented(
     picked
 }
 
-/// Clean macOS System Settings sidebar row with colorful rounded-square squircle
-/// vector icon badge and Vane accent active selection pill.
+/// Clean macOS System Settings sidebar row with switchable soft-tinted or vibrant
+/// rounded-square squircle vector icon badge and Vane accent active selection pill.
 pub fn apple_sidebar_row(
     ui: &mut Ui,
     ctx: &egui::Context,
@@ -122,10 +122,11 @@ pub fn apple_sidebar_row(
     label: &str,
     icon: crate::icons::SettingsIcon,
     active: bool,
+    soft_icons: bool,
     p: theme::Palette,
 ) -> Response {
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 32.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -139,19 +140,18 @@ pub fn apple_sidebar_row(
             lerp_color(Color32::TRANSPARENT, p.surface_hover, ht),
         );
     }
-    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 16.0, r.center().y), Vec2::splat(20.0));
-    ui.painter().rect_filled(
-        badge_r,
-        6.0,
-        if active {
-            Color32::from_rgba_unmultiplied(255, 255, 255, 52)
-        } else {
-            icon_bg
-        },
-    );
-    crate::icons::draw_settings_icon(ui.painter(), badge_r.center(), icon, Color32::WHITE);
+    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 15.0, r.center().y), Vec2::splat(20.0));
+    let (badge_fill, icon_fg) = if active {
+        (Color32::from_rgba_unmultiplied(255, 255, 255, 56), Color32::WHITE)
+    } else if soft_icons {
+        (icon_bg.gamma_multiply(0.15), icon_bg)
+    } else {
+        (icon_bg, Color32::WHITE)
+    };
+    ui.painter().rect_filled(badge_r, 6.0, badge_fill);
+    crate::icons::draw_settings_icon(ui.painter(), badge_r.center(), icon, icon_fg);
     ui.painter().text(
-        egui::pos2(r.min.x + 36.0, r.center().y),
+        egui::pos2(r.min.x + 34.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         label,
         egui::FontId::proportional(crate::velements::VTypeScale::default().label),

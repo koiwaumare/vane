@@ -2,6 +2,8 @@
 
 `crates/vane-sdk` + `crates/vane-engine::cef_osr` + `crates/vane-worker` power the **`VaneOS → vEngine → VaneSDK → vModulo`** stack.
 
+**`v1.6.40` (`VaneSDK v0.5.0`)** revamps the **System Settings** window into a **macOS Sequoia + Frosted Glass** hybrid with search anchored inside the full-height sidebar, uppercase `CORE` / `SECURITY` / `WORKSPACE` / `SYSTEM` group headers, a live **Soft | Vibrant** squircle icon toggle (`settings_icon_style`), a sticky right-pane Section Title header, right-gutter scrollbar clearance, specular card edges, and a horizontal **Vane Browser** identity hero paired with stacked 2-line **Built-In Vane Suite** rows with icon badges and status pills.
+
 **`v1.6.39` (`VaneSDK v0.5.0`)** redesigns Start Page **Media Insights** into **Magazine Glass Mosaic** (Concept B) with split `50/50` twin cinematic hero covers, full-bleed dark-scrim photography, frosted glass briefing panels, rotating big-picture positions (`Left`, `Center`, `Right`), expressive hover zoom (`scale(1.065)`), animated carousel progress bar, and rising `"Read story"` hover cues. Adds **zero-reload in-place DOM patching** (`build_media_insights_html`, `patch_newtab_news`, `set_newtab_news_loading`, `window.__vanePatchNews`) with subtle crossfade and spinning Refresh icon so switching categories, regions, display mode, or refreshing never reloads `vane://newtab`.
 
 **`v1.6.38` (`VaneSDK v0.5.0`)** replaces the native OS `<select>` popup in the Start Page **Media Insights** region selector (`#vane-news-region`) with a custom rounded frosted-glass popover menu (`14px` radius, `32px` option rows, active checkmark, rotating chevron, `prefers-reduced-motion` guard, and keyboard `Escape`/`ArrowUp`/`ArrowDown` navigation).
