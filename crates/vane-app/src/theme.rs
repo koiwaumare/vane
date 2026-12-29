@@ -1237,6 +1237,33 @@ pub fn palette_with_style(
     handle_hex: &str,
     style: WindowSurfaceStyle,
 ) -> Palette {
+    use std::sync::{Mutex, OnceLock};
+    #[derive(PartialEq, Eq)]
+    struct Key {
+        mode: ThemeMode,
+        accent: AccentTheme,
+        style: WindowSurfaceStyle,
+        custom_hex: String,
+        sidebar_hex: String,
+        tab_hex: String,
+        handle_hex: String,
+    }
+    static CACHE: OnceLock<Mutex<Option<(Key, Palette)>>> = OnceLock::new();
+    let cache = CACHE.get_or_init(|| Mutex::new(None));
+    if let Ok(guard) = cache.lock() {
+        if let Some((ref k, cached)) = *guard {
+            if k.mode == mode
+                && k.accent == accent
+                && k.style == style
+                && k.custom_hex == custom_hex
+                && k.sidebar_hex == sidebar_hex
+                && k.tab_hex == tab_hex
+                && k.handle_hex == handle_hex
+            {
+                return cached.clone();
+            }
+        }
+    }
     let mut p = palette_with_custom_parts(mode, accent, custom_hex, sidebar_hex, tab_hex, handle_hex);
     let dark = matches!(mode, ThemeMode::Ink);
     match style {
@@ -1281,6 +1308,20 @@ pub fn palette_with_style(
             }
         }
         WindowSurfaceStyle::Opaque | WindowSurfaceStyle::Transparent => {}
+    }
+    if let Ok(mut guard) = cache.lock() {
+        *guard = Some((
+            Key {
+                mode,
+                accent,
+                style,
+                custom_hex: custom_hex.to_string(),
+                sidebar_hex: sidebar_hex.to_string(),
+                tab_hex: tab_hex.to_string(),
+                handle_hex: handle_hex.to_string(),
+            },
+            p,
+        ));
     }
     p
 }

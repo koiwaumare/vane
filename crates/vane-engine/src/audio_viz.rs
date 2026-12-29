@@ -646,7 +646,7 @@ impl VaneAudioDspProcessor {
         if *cfg != self.last_cfg {
             self.recompute_filters(cfg);
         }
-        let boost = (cfg.boost_pct.clamp(25, 300) as f32) / 100.0;
+        let boost = (cfg.boost_pct.clamp(25, 400) as f32) / 100.0;
         let width = (cfg.spatial_width.clamp(0, 220) as f32) / 100.0;
         let ambience = (cfg.ambience.clamp(0, 100) as f32) / 100.0;
         let depth = (cfg.stage_depth.clamp(0, 100) as f32) / 100.0;

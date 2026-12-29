@@ -731,8 +731,7 @@ pub fn load_stage_3d_texture(ctx: &egui::Context) -> Option<egui::TextureHandle>
     Some(ctx.load_texture("vane_stage_3d_bg", img, egui::TextureOptions::LINEAR))
 }
 
-/// Boom 3D-style interactive 6-channel virtual surround room over the photorealistic
-/// studio backdrop. Supports:
+/// Interactive 6-channel virtual surround room over the studio backdrop. Supports:
 /// - Clicking any of the 6 speaker orbs (FL, FR, C/VOCAL, SUB, SL, SR) to toggle ON/OFF
 /// - Dragging C/VOCAL horizontally for L/R Balance & vertically for Stage Depth
 /// - Dragging FL/FR horizontally to widen/narrow the stereo soundstage

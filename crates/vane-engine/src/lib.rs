@@ -66,7 +66,8 @@ pub use cef_osr::{
 pub use capture::{
     capture_screen_rect_physical, capture_window_rect, copy_image_file_to_clipboard,
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
-    query_window_screen_rect, read_image_dims_from_bytes, save_rgba_as_pdf, save_rgba_as_png,
+    fetch_url_bytes_winhttp, query_window_screen_rect, read_image_dims_from_bytes,
+    read_windows_clipboard_text, save_rgba_as_jpeg, save_rgba_as_pdf, save_rgba_as_png,
     vane_captures_dir, CapturedFrame,
 };
 pub use cws::{
@@ -1528,16 +1529,99 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   let vaneSonicAnalyser = null;
   const vaneImpulseCache = {};
   const vaneNodeMap = new WeakMap();
+  const vaneTrackedMedia = new Set();
+  const vaneCorsAllowed = new Map();
+  const vaneCorsPending = new Set();
+  function trackMediaEl(el){
+    if(el && (el.tagName === 'VIDEO' || el.tagName === 'AUDIO')) vaneTrackedMedia.add(el);
+  }
+  function collectAllMediaEls(root, out){
+    try {
+      const scope = root || document;
+      if(scope.querySelectorAll){
+        scope.querySelectorAll('video,audio').forEach(function(m){
+          trackMediaEl(m);
+          if(!out.includes(m)) out.push(m);
+        });
+        scope.querySelectorAll('*').forEach(function(node){
+          if(node.shadowRoot) collectAllMediaEls(node.shadowRoot, out);
+        });
+      }
+    } catch(_){}
+    if(!root){
+      vaneTrackedMedia.forEach(function(m){
+        if(!out.includes(m)) out.push(m);
+      });
+    }
+    return out;
+  }
+  function getAllMediaEls(){
+    const out = [];
+    collectAllMediaEls(null, out);
+    return out;
+  }
+  // Discover detached new Audio(...) elements (streaming audio, web radio, web games)
+  try {
+    const OrigAudio = window.Audio;
+    if(OrigAudio && !OrigAudio.__vaneWrapped){
+      const WrappedAudio = function(src){
+        const a = (arguments.length > 0) ? new OrigAudio(src) : new OrigAudio();
+        trackMediaEl(a);
+        try { if(!isCurrentSonicFlat()) setTimeout(function(){ applyAudioEnhanceToEl(a); }, 40); } catch(_){}
+        return a;
+      };
+      WrappedAudio.prototype = OrigAudio.prototype;
+      WrappedAudio.__vaneWrapped = true;
+      window.Audio = WrappedAudio;
+    }
+    if(window.HTMLMediaElement && !HTMLMediaElement.prototype.play.__vaneWrapped){
+      const origPlay = HTMLMediaElement.prototype.play;
+      const wrappedPlay = function(){
+        trackMediaEl(this);
+        try { if(!isCurrentSonicFlat()) applyAudioEnhanceToEl(this); } catch(_){}
+        return origPlay.apply(this, arguments);
+      };
+      wrappedPlay.__vaneWrapped = true;
+      HTMLMediaElement.prototype.play = wrappedPlay;
+    }
+  } catch(_){}
+  function resolveMediaSrc(el){
+    try {
+      const direct = el.currentSrc || el.getAttribute('src') || '';
+      if(direct) return direct;
+      const s = el.querySelector && el.querySelector('source[src]');
+      return s ? (s.getAttribute('src') || '') : '';
+    } catch(_){ return ''; }
+  }
+  function probeCorsForOrigin(src, origin){
+    if(vaneCorsAllowed.has(origin) || vaneCorsPending.has(origin)) return;
+    vaneCorsPending.add(origin);
+    fetch(src, { method: 'HEAD', mode: 'cors', credentials: 'omit' })
+      .then(function(r){
+        const ok = !!r.ok;
+        vaneCorsAllowed.set(origin, ok);
+        if(ok && !isCurrentSonicFlat()){
+          getAllMediaEls().forEach(function(m){
+            if(!m.paused && !m.ended && !vaneNodeMap.has(m)) applyAudioEnhanceToEl(m);
+          });
+        }
+      })
+      .catch(function(){ vaneCorsAllowed.set(origin, false); })
+      .finally(function(){ vaneCorsPending.delete(origin); });
+  }
   function canAttachMediaEl(el){
     try {
-      const src = el.currentSrc || el.getAttribute('src') || '';
-      if(!src) return true;
-      if(src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('mediasource:')) return true;
+      const src = resolveMediaSrc(el);
+      if(!src) return false;
+      if(src.startsWith('blob:') || src.startsWith('data:') || src.startsWith('mediastream:')) return true;
       if(el.crossOrigin) return true;
       const u = new URL(src, location.href);
-      return u.origin === location.origin;
+      if(u.origin === location.origin) return true;
+      if(vaneCorsAllowed.has(u.origin)) return vaneCorsAllowed.get(u.origin) === true;
+      probeCorsForOrigin(src, u.origin);
+      return false;
     } catch(_){
-      return true;
+      return false;
     }
   }
   function isCurrentSonicFlat(){
@@ -1640,13 +1724,15 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
         vaneAudioCtx = new AC();
         vaneAudioCtx.onstatechange = function(){
           if(vaneAudioCtx && vaneAudioCtx.state === 'running'){
-            document.querySelectorAll('video,audio').forEach(function(m){
-              if(vaneNodeMap.has(m)) applyAudioEnhanceToEl(m);
+            getAllMediaEls().forEach(function(m){
+              applyAudioEnhanceToEl(m);
             });
           }
         };
       }
       resumeAudioCtx();
+      // Never attach createMediaElementSource while AudioContext is suspended (prevents silent autoplay)
+      if(vaneAudioCtx.state !== 'running') return null;
       try {
         const lis = vaneAudioCtx.listener;
         if(lis.positionX){
@@ -1941,8 +2027,24 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     vaneAudioCfg.boost = Number(boostPct) || 100;
     vaneAudioCfg.mode = String(mode || 'off');
     resumeAudioCtx();
-    document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
+    getAllMediaEls().forEach(applyAudioEnhanceToEl);
   };
+  function broadcastSonicToIframes(cfgObj){
+    try {
+      document.querySelectorAll('iframe').forEach(function(fr){
+        try {
+          if(fr.contentWindow) fr.contentWindow.postMessage({ __vaneSonicSync: cfgObj }, '*');
+        } catch(_){}
+      });
+    } catch(_){}
+  }
+  window.addEventListener('message', function(ev){
+    try {
+      if(ev && ev.data && ev.data.__vaneSonicSync && typeof ev.data.__vaneSonicSync === 'object'){
+        window.__vaneSetSonic(ev.data.__vaneSonicSync);
+      }
+    } catch(_){}
+  }, false);
   window.__vaneSetSonic = function(cfg){
     try {
       const obj = typeof cfg === 'string' ? JSON.parse(cfg) : cfg;
@@ -1960,13 +2062,14 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
         headphoneMode: obj.headphoneMode !== false
       };
       resumeAudioCtx();
-      document.querySelectorAll('video,audio').forEach(applyAudioEnhanceToEl);
+      getAllMediaEls().forEach(applyAudioEnhanceToEl);
+      broadcastSonicToIframes(vaneAudioCfg);
     } catch(_){}
   };
   setInterval(function(){
     if(!vaneSonicAnalyser) return;
     try {
-      const hasPlaying = Array.from(document.querySelectorAll('video,audio')).some(function(m){ return !m.paused && !m.ended; });
+      const hasPlaying = getAllMediaEls().some(function(m){ return !m.paused && !m.ended; });
       if(!hasPlaying) return;
       const tArr = new Uint8Array(vaneSonicAnalyser.frequencyBinCount);
       vaneSonicAnalyser.getByteTimeDomainData(tArr);
@@ -2056,7 +2159,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   setInterval(function(){
     report();
     if(!isCurrentSonicFlat()){
-      document.querySelectorAll('video,audio').forEach(function(m){
+      getAllMediaEls().forEach(function(m){
         if(!m.paused && !m.ended && !vaneNodeMap.has(m)) applyAudioEnhanceToEl(m);
       });
     }
@@ -2259,22 +2362,147 @@ const CONTEXT_MENU_JS: &str = r#"(function(){
       window.ipc.postMessage('vane_cmd:' + c);
     }
   }
+  function readTargetSelection(target){
+    try {
+      const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
+      if(target && (tag === 'input' || tag === 'textarea')){
+        const s = Number.isInteger(target.selectionStart) ? target.selectionStart : 0;
+        const e = Number.isInteger(target.selectionEnd) ? target.selectionEnd : s;
+        window.__vaneCtxSelStart = s;
+        window.__vaneCtxSelEnd = e;
+        window.__vaneCtxRange = null;
+        return typeof target.value === 'string' ? target.value.slice(s, e) : '';
+      }
+      const selObj = window.getSelection ? window.getSelection() : null;
+      window.__vaneCtxRange = (selObj && selObj.rangeCount > 0) ? selObj.getRangeAt(0).cloneRange() : null;
+      window.__vaneCtxSelStart = null;
+      window.__vaneCtxSelEnd = null;
+      return selObj ? selObj.toString() : '';
+    } catch(_){ return ''; }
+  }
+  window.__vaneCtxPaste = function(text){
+    try {
+      const el = window.__vaneCtxTarget;
+      const str = String(text ?? '');
+      if(!el) return false;
+      const tag = el.tagName ? el.tagName.toLowerCase() : '';
+      el.focus();
+      if(tag === 'input' || tag === 'textarea'){
+        const s = Number.isInteger(window.__vaneCtxSelStart) ? window.__vaneCtxSelStart : (el.selectionStart || 0);
+        const e = Number.isInteger(window.__vaneCtxSelEnd) ? window.__vaneCtxSelEnd : (el.selectionEnd || s);
+        if(typeof el.setRangeText === 'function'){
+          el.setRangeText(str, s, e, 'end');
+        } else {
+          const v = el.value || '';
+          el.value = v.slice(0, s) + str + v.slice(e);
+        }
+        try {
+          el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'insertFromPaste', data: str }));
+        } catch(_){
+          el.dispatchEvent(new Event('input', { bubbles: true }));
+        }
+        el.dispatchEvent(new Event('change', { bubbles: true }));
+        return true;
+      }
+      if(el.isContentEditable || (el.closest && el.closest('[contenteditable="true"]'))){
+        const sel = window.getSelection ? window.getSelection() : null;
+        if(sel && window.__vaneCtxRange){
+          sel.removeAllRanges();
+          sel.addRange(window.__vaneCtxRange);
+        }
+        if(document.execCommand && document.execCommand('insertText', false, str)){
+          return true;
+        }
+        if(sel && sel.rangeCount > 0){
+          const r = sel.getRangeAt(0);
+          r.deleteContents();
+          const tn = document.createTextNode(str);
+          r.insertNode(tn);
+          r.setStartAfter(tn);
+          r.collapse(true);
+          sel.removeAllRanges();
+          sel.addRange(r);
+          return true;
+        }
+      }
+      return false;
+    } catch(_){ return false; }
+  };
+  window.__vaneCtxCut = function(){
+    try {
+      const el = window.__vaneCtxTarget;
+      if(!el) return false;
+      const tag = el.tagName ? el.tagName.toLowerCase() : '';
+      el.focus();
+      if(tag === 'input' || tag === 'textarea'){
+        const s = Number.isInteger(window.__vaneCtxSelStart) ? window.__vaneCtxSelStart : (el.selectionStart || 0);
+        const e = Number.isInteger(window.__vaneCtxSelEnd) ? window.__vaneCtxSelEnd : (el.selectionEnd || s);
+        if(e > s){
+          if(typeof el.setRangeText === 'function'){
+            el.setRangeText('', s, e, 'end');
+          } else {
+            const v = el.value || '';
+            el.value = v.slice(0, s) + v.slice(e);
+          }
+          try {
+            el.dispatchEvent(new InputEvent('input', { bubbles: true, inputType: 'deleteByCut' }));
+          } catch(_){
+            el.dispatchEvent(new Event('input', { bubbles: true }));
+          }
+          el.dispatchEvent(new Event('change', { bubbles: true }));
+          return true;
+        }
+        return false;
+      }
+      if(el.isContentEditable || (el.closest && el.closest('[contenteditable="true"]'))){
+        const sel = window.getSelection ? window.getSelection() : null;
+        if(sel && window.__vaneCtxRange){
+          sel.removeAllRanges();
+          sel.addRange(window.__vaneCtxRange);
+        }
+        return document.execCommand ? document.execCommand('delete', false, null) : false;
+      }
+      return false;
+    } catch(_){ return false; }
+  };
+  window.__vaneCtxSelectAll = function(){
+    try {
+      const el = window.__vaneCtxTarget;
+      const tag = el && el.tagName ? el.tagName.toLowerCase() : '';
+      if(el && (tag === 'input' || tag === 'textarea')){
+        el.focus();
+        if(typeof el.select === 'function') el.select();
+        return true;
+      }
+      const ce = el && el.isContentEditable ? el : (el && el.closest ? el.closest('[contenteditable="true"]') : null);
+      if(ce){
+        ce.focus();
+        const r = document.createRange();
+        r.selectNodeContents(ce);
+        const sel = window.getSelection();
+        if(sel){ sel.removeAllRanges(); sel.addRange(r); }
+        return true;
+      }
+      return document.execCommand ? document.execCommand('selectAll', false, null) : false;
+    } catch(_){ return false; }
+  };
   function sendVaneCtx(ev){
     try {
       const target = ev.target;
+      window.__vaneCtxTarget = target;
       const link = target && target.closest ? target.closest('a[href]') : null;
       const img = target && target.closest ? target.closest('img[src]') : null;
       const media = target && target.closest ? target.closest('video,audio') : null;
-      const sel = window.getSelection ? String(window.getSelection()).trim() : '';
+      const sel = readTargetSelection(target);
       const tag = target && target.tagName ? target.tagName.toLowerCase() : '';
-      const isEditable = !!(target && (tag === 'input' || tag === 'textarea' || target.isContentEditable));
+      const isEditable = !!(target && (tag === 'input' || tag === 'textarea' || target.isContentEditable || (target.closest && target.closest('[contenteditable="true"]'))));
       const payload = {
         x: Math.round(ev.clientX || 0),
         y: Math.round(ev.clientY || 0),
         linkUrl: link ? (link.href || '') : '',
         imgUrl: img ? (img.currentSrc || img.src || '') : '',
         mediaTag: media && media.tagName ? media.tagName.toLowerCase() : '',
-        selectedText: sel.slice(0, 400),
+        selectedText: sel.slice(0, 100000),
         isEditable,
         canBack: history.length > 1,
         canForward: false,
@@ -2366,6 +2594,76 @@ const CONTEXT_MENU_JS: &str = r#"(function(){
       if(ev.key === 'F11'){
         ev.preventDefault();
         postCmd('toggle_max');
+        return;
+      }
+      if(ev.key === 'F12' || (ev.ctrlKey && ev.shiftKey && !ev.altKey && (ev.key === 'i' || ev.key === 'I'))){
+        ev.preventDefault();
+        postCmd('devtools');
+        return;
+      }
+      if(ev.ctrlKey && ev.altKey && !ev.shiftKey && (ev.key === 'i' || ev.key === 'I')){
+        ev.preventDefault();
+        postCmd('open_inspector');
+        return;
+      }
+      if(ev.ctrlKey && ev.shiftKey && !ev.altKey && (ev.key === 's' || ev.key === 'S')){
+        ev.preventDefault();
+        postCmd('open_capture');
+        return;
+      }
+      if(ev.ctrlKey && ev.shiftKey && !ev.altKey && (ev.key === 'm' || ev.key === 'M')){
+        ev.preventDefault();
+        postCmd('open_song_rec');
+        return;
+      }
+      if(ev.ctrlKey && ev.shiftKey && !ev.altKey && (ev.key === 'e' || ev.key === 'E')){
+        ev.preventDefault();
+        postCmd('toggle_ext');
+        return;
+      }
+      if(ev.ctrlKey && ev.shiftKey && !ev.altKey && (ev.key === 'n' || ev.key === 'N')){
+        ev.preventDefault();
+        postCmd('new_private_tab');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === 's' || ev.key === 'S')){
+        ev.preventDefault();
+        postCmd('toggle_sidebar');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === 'h' || ev.key === 'H')){
+        ev.preventDefault();
+        postCmd('toggle_history');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && (ev.key === 'j' || ev.key === 'J')){
+        ev.preventDefault();
+        postCmd('toggle_downloads');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.key === ','){
+        ev.preventDefault();
+        postCmd('open_settings_win');
+        return;
+      }
+      if(ev.ctrlKey && !ev.shiftKey && !ev.altKey && ev.key === '\\'){
+        ev.preventDefault();
+        postCmd('toggle_split');
+        return;
+      }
+      if(ev.ctrlKey && !ev.altKey && (ev.key === '=' || ev.key === '+')){
+        ev.preventDefault();
+        postCmd('zoom_in');
+        return;
+      }
+      if(ev.ctrlKey && !ev.altKey && ev.key === '-'){
+        ev.preventDefault();
+        postCmd('zoom_out');
+        return;
+      }
+      if(ev.ctrlKey && !ev.altKey && ev.key === '0'){
+        ev.preventDefault();
+        postCmd('zoom_reset');
       }
     } catch(_){}
   }, true);
@@ -2844,6 +3142,26 @@ fn attach_download_operation_observer(
     }
 }
 
+/// Runtime privacy & site policy flags enforced inside WebView2 permissions & init scripts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct SitePolicyConfig {
+    pub block_notifications: bool,
+    pub block_location: bool,
+    pub allow_images: bool,
+    pub send_dnt: bool,
+}
+
+impl Default for SitePolicyConfig {
+    fn default() -> Self {
+        Self {
+            block_notifications: true,
+            block_location: true,
+            allow_images: true,
+            send_dnt: false,
+        }
+    }
+}
+
 struct SpareWebView {
     view: WebView,
     tab_id_slot: Arc<AtomicU64>,
@@ -2879,6 +3197,7 @@ pub struct VaneEngine {
     chromium_args: String,
     enable_drm: bool,
     security_cfg: SecurityDefenseConfig,
+    site_policy: Arc<Mutex<SitePolicyConfig>>,
     views: HashMap<u64, WebView>,
     tab_id_slots: HashMap<u64, Arc<AtomicU64>>,
     spare_web: Option<SpareWebView>,
@@ -3117,6 +3436,7 @@ impl VaneEngine {
             chromium_args,
             enable_drm,
             security_cfg: SecurityDefenseConfig::default(),
+            site_policy: Arc::new(Mutex::new(SitePolicyConfig::default())),
             views: HashMap::new(),
             tab_id_slots: HashMap::new(),
             spare_web: None,
@@ -3142,6 +3462,26 @@ impl VaneEngine {
     pub fn set_security_defense(&mut self, cfg: SecurityDefenseConfig) {
         if self.security_cfg != cfg {
             self.security_cfg = cfg;
+            self.spare_generation = self.spare_generation.wrapping_add(1);
+            self.spare_web = None;
+            self.spare_internal = None;
+        }
+    }
+
+    pub fn set_site_policy(&mut self, cfg: SitePolicyConfig) {
+        let changed = self
+            .site_policy
+            .lock()
+            .map(|mut g| {
+                if *g != cfg {
+                    *g = cfg;
+                    true
+                } else {
+                    false
+                }
+            })
+            .unwrap_or(false);
+        if changed {
             self.spare_generation = self.spare_generation.wrapping_add(1);
             self.spare_web = None;
             self.spare_internal = None;
@@ -3329,6 +3669,7 @@ impl VaneEngine {
         };
 
         let allow_drm = self.enable_drm;
+        let policy_arc = Arc::clone(&self.site_policy);
         builder = builder
             .with_bounds(to_wry_rect(rect))
             .with_visible(visible)
@@ -3337,12 +3678,19 @@ impl VaneEngine {
             .with_autoplay(true)
             .with_back_forward_navigation_gestures(true)
             .with_general_autofill_enabled(!is_private)
-            .with_permission_handler(move |kind| match kind {
-                PermissionKind::Autoplay
-                | PermissionKind::ClipboardRead
-                | PermissionKind::DisplayCapture => PermissionResponse::Allow,
-                PermissionKind::Other if allow_drm => PermissionResponse::Allow,
-                _ => PermissionResponse::Default,
+            .with_permission_handler(move |kind| {
+                let pol = policy_arc.lock().map(|g| *g).unwrap_or_default();
+                match kind {
+                    PermissionKind::Autoplay
+                    | PermissionKind::ClipboardRead
+                    | PermissionKind::DisplayCapture => PermissionResponse::Allow,
+                    PermissionKind::Notifications if pol.block_notifications => {
+                        PermissionResponse::Deny
+                    }
+                    PermissionKind::Geolocation if pol.block_location => PermissionResponse::Deny,
+                    PermissionKind::Other if allow_drm => PermissionResponse::Allow,
+                    _ => PermissionResponse::Default,
+                }
             })
             .with_document_title_changed_handler(move |title| {
                 let tab_id = slot_title.load(Ordering::Relaxed);
@@ -3729,6 +4077,25 @@ impl VaneEngine {
             if !sec_js.is_empty() {
                 combined_js.push_str("\n;\n");
                 combined_js.push_str(&sec_js);
+            }
+            let pol = self.site_policy.lock().map(|g| *g).unwrap_or_default();
+            let mut pol_js = String::new();
+            if pol.block_notifications {
+                pol_js.push_str("try{if(window.Notification){Notification.requestPermission=()=>Promise.resolve('denied');Object.defineProperty(Notification,'permission',{get:()=>'denied',configurable:true});}}catch(_){}\n");
+            }
+            if pol.block_location {
+                pol_js.push_str("try{if(navigator.geolocation){const deny=(_,e)=>e&&e({code:1,message:'Blocked by Vane policy'});navigator.geolocation.getCurrentPosition=deny;navigator.geolocation.watchPosition=(_,e)=>{deny(null,e);return 0;};}}catch(_){}\n");
+            }
+            if pol.send_dnt {
+                pol_js.push_str("try{Object.defineProperty(navigator,'doNotTrack',{get:()=>'1',configurable:true});}catch(_){}\n");
+            }
+            if !pol.allow_images {
+                pol_js.push_str("try{const st=document.createElement('style');st.textContent='img,picture{visibility:hidden!important;}';(document.head||document.documentElement).appendChild(st);}catch(_){}\n");
+            }
+            if !pol_js.is_empty() {
+                combined_js.push_str("\n;\n(function(){\n");
+                combined_js.push_str(&pol_js);
+                combined_js.push_str("})();");
             }
         }
 
@@ -5666,5 +6033,33 @@ mod tests {
         assert!(CONTEXT_MENU_JS.contains("}, false);"));
         assert!(CONTEXT_MENU_JS.contains("ev.shiftKey || dblOverSite"));
         assert!(CONTEXT_MENU_JS.contains("mediaTag"));
+    }
+
+    #[test]
+    fn context_menu_js_supports_clipboard_edit_helpers_and_full_selection() {
+        assert!(CONTEXT_MENU_JS.contains("__vaneCtxPaste"));
+        assert!(CONTEXT_MENU_JS.contains("__vaneCtxCut"));
+        assert!(CONTEXT_MENU_JS.contains("__vaneCtxSelectAll"));
+        assert!(CONTEXT_MENU_JS.contains("readTargetSelection"));
+        assert!(CONTEXT_MENU_JS.contains("sel.slice(0, 100000)"));
+        assert!(!CONTEXT_MENU_JS.contains("sel.toString().trim()"));
+    }
+
+    #[test]
+    fn media_bridge_js_supports_universal_acoustics_and_iframe_sync() {
+        assert!(MEDIA_BRIDGE_JS.contains("const WrappedAudio"));
+        assert!(MEDIA_BRIDGE_JS.contains("node.shadowRoot"));
+        assert!(MEDIA_BRIDGE_JS.contains("probeCorsForOrigin"));
+        assert!(MEDIA_BRIDGE_JS.contains("__vaneSonicSync"));
+        assert!(MEDIA_BRIDGE_JS.contains("audioCtx.state === 'running'") || MEDIA_BRIDGE_JS.contains("state === 'running'"));
+    }
+
+    #[test]
+    fn site_policy_config_defaults_and_enforcement_flags() {
+        let def = SitePolicyConfig::default();
+        assert!(def.block_notifications);
+        assert!(def.block_location);
+        assert!(def.allow_images);
+        assert!(!def.send_dnt);
     }
 }

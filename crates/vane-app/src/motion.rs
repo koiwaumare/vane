@@ -64,14 +64,14 @@ impl VMotionSpring {
         }
     }
 
-    /// Advances the spring toward `target` using 2 semi-implicit Euler substeps
+    /// Advances the spring toward `target` using 4 semi-implicit Euler substeps
     /// for guaranteed numerical stability even across frame drops.
     /// Returns `true` while the spring is still visibly in motion.
     pub fn step(&mut self, target: f32, dt: f32, preset: VMotionPreset) -> bool {
         let dt_clamped = dt.clamp(0.001, 0.033);
         let (k, d) = preset.params();
-        let sub_dt = dt_clamped * 0.5;
-        for _ in 0..2 {
+        let sub_dt = dt_clamped * 0.25;
+        for _ in 0..4 {
             let force = (target - self.pos) * k - self.vel * d;
             self.vel += force * sub_dt;
             self.pos += self.vel * sub_dt;
@@ -105,7 +105,7 @@ pub fn spring_float(ctx: &egui::Context, id: egui::Id, target: f32, preset: VMot
         (s.pos, active)
     });
     if moving {
-        ctx.request_repaint_after(std::time::Duration::from_millis(8));
+        ctx.request_repaint_after(std::time::Duration::from_millis(7));
     }
     val
 }
@@ -290,24 +290,14 @@ impl PopupRevealMotion {
         }
         if open && !self.mounted {
             self.mounted = true;
-            self.present_frames = 0;
+            self.present_frames = 1;
             self.spring = VMotionSpring::new(0.0);
             self.sheet_spring = VMotionSpring::new(0.0);
             self.sheet_height_spring = VMotionSpring::new(tgt_h);
             self.last_frame = None;
             return true;
         }
-        if self.present_frames == 0 {
-            self.spring.pos = 0.0;
-            self.spring.vel = 0.0;
-            self.sheet_spring.pos = 0.0;
-            self.sheet_spring.vel = 0.0;
-            self.sheet_height_spring = VMotionSpring::new(tgt_h);
-            self.present_frames = 1;
-            self.last_frame = None;
-            return true;
-        }
-        let dt = if self.present_frames == 1 {
+        let dt = if self.present_frames <= 1 {
             self.present_frames = 2;
             self.last_frame = Some(now);
             0.012_f32
@@ -317,7 +307,7 @@ impl PopupRevealMotion {
                 .map(|prev| now.duration_since(prev).as_secs_f32())
                 .unwrap_or(0.016);
             self.last_frame = Some(now);
-            elapsed.clamp(0.004, 0.020)
+            elapsed.clamp(0.002, 0.033)
         };
 
         let moving_main = self.spring.step(
@@ -447,18 +437,15 @@ mod tests {
         set_reduce_motion(false);
         let mut m = PopupRevealMotion::default();
         let t0 = std::time::Instant::now();
-        // Mount call
+        // Mount call (Frame-0 gate holds at 0.0 while HWND/WGL initializes)
         assert!(m.step_open(true, true, 160.0, t0));
         assert!(m.is_mounted());
         assert_eq!(m.capsule_t(), 0.0);
-        // Frame-0 gate holds at 0.0 even after long HWND creation delay
+        // Frame 1 starts moving smoothly with clamped dt = 0.012 even after long HWND creation delay
         assert!(m.step_open(true, true, 160.0, t0 + std::time::Duration::from_millis(80)));
-        assert_eq!(m.capsule_t(), 0.0);
-        // Frame 1 starts moving smoothly with clamped small dt
-        assert!(m.step_open(true, true, 160.0, t0 + std::time::Duration::from_millis(96)));
         assert!(m.capsule_t() > 0.0 && m.capsule_t() < 0.25);
         // Settle over ~60 frames for silky Glide spring
-        let mut t = t0 + std::time::Duration::from_millis(96);
+        let mut t = t0 + std::time::Duration::from_millis(80);
         for _ in 0..60 {
             t += std::time::Duration::from_millis(16);
             m.step_open(true, true, 160.0, t);

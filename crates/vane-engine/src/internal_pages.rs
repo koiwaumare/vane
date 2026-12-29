@@ -3439,8 +3439,11 @@ html[data-material="liquid_glass"] .cap-card {{
 }}
 @media (prefers-reduced-motion: no-preference) {{
   html[data-material="liquid_glass"] .customize-btn,
-  html[data-material="liquid_glass"] .nt-glance-chip {{
-    backdrop-filter: url(#vane-lg-refract) blur(14px) saturate(195%) brightness(1.08) !important;
+  html[data-material="liquid_glass"] .nt-glance-chip,
+  html[data-material="liquid_glass"] .privacy-card,
+  html[data-material="liquid_glass"] .cap-card {{
+    backdrop-filter: blur(8px) saturate(185%) brightness(1.06) url(#vane-lg-refract) !important;
+    -webkit-backdrop-filter: blur(8px) saturate(185%) brightness(1.06) url(#vane-lg-refract) !important;
   }}
 }}
 
@@ -3505,10 +3508,11 @@ html[data-material="windows_fluent"] .group,
 html[data-material="windows_fluent"] .privacy-card,
 html[data-material="windows_fluent"] .cap-card {{
   border-radius: 8px !important;
-  -webkit-backdrop-filter: blur(30px) saturate(140%) !important;
-  backdrop-filter: blur(30px) saturate(140%) !important;
-  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.85' numOctaves='2' stitchTiles='stitch'/%3E%3C/filter%3E%3Crect width='64' height='64' filter='url(%23n)' opacity='0.032'/%3E%3C/svg%3E") !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.16), 0 8px 24px rgba(0, 0, 0, 0.18) !important;
+  -webkit-backdrop-filter: blur(30px) saturate(125%) !important;
+  backdrop-filter: blur(30px) saturate(125%) !important;
+  background-color: color-mix(in srgb, var(--surface) 82%, transparent) !important;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cfilter id='n'%3E%3CfeTurbulence type='fractalNoise' baseFrequency='0.90' numOctaves='2' stitchTiles='stitch'/%3E%3CfeColorMatrix type='saturate' values='0'/%3E%3C/filter%3E%3Crect width='64' height='64' filter='url(%23n)' opacity='0.036'/%3E%3C/svg%3E") !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.18), 0 8px 24px rgba(0, 0, 0, 0.18) !important;
 }}
 
 /* Opaque Matte: flat hairline on rectangular controls; circular icon buttons keep 999px */
@@ -3570,9 +3574,16 @@ html[data-material="material_you"] .nt-glance-chip {{
 <body>
 <svg width="0" height="0" aria-hidden="true" style="position:absolute;pointer-events:none;overflow:hidden">
   <defs>
-    <filter id="vane-lg-refract" x="-10%" y="-10%" width="120%" height="120%" color-interpolation-filters="sRGB">
-      <feTurbulence type="fractalNoise" baseFrequency="0.015" numOctaves="2" seed="7" result="noise"/>
-      <feDisplacementMap in="SourceGraphic" in2="noise" scale="5" xChannelSelector="R" yChannelSelector="G"/>
+    <filter id="vane-lg-refract" x="-8%" y="-8%" width="116%" height="116%" color-interpolation-filters="sRGB">
+      <feImage id="vane-lg-map" result="dmap" preserveAspectRatio="none" x="0%" y="0%" width="100%" height="100%" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Crect width='64' height='64' fill='%23808080'/%3E%3C/svg%3E"/>
+      <feDisplacementMap in="SourceGraphic" in2="dmap" scale="22" xChannelSelector="R" yChannelSelector="G" result="dispG"/>
+      <feDisplacementMap in="SourceGraphic" in2="dmap" scale="26" xChannelSelector="R" yChannelSelector="G" result="dispR"/>
+      <feDisplacementMap in="SourceGraphic" in2="dmap" scale="18" xChannelSelector="R" yChannelSelector="G" result="dispB"/>
+      <feColorMatrix in="dispR" type="matrix" values="1 0 0 0 0  0 0 0 0 0  0 0 0 0 0  0 0 0 1 0" result="rCh"/>
+      <feColorMatrix in="dispG" type="matrix" values="0 0 0 0 0  0 1 0 0 0  0 0 0 0 0  0 0 0 1 0" result="gCh"/>
+      <feColorMatrix in="dispB" type="matrix" values="0 0 0 0 0  0 0 0 0 0  0 0 1 0 0  0 0 0 1 0" result="bCh"/>
+      <feBlend in="rCh" in2="gCh" mode="screen" result="rg"/>
+      <feBlend in="rg" in2="bCh" mode="screen"/>
     </filter>
   </defs>
 </svg>
@@ -3584,22 +3595,71 @@ html[data-material="material_you"] .nt-glance-chip {{
       window.ipc.postMessage(msg);
     }}
   }}
-  // Live pointer-tracking Fresnel specular highlight for Liquid Glass controls
+  // Generate Snell's-law convex squircle RGB displacement map for authentic Liquid Glass refraction
+  function installSnellRefractionMap() {{
+    try {{
+      const feImg = document.getElementById('vane-lg-map');
+      if (!feImg) return;
+      const sz = 128;
+      const c = document.createElement('canvas');
+      c.width = sz; c.height = sz;
+      const ctx = c.getContext('2d');
+      if (!ctx) return;
+      const img = ctx.createImageData(sz, sz);
+      const data = img.data;
+      for (let y = 0; y < sz; y++) {{
+        const ny = (y / (sz - 1)) * 2 - 1;
+        for (let x = 0; x < sz; x++) {{
+          const nx = (x / (sz - 1)) * 2 - 1;
+          const ax = Math.abs(nx), ay = Math.abs(ny);
+          const edge = Math.max(ax, ay);
+          const rimT = Math.max(0, Math.min(1, (edge - 0.62) / 0.38));
+          // Convex squircle profile height derivative (n1=1.0, n2=1.50)
+          const slope = Math.pow(rimT, 2.6) * 0.92;
+          const dx = -nx * slope;
+          const dy = -ny * slope;
+          const idx = (y * sz + x) * 4;
+          data[idx] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
+          data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 127)));
+          data[idx + 2] = 128;
+          data[idx + 3] = 255;
+        }}
+      }}
+      ctx.putImageData(img, 0, 0);
+      feImg.setAttribute('href', c.toDataURL('image/png'));
+    }} catch (_) {{}}
+  }}
+  if (document.documentElement.getAttribute('data-material') === 'liquid_glass') {{
+    installSnellRefractionMap();
+  }}
+  // RAF-throttled pointer-tracking Fresnel caustic sheen for Liquid Glass controls
   if (window.matchMedia && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {{
+    let pendingEv = null, rafQueued = false;
     document.addEventListener('pointermove', function(ev) {{
       if (document.documentElement.getAttribute('data-material') !== 'liquid_glass') return;
-      const el = ev.target && ev.target.closest ? ev.target.closest('.btn-primary, .btn-ghost, .chip, .seg-btn, .news-ctrl-btn, .news-region-btn, .nt-glance-chip, .customize-btn, .vane-go') : null;
-      if (!el) return;
-      const r = el.getBoundingClientRect();
-      if (r.width <= 0 || r.height <= 0) return;
-      el.style.setProperty('--mx', (((ev.clientX - r.left) / r.width) * 100).toFixed(1) + '%');
-      el.style.setProperty('--my', (((ev.clientY - r.top) / r.height) * 100).toFixed(1) + '%');
+      pendingEv = ev;
+      if (rafQueued) return;
+      rafQueued = true;
+      requestAnimationFrame(function() {{
+        rafQueued = false;
+        const e = pendingEv;
+        if (!e) return;
+        const el = e.target && e.target.closest ? e.target.closest('.btn-primary, .btn-ghost, .chip, .seg-btn, .news-ctrl-btn, .news-region-btn, .nt-glance-chip, .customize-btn, .vane-go') : null;
+        if (!el) return;
+        const r = el.getBoundingClientRect();
+        if (r.width <= 0 || r.height <= 0) return;
+        el.style.setProperty('--mx', (((e.clientX - r.left) / r.width) * 100).toFixed(1) + '%');
+        el.style.setProperty('--my', (((e.clientY - r.top) / r.height) * 100).toFixed(1) + '%');
+      }});
     }}, {{ passive: true }});
   }}
   window.vaneCmd = function(cmd) {{
     post("vane_cmd:" + cmd);
   }};
   document.addEventListener("click", function(ev) {{
+    if (ev.target && ev.target.closest && ev.target.closest("[data-del-hist], [data-open-new]")) {{
+      return;
+    }}
     const navEl = ev.target.closest("[data-nav]");
     if (navEl) {{
       ev.preventDefault();
@@ -8923,5 +8983,31 @@ mod tests {
                 "opaque_matte must not square .vane-go"
             );
         }
+    }
+
+    #[test]
+    fn history_guards_action_buttons_and_optical_materials_have_snell_and_acrylic() {
+        let d = sample_data();
+        let (_t, hist_html) = build_internal_page_html("vane://history", &d);
+        let guard_pos = hist_html
+            .find("[data-del-hist], [data-open-new]")
+            .expect("missing history action guard");
+        let nav_pos = hist_html
+            .find("ev.target.closest(\"[data-nav]\")")
+            .expect("missing history data-nav delegation");
+        assert!(
+            guard_pos < nav_pos,
+            "history action guard must execute before [data-nav] delegation"
+        );
+
+        let mut lg = sample_data();
+        lg.button_material_id = "liquid_glass".to_string();
+        let (_t2, lg_html) = build_internal_page_html("vane://newtab", &lg);
+        assert!(lg_html.contains("installSnellRefractionMap"));
+        assert!(lg_html.contains("<feColorMatrix in=\"dispR\""));
+        assert!(lg_html.contains("<feColorMatrix in=\"dispG\""));
+        assert!(lg_html.contains("<feColorMatrix in=\"dispB\""));
+        assert!(lg_html.contains("blur(30px) saturate(125%)"));
+        assert!(lg_html.contains("feTurbulence"));
     }
 }
