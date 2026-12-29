@@ -223,6 +223,7 @@ pub fn smooth_value(ctx: &egui::Context, id: egui::Id, target: f32, secs: f32) -
 ///
 /// Prevents Win32 HWND/WGL creation latency from eating the first 40–60 ms of the entrance
 /// animation by holding `t = 0.0` until after Frame 0 presents, then advancing with clamped `dt`.
+#[allow(dead_code)]
 #[derive(Debug, Clone)]
 pub struct PopupRevealMotion {
     mounted: bool,
@@ -246,6 +247,7 @@ impl Default for PopupRevealMotion {
     }
 }
 
+#[allow(dead_code)]
 impl PopupRevealMotion {
     pub fn reset(&mut self) {
         self.mounted = false;

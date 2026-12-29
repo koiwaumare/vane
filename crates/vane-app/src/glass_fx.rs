@@ -12,6 +12,7 @@ use crate::theme::{lerp_color, Palette};
 
 /// Builds a smooth anti-aliased rounded-rectangle `egui::Mesh` with exact linear UV mapping
 /// so a captured backdrop texture shows cleanly through rounded capsules and sheets.
+#[allow(dead_code)]
 pub fn build_textured_rounded_rect_mesh(
     rect: Rect,
     radius: f32,
@@ -74,6 +75,7 @@ pub fn build_textured_rounded_rect_mesh(
 }
 
 /// Paints a smooth anti-aliased textured rounded rectangle using `tex_id` mapped over `uv_rect`.
+#[allow(dead_code)]
 pub fn paint_textured_rounded_rect(
     painter: &egui::Painter,
     rect: Rect,
@@ -247,6 +249,7 @@ fn sample_clamped(buf: &[u8], w: usize, h: usize, x: i32, y: i32) -> [u8; 3] {
 /// matching the active `WindowSurfaceStyle` and `ButtonMaterialStyle`.
 ///
 /// Runs ONCE when a floating search capsule opens (~2–3 ms), with zero per-frame CPU overhead.
+#[allow(dead_code)]
 pub fn build_glass_backdrop_rgba(
     raw_rgba: &[u8],
     raw_w: u32,

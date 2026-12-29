@@ -3,7 +3,6 @@
 mod cef_bridge;
 mod color_wheel;
 mod glass_fx;
-mod gpu_glass;
 mod icons;
 mod motion;
 mod popups;
@@ -42,12 +41,12 @@ use vane_core::{
     WalletKind, ButtonMaterialStyle, CaptureEntry,
 };
 use vane_engine::{
-    apply_window_surface_style, capture_screen_rect_physical, capture_window_rect,
-    collect_runtime_process_stats, collect_valid_extension_dirs, configure_borderless_seamless_popup,
+    apply_window_surface_style, capture_window_rect,
+    collect_runtime_process_stats, collect_valid_extension_dirs, configure_capsule_popup_region,
     configure_child_popup_frame,
     configure_fullscreen_window_frame, configure_native_window_frame,
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
-    decode_icon_png_rgba, fetch_url_bytes_winhttp, query_window_screen_rect,
+    decode_icon_png_rgba, fetch_url_bytes_winhttp,
     read_windows_clipboard_text, save_rgba_as_jpeg, save_rgba_as_pdf, save_rgba_as_png,
     vane_captures_dir, SitePolicyConfig,
     copy_image_file_to_clipboard,
@@ -77,241 +76,6 @@ use vane_engine::{
 const AI_SIDEBAR_TAB_ID: u64 = u64::MAX - 1;
 const GEMINI_URL: &str = "https://gemini.google.com/app";
 const GOOGLE_LENS_URL: &str = "https://lens.google.com/";
-
-#[derive(Clone)]
-struct PopupBackdropCache {
-    raw_tex: egui::TextureHandle,
-    glass_tex: Option<egui::TextureHandle>,
-    origin_px: (i32, i32),
-    size_px: (i32, i32),
-    req_origin_px: (i32, i32),
-    req_size_px: (i32, i32),
-    style: WindowSurfaceStyle,
-    material: ButtonMaterialStyle,
-    dark: bool,
-}
-
-fn capture_popup_backdrop_cache(
-    ctx: &egui::Context,
-    key: &str,
-    origin_px: (i32, i32),
-    size_px: (i32, i32),
-    style: WindowSurfaceStyle,
-    material: ButtonMaterialStyle,
-    dark: bool,
-    p: theme::Palette,
-) -> Option<PopupBackdropCache> {
-    const OVERSCAN_PX: i32 = 32;
-    let cap_x = origin_px.0 - OVERSCAN_PX;
-    let cap_y = origin_px.1 - OVERSCAN_PX;
-    let cap_w = size_px.0 + OVERSCAN_PX * 2;
-    let cap_h = size_px.1 + OVERSCAN_PX * 2;
-    let frame = capture_screen_rect_physical(cap_x, cap_y, cap_w, cap_h).ok()?;
-    let raw_img = egui::ColorImage::from_rgba_unmultiplied(
-        [frame.width as usize, frame.height as usize],
-        &frame.rgba,
-    );
-    let raw_tex = ctx.load_texture(format!("{key}_raw"), raw_img, egui::TextureOptions::LINEAR);
-    // When GLSL 330 optical shader is active, skip CPU blur/refraction entirely (cuts Frame-0 cost >60%).
-    let glass_tex = if gpu_glass::is_gpu_glass_available() {
-        None
-    } else {
-        let (gw, gh, g_rgba) = glass_fx::build_glass_backdrop_rgba(
-            &frame.rgba,
-            frame.width,
-            frame.height,
-            style,
-            material,
-            dark,
-            p,
-        );
-        let glass_img = egui::ColorImage::from_rgba_unmultiplied([gw as usize, gh as usize], &g_rgba);
-        Some(ctx.load_texture(format!("{key}_glass"), glass_img, egui::TextureOptions::LINEAR))
-    };
-    Some(PopupBackdropCache {
-        raw_tex,
-        glass_tex,
-        origin_px: (cap_x, cap_y),
-        size_px: (frame.width as i32, frame.height as i32),
-        req_origin_px: origin_px,
-        req_size_px: size_px,
-        style,
-        material,
-        dark,
-    })
-}
-
-/// Renders a seamless anti-aliased optical glass capsule (and optional detached dropdown sheet)
-/// over the pre-captured live screen backdrop — zero 1-bit GDI jaggies, zero WGL black boxes.
-#[allow(clippy::too_many_arguments)]
-fn paint_optical_capsule_sheet(
-    painter: &egui::Painter,
-    screen_rect: egui::Rect,
-    capsule_r: egui::Rect,
-    sheet_r: Option<egui::Rect>,
-    focused_ring: bool,
-    backdrop: Option<&PopupBackdropCache>,
-    noise_tex: Option<egui::TextureId>,
-    popup_client_px: (i32, i32, i32, i32),
-    style: WindowSurfaceStyle,
-    p: theme::Palette,
-    capsule_alpha: f32,
-    sheet_alpha: f32,
-) {
-    let dark = p.is_dark();
-    let compute_uv = |rect: egui::Rect, bd: &PopupBackdropCache| -> egui::Rect {
-        let scale_x = popup_client_px.2.max(1) as f32 / screen_rect.width().max(1.0);
-        let scale_y = popup_client_px.3.max(1) as f32 / screen_rect.height().max(1.0);
-        let px0 = popup_client_px.0 as f32 + (rect.min.x - screen_rect.min.x) * scale_x;
-        let py0 = popup_client_px.1 as f32 + (rect.min.y - screen_rect.min.y) * scale_y;
-        let px1 = px0 + rect.width() * scale_x;
-        let py1 = py0 + rect.height() * scale_y;
-        let w = bd.size_px.0.max(1) as f32;
-        let h = bd.size_px.1.max(1) as f32;
-        egui::Rect::from_min_max(
-            egui::pos2(
-                ((px0 - bd.origin_px.0 as f32) / w).clamp(0.0, 1.0),
-                ((py0 - bd.origin_px.1 as f32) / h).clamp(0.0, 1.0),
-            ),
-            egui::pos2(
-                ((px1 - bd.origin_px.0 as f32) / w).clamp(0.0, 1.0),
-                ((py1 - bd.origin_px.1 as f32) / h).clamp(0.0, 1.0),
-            ),
-        )
-    };
-
-    // Fast path: single-pass GPU GLSL 330 shader (SDF edges, drop shadows, Snell refraction, Acrylic, Mica)
-    if gpu_glass::is_gpu_glass_available() {
-        if let Some(bd) = backdrop {
-            gpu_glass::paint_gpu_optical_capsule_sheet(
-                painter,
-                screen_rect,
-                capsule_r,
-                sheet_r,
-                focused_ring,
-                bd.raw_tex.id(),
-                bd.origin_px,
-                bd.size_px,
-                popup_client_px,
-                style,
-                p,
-                capsule_alpha,
-                sheet_alpha,
-            );
-            return;
-        }
-    }
-
-    // Fallback CPU path if GLSL 330 is unavailable
-    if let Some(bd) = backdrop {
-        let bg_uv = compute_uv(screen_rect, bd);
-        painter.image(bd.raw_tex.id(), screen_rect, bg_uv, egui::Color32::WHITE);
-    } else {
-        painter.rect_filled(screen_rect, 0.0, p.frame_bg);
-    }
-
-    let is_translucent = matches!(
-        style,
-        WindowSurfaceStyle::LiquidGlass | WindowSurfaceStyle::Transparent | WindowSurfaceStyle::Glass
-    ) || matches!(
-        p.button_material,
-        ButtonMaterialStyle::LiquidGlass
-            | ButtonMaterialStyle::WindowsFluent
-            | ButtonMaterialStyle::WindowsMica
-    );
-    let use_glass_tex = is_translucent
-        && style != WindowSurfaceStyle::Opaque
-        && style != WindowSurfaceStyle::MaterialYou;
-
-    let draw_shape = |r: egui::Rect, rad: f32, is_pill: bool, alpha: f32| {
-        if alpha <= 0.005 {
-            return;
-        }
-        let mut sp = painter.clone();
-        sp.set_opacity(alpha);
-        // Soft layered GPU drop shadow falling naturally into the outer shadow margin
-        sp.rect_filled(
-            r.translate(egui::vec2(0.0, 4.0)).expand2(egui::vec2(1.5, 1.5)),
-            rad + 1.5,
-            egui::Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 72 } else { 26 }),
-        );
-        sp.rect_filled(
-            r.translate(egui::vec2(0.0, 1.5)),
-            rad,
-            egui::Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 52 } else { 18 }),
-        );
-
-        if let (true, Some(bd)) = (use_glass_tex, backdrop) {
-            let uv = compute_uv(r, bd);
-            let g_tex_id = bd.glass_tex.as_ref().map(|t| t.id()).unwrap_or_else(|| bd.raw_tex.id());
-            glass_fx::paint_textured_rounded_rect(&sp, r, rad, g_tex_id, uv, egui::Color32::WHITE);
-
-            if p.button_material == ButtonMaterialStyle::LiquidGlass
-                || style == WindowSurfaceStyle::LiquidGlass
-            {
-                // Convex Fresnel upper specular dome + grazing chromatic rim shimmer
-                let inset = (rad * 0.65).clamp(10.0, 24.0).min(r.width() * 0.30);
-                sp.line_segment(
-                    [egui::pos2(r.min.x + inset, r.min.y + 1.0), egui::pos2(r.max.x - inset, r.min.y + 1.0)],
-                    egui::Stroke::new(1.3_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 195 } else { 242 })),
-                );
-                sp.line_segment(
-                    [egui::pos2(r.min.x + inset, r.max.y - 1.0), egui::pos2(r.max.x - inset, r.max.y - 1.0)],
-                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(125, 211, 252, if dark { 72 } else { 110 })),
-                );
-                let rim_col = if is_pill && focused_ring {
-                    p.accent
-                } else {
-                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 76 } else { 190 })
-                };
-                sp.rect_stroke(r, rad, egui::Stroke::new(if is_pill && focused_ring { 1.35_f32 } else { 1.0_f32 }, rim_col), egui::StrokeKind::Inside);
-            } else if style == WindowSurfaceStyle::Transparent
-                || p.button_material == ButtonMaterialStyle::WindowsFluent
-            {
-                if let Some(nt) = noise_tex {
-                    let nuv = egui::Rect::from_min_max(
-                        egui::pos2(0.0, 0.0),
-                        egui::pos2((r.width() / 64.0).max(0.2), (r.height() / 64.0).max(0.2)),
-                    );
-                    glass_fx::paint_textured_rounded_rect(
-                        &sp,
-                        r,
-                        rad,
-                        nt,
-                        nuv,
-                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180),
-                    );
-                }
-                let rim_col = if is_pill && focused_ring { p.accent } else { p.border };
-                sp.rect_stroke(r, rad, egui::Stroke::new(if is_pill && focused_ring { 1.25_f32 } else { 1.0_f32 }, rim_col), egui::StrokeKind::Inside);
-                let inset = (rad * 0.6).clamp(8.0, 20.0).min(r.width() * 0.25);
-                sp.line_segment(
-                    [egui::pos2(r.min.x + inset, r.min.y + 1.0), egui::pos2(r.max.x - inset, r.min.y + 1.0)],
-                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 48 } else { 215 })),
-                );
-            } else {
-                // Windows Mica: calm quiet layered rim
-                let rim_col = if is_pill && focused_ring { p.accent } else { p.hairline };
-                sp.rect_stroke(r, rad, egui::Stroke::new(if is_pill && focused_ring { 1.2_f32 } else { 1.0_f32 }, rim_col), egui::StrokeKind::Inside);
-                let inset = (rad * 0.6).clamp(8.0, 20.0).min(r.width() * 0.25);
-                sp.line_segment(
-                    [egui::pos2(r.min.x + inset, r.min.y + 1.0), egui::pos2(r.max.x - inset, r.min.y + 1.0)],
-                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 185 })),
-                );
-            }
-        } else {
-            theme::paint_material_surface(&sp, r, rad, p, false, if is_pill && focused_ring { 0.35 } else { 0.0 }, false);
-            if is_pill && focused_ring {
-                sp.rect_stroke(r, rad, egui::Stroke::new(1.2_f32, p.accent), egui::StrokeKind::Inside);
-            }
-        }
-    };
-
-    draw_shape(capsule_r, capsule_r.height() * 0.5, true, capsule_alpha);
-    if let Some(sr) = sheet_r {
-        draw_shape(sr, 16.0, false, sheet_alpha);
-    }
-}
 
 #[derive(Debug, Clone)]
 enum PendingContextAction {
@@ -725,10 +489,6 @@ struct VaneApp {
     notes_path: PathBuf,
     notes_store: NotesStore,
     surface_style_applied: Option<(WindowSurfaceStyle, bool)>,
-    top_search_backdrop: Option<PopupBackdropCache>,
-    quick_search_backdrop: Option<PopupBackdropCache>,
-    top_search_anim: motion::PopupRevealMotion,
-    quick_search_anim: motion::PopupRevealMotion,
     ram_stats_rx: Option<std::sync::mpsc::Receiver<vane_engine::RuntimeProcessStats>>,
     acrylic_noise_tex: Option<egui::TextureHandle>,
     settings_ext_search: String,
@@ -1383,10 +1143,6 @@ impl VaneApp {
             notes_path,
             notes_store,
             surface_style_applied: None,
-            top_search_backdrop: None,
-            quick_search_backdrop: None,
-            top_search_anim: motion::PopupRevealMotion::default(),
-            quick_search_anim: motion::PopupRevealMotion::default(),
             ram_stats_rx: None,
             acrylic_noise_tex: None,
             settings_ext_search: String::new(),
@@ -2563,8 +2319,6 @@ impl VaneApp {
         self.top_bar_left_at = None;
         self.top_bar_opened_at = None;
         self.top_bar_sug_menu = None;
-        self.top_search_anim.reset();
-        self.top_search_backdrop = None;
         self.omnibox_focused = false;
 
         let target_url = match &action {
@@ -2805,8 +2559,8 @@ impl VaneApp {
             || self.resizing_ai_panel
             || self.resizing_devtools
             || self.dragging_tab.is_some()
-            || self.top_search_anim.is_mounted()
-            || self.quick_search_anim.is_mounted()
+            || self.top_bar_open
+            || self.quick_search_open
             || self.ram_stats_rx.is_some()
         {
             return;
@@ -2935,8 +2689,6 @@ impl VaneApp {
         self.close_transient_overlays();
         self.top_bar_open = false;
         self.top_bar_focused = false;
-        self.top_search_anim.reset();
-        self.top_search_backdrop = None;
         self.context_menu = None;
         self.context_menu_opened_at = None;
         self.context_menu_was_focused = false;
@@ -5467,9 +5219,15 @@ impl VaneApp {
                     self.sync_sonic_tab(tab_id);
                 }
                 EngineEvent::MediaStateChanged { tab_id, media } => {
+                    let was_active = self
+                        .tab_media
+                        .get(&tab_id)
+                        .is_some_and(|m| m.active || m.playing);
                     if media.playing || media.active {
                         self.last_media_tab = Some(tab_id);
-                        self.sync_sonic_tab(tab_id);
+                        if !was_active {
+                            self.sync_sonic_tab(tab_id);
+                        }
                     }
                     self.tab_media.insert(tab_id, media);
                 }
@@ -9004,11 +8762,7 @@ impl eframe::App for VaneApp {
             egui::Id::new("vane_fg_overlays"),
         ));
 
-        if !self.top_bar_open
-            && !self.top_search_anim.is_mounted()
-            && !self.quick_search_open
-            && !self.quick_search_anim.is_mounted()
-        {
+        if !self.top_bar_open && !self.quick_search_open {
             let handle_t = motion::hover_t(ctx, egui::Id::new("top_handle_anim"), in_top_center_zone);
             let cx = (content_left + content_right) * 0.5;
             let hw = 48.0 + handle_t * 28.0;
@@ -9154,9 +8908,7 @@ impl eframe::App for VaneApp {
         );
         if !self.settings_window_open
             && !self.top_bar_open
-            && !self.top_search_anim.is_mounted()
             && !self.quick_search_open
-            && !self.quick_search_anim.is_mounted()
             && !self.shield_popover_open
             && self.dragging_tab.is_none()
             && self.fullscreen_tab.is_none()
@@ -12425,11 +12177,10 @@ impl VaneApp {
         content_w: f32,
         in_top_center_zone: bool,
     ) {
-        if !is_vane_process_foreground()
+        if !self.top_bar_open
+            || !is_vane_process_foreground()
             || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
         {
-            self.top_search_anim.reset();
-            self.top_search_backdrop = None;
             return;
         }
         let root_origin = ctx
@@ -12448,77 +12199,23 @@ impl VaneApp {
         let row_h = 34.0_f32;
         let bar_h = 38.0_f32;
         let gap_h = 6.0_f32;
-        let top_pad = 16.0_f32;
-        let side_pad = 10.0_f32;
-        let bottom_pad = 10.0_f32;
-        let target_suggest_h = if suggestions.is_empty() {
+        let sheet_rad = 16.0_f32;
+        let sheet_h = if suggestions.is_empty() {
             0.0
         } else {
             10.0 + (suggestions.len() as f32) * row_h + 6.0
         };
-        let still_moving = self.top_search_anim.step_open(
-            self.top_bar_open,
-            !suggestions.is_empty(),
-            target_suggest_h,
-            Instant::now(),
-        );
-        if !self.top_search_anim.is_mounted() {
-            self.top_search_backdrop = None;
-            return;
-        }
-        let anim_t = self.top_search_anim.capsule_t();
-        let c_alpha = self.top_search_anim.capsule_alpha();
-        let is_priming = self.top_search_anim.is_priming();
-        let sh_t = self.top_search_anim.sheet_t(false);
-        let sh_h = self.top_search_anim.sheet_height();
-        let sheet_active = !suggestions.is_empty() || sh_t > 0.005;
-        let max_sheet_h = gap_h + 10.0 + 6.0 * row_h + 6.0;
-        let pill_w = (content_w - 48.0).min(548.0).max(320.0).round();
-        let pill_h = if sheet_active {
-            (bar_h + max_sheet_h).round()
+        let popup_w = (content_w - 48.0).min(548.0).max(320.0).round();
+        let popup_h = if sheet_h > 0.0 {
+            (bar_h + gap_h + sheet_h).round()
         } else {
             bar_h.round()
         };
-        let popup_w = pill_w + side_pad * 2.0;
-        let popup_h = (top_pad + pill_h + bottom_pad).round();
         let popup_x =
-            (root_origin.x + (content_left + content_right) * 0.5 - pill_w * 0.5 - side_pad).round();
-        let popup_y = (root_origin.y + 12.0 - top_pad).max(0.0).round();
+            (root_origin.x + (content_left + content_right) * 0.5 - popup_w * 0.5).round();
+        let popup_y = (root_origin.y + 12.0).max(0.0).round();
 
         let dark = self.dark_mode();
-        let ppp = ctx.pixels_per_point().max(1.0);
-        let cap_origin_px = ((popup_x * ppp).round() as i32, (popup_y * ppp).round() as i32);
-        let cap_max_h_px = ((top_pad + bar_h + max_sheet_h + bottom_pad) * ppp).round() as i32;
-        let cap_w_px = (popup_w * ppp).round() as i32;
-        let need_top_cap = self.top_search_backdrop.as_ref().is_none_or(|b| {
-            b.style != self.state.window_surface_style
-                || b.material != self.state.button_material_style
-                || b.dark != dark
-                || (b.req_origin_px.0 - cap_origin_px.0).abs() > 2
-                || (b.req_origin_px.1 - cap_origin_px.1).abs() > 2
-                || (b.req_size_px.0 - cap_w_px).abs() > 2
-        });
-        if need_top_cap {
-            self.top_search_backdrop = capture_popup_backdrop_cache(
-                ctx,
-                "vane_top_search_bd",
-                cap_origin_px,
-                (cap_w_px, cap_max_h_px),
-                self.state.window_surface_style,
-                self.state.button_material_style,
-                dark,
-                p,
-            );
-        }
-        if self.acrylic_noise_tex.is_none() {
-            let tile = glass_fx::build_acrylic_noise_tile();
-            self.acrylic_noise_tex = Some(ctx.load_texture(
-                "vane_acrylic_noise_64",
-                tile,
-                egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
-            ));
-        }
-
         let is_bookmarked = self.state.bookmarks.iter().any(|b| b.url == current_url);
         let ublock_idx = self.ublock_extension_index();
         let ublock_on = ublock_idx.is_some_and(|i| self.extensions[i].enabled);
@@ -12539,38 +12236,28 @@ impl VaneApp {
         let mut open_history = false;
         let mut popup_hovered = false;
         let mut popup_focused = false;
-        let _ = self.top_bar_focused;
 
         let popup_id = egui::ViewportId::from_hash_of("vane_floating_search_bar");
         let popup_builder = popups::make_popup_viewport_builder(
             "Vane Search",
             egui::pos2(popup_x, popup_y),
             egui::vec2(popup_w, popup_h),
-            self.focus_top_bar && self.top_bar_open,
+            self.focus_top_bar,
         );
 
-        let top_bd_clone = self.top_search_backdrop.clone();
-        let top_bd_ref = top_bd_clone.as_ref();
-        let noise_id = self.acrylic_noise_tex.as_ref().map(|t| t.id());
-        let style_now = self.state.window_surface_style;
-        let top_is_open = self.top_bar_open;
-
         ctx.show_viewport_immediate(popup_id, popup_builder, |popup_ctx, _class| {
-            if is_priming {
-                ctx.request_repaint();
-                popup_ctx.request_repaint();
-            } else if still_moving {
-                ctx.request_repaint_after(Duration::from_millis(7));
-                popup_ctx.request_repaint_after(Duration::from_millis(7));
-            }
             let pop_ppp = popup_ctx.pixels_per_point().max(1.0);
-            configure_borderless_seamless_popup(frame, "Vane Search", dark);
-            let live_client = query_window_screen_rect(frame, "Vane Search").unwrap_or((
-                cap_origin_px.0,
-                cap_origin_px.1,
+            configure_capsule_popup_region(
+                frame,
+                "Vane Search",
+                dark,
                 (popup_w * pop_ppp).round() as i32,
                 (popup_h * pop_ppp).round() as i32,
-            ));
+                (bar_h * pop_ppp).round() as i32,
+                (gap_h * pop_ppp).round() as i32,
+                (sheet_h * pop_ppp).round() as i32,
+                (sheet_rad * pop_ppp).round() as i32,
+            );
             let (hov_pos, primary_pressed, foc, esc, enter, down, up) = popup_ctx.input(|i| {
                 (
                     i.pointer.hover_pos(),
@@ -12583,97 +12270,77 @@ impl VaneApp {
                 )
             });
             popup_focused = foc;
-            if top_is_open {
-                if esc {
-                    if !suggestions.is_empty() && !self.suggest_dismissed {
-                        self.suggest_dismissed = true;
-                        self.suggest_selected = None;
-                    } else {
-                        close_top = true;
-                    }
-                } else if down && !suggestions.is_empty() {
-                    self.suggest_selected = Some(match self.suggest_selected {
-                        Some(i) => (i + 1) % suggestions.len(),
-                        None => 0,
-                    });
-                } else if up && !suggestions.is_empty() {
-                    self.suggest_selected = Some(match self.suggest_selected {
-                        Some(0) | None => suggestions.len() - 1,
-                        Some(i) => i - 1,
-                    });
+            if esc {
+                if !suggestions.is_empty() && !self.suggest_dismissed {
+                    self.suggest_dismissed = true;
+                    self.suggest_selected = None;
+                } else {
+                    close_top = true;
                 }
+            } else if down && !suggestions.is_empty() {
+                self.suggest_selected = Some(match self.suggest_selected {
+                    Some(i) => (i + 1) % suggestions.len(),
+                    None => 0,
+                });
+            } else if up && !suggestions.is_empty() {
+                self.suggest_selected = Some(match self.suggest_selected {
+                    Some(0) | None => suggestions.len() - 1,
+                    Some(i) => i - 1,
+                });
             }
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
                 .show(popup_ctx, |ui| {
                     let sr = popup_ctx.screen_rect();
-                    let pill_rect = egui::Rect::from_min_max(
-                        egui::pos2(sr.min.x + side_pad, sr.min.y + top_pad),
-                        egui::pos2(sr.max.x - side_pad, sr.max.y - bottom_pad),
+                    let capsule_r = egui::Rect::from_min_size(
+                        sr.min,
+                        egui::vec2(sr.width(), bar_h),
                     );
-                    let base_capsule_r = egui::Rect::from_min_size(
-                        pill_rect.min,
-                        egui::vec2(pill_rect.width(), bar_h),
-                    );
-                    let y_off = -(1.0 - anim_t) * 14.0;
-                    let sx = 0.94 + 0.06 * anim_t;
-                    let sy = 0.90 + 0.10 * anim_t;
-                    let anim_capsule_r = egui::Rect::from_center_size(
-                        egui::pos2(base_capsule_r.center().x, base_capsule_r.center().y + y_off),
-                        egui::vec2(base_capsule_r.width() * sx, base_capsule_r.height() * sy),
-                    );
-                    let sheet_opt = if sh_t > 0.005 && sh_h > 1.0 {
-                        let sh_y_off = -(1.0 - sh_t) * 8.0 + y_off * 0.5;
-                        let sh_top = pill_rect.min.y + bar_h + gap_h + sh_y_off;
-                        let sh_max_y = (sh_top + sh_h).min(pill_rect.max.y);
-                        if sh_max_y > sh_top + 1.0 {
-                            Some(egui::Rect::from_min_max(
-                                egui::pos2(pill_rect.min.x, sh_top),
-                                egui::pos2(pill_rect.max.x, sh_max_y),
-                            ))
-                        } else {
-                            None
-                        }
+                    let sheet_opt = if sheet_h > 1.0 {
+                        Some(egui::Rect::from_min_size(
+                            egui::pos2(sr.min.x, sr.min.y + bar_h + gap_h),
+                            egui::vec2(sr.width(), sheet_h),
+                        ))
                     } else {
                         None
                     };
                     popup_hovered = hov_pos.is_some_and(|pt| {
-                        anim_capsule_r.contains(pt)
+                        capsule_r.contains(pt)
                             || sheet_opt.is_some_and(|s| s.contains(pt))
                     });
-                    if top_is_open && primary_pressed {
+                    if primary_pressed {
                         if let Some(pt) = hov_pos {
-                            let inside = anim_capsule_r.contains(pt)
+                            let inside = capsule_r.contains(pt)
                                 || sheet_opt.is_some_and(|s| s.contains(pt));
                             if !inside {
                                 close_top = true;
                             }
                         }
                     }
-                    paint_optical_capsule_sheet(
-                        ui.painter(),
-                        sr,
-                        anim_capsule_r,
-                        sheet_opt,
-                        self.top_bar_focused,
-                        top_bd_ref,
-                        noise_id,
-                        live_client,
-                        style_now,
-                        p,
-                        c_alpha,
-                        sh_t,
+                    ui.painter().rect_filled(capsule_r, bar_h * 0.5, p.surface_elevated);
+                    ui.painter().rect_stroke(
+                        capsule_r,
+                        bar_h * 0.5,
+                        egui::Stroke::new(1.0_f32, if self.top_bar_focused { p.accent } else { p.border }),
+                        egui::StrokeKind::Inside,
                     );
-                    let anim_top_row = egui::Rect::from_min_size(
-                        egui::pos2(anim_capsule_r.min.x + 16.0, anim_capsule_r.min.y),
-                        egui::vec2((anim_capsule_r.width() - 32.0).max(160.0), anim_capsule_r.height()),
+                    if let Some(drop_card) = sheet_opt {
+                        ui.painter().rect_filled(drop_card, sheet_rad, p.surface_elevated);
+                        ui.painter().rect_stroke(
+                            drop_card,
+                            sheet_rad,
+                            egui::Stroke::new(1.0_f32, p.border),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
+                    let top_row = egui::Rect::from_min_size(
+                        egui::pos2(capsule_r.min.x + 16.0, capsule_r.min.y),
+                        egui::vec2((capsule_r.width() - 32.0).max(160.0), capsule_r.height()),
                     );
-                    if c_alpha > 0.02 {
-                    let builder = egui::UiBuilder::new().max_rect(anim_top_row);
+                    let builder = egui::UiBuilder::new().max_rect(top_row);
                     ui.scope_builder(builder, |ui| {
-                        ui.set_opacity(c_alpha);
-                        ui.set_clip_rect(anim_capsule_r);
+                        ui.set_clip_rect(capsule_r);
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 6.0;
                             let (sh_rect, sh_resp) = ui.allocate_exact_size(
@@ -12809,9 +12476,7 @@ impl VaneApp {
                             }
                         });
                     });
-                    }
-
-                    if sh_t > 0.02 && !suggestions.is_empty() {
+                    if !suggestions.is_empty() {
                         if let Some(drop_card) = sheet_opt {
                             let list_rect = egui::Rect::from_min_max(
                                 egui::pos2(drop_card.min.x + 6.0, drop_card.min.y + 6.0),
@@ -12820,7 +12485,6 @@ impl VaneApp {
                             if list_rect.height() > 6.0 {
                                 let s_builder = egui::UiBuilder::new().max_rect(drop_card);
                                 ui.scope_builder(s_builder, |ui| {
-                                    ui.set_opacity(sh_t);
                                     ui.set_clip_rect(drop_card);
                                     if let Some((act, mode)) = render_suggestion_rows_ext(
                                         ui,
@@ -12868,14 +12532,10 @@ impl VaneApp {
             self.top_bar_opened_at = None;
             self.top_bar_sug_menu = None;
             self.suggest_selected = None;
-            self.top_search_anim.reset();
-            self.top_search_backdrop = None;
             self.toggle_shield_popover(frame, ctx, true);
         }
         if open_history {
             self.toggle_history_popover();
-            self.top_search_anim.reset();
-            self.top_search_backdrop = None;
             close_top = true;
         }
         if toggle_bm {
@@ -12908,8 +12568,6 @@ impl VaneApp {
             self.top_bar_opened_at = None;
             self.top_bar_sug_menu = None;
             self.suggest_dismissed = true;
-            self.top_search_anim.reset();
-            self.top_search_backdrop = None;
         } else if close_top {
             self.top_bar_open = false;
             self.top_bar_focused = false;
@@ -21501,11 +21159,10 @@ impl VaneApp {
         focused_id: u64,
         current_url: &str,
     ) {
-        if !is_vane_process_foreground()
+        if !self.quick_search_open
+            || !is_vane_process_foreground()
             || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
         {
-            self.quick_search_anim.reset();
-            self.quick_search_backdrop = None;
             return;
         }
         let root_rect = ctx
@@ -21592,9 +21249,7 @@ impl VaneApp {
         let row_h = 34.0_f32;
         let top_h = 42.0_f32;
         let gap_h = 6.0_f32;
-        let top_pad = 22.0_f32;
-        let side_pad = 10.0_f32;
-        let bottom_pad = 12.0_f32;
+        let sheet_rad = 16.0_f32;
         let cmd_answer = evaluate_command(q_trim, &self.fx_rates_usd);
         let cmd_h = if cmd_answer.is_some() { 64.0_f32 } else { 0.0 };
         let suggest_h = if suggestions.is_empty() {
@@ -21602,69 +21257,23 @@ impl VaneApp {
         } else {
             8.0 + (suggestions.len() as f32) * row_h + 6.0
         };
-        let target_sheet_h = if cmd_h > 0.0 || suggest_h > 0.0 {
+        let sheet_h = if cmd_h > 0.0 || suggest_h > 0.0 {
             cmd_h + suggest_h + 2.0
         } else {
             0.0
         };
-        let still_moving = self.quick_search_anim.step_open(
-            self.quick_search_open,
-            target_sheet_h > 0.0,
-            target_sheet_h,
-            Instant::now(),
-        );
-        if !self.quick_search_anim.is_mounted() {
-            self.quick_search_backdrop = None;
-            return;
-        }
-        let anim_t = self.quick_search_anim.capsule_t();
-        let c_alpha = self.quick_search_anim.capsule_alpha();
-        let is_priming = self.quick_search_anim.is_priming();
-        let sh_t = self.quick_search_anim.sheet_t(true);
-        let sh_h = self.quick_search_anim.sheet_height();
-        let max_sheet_h = 64.0 + 8.0 + 6.0 * row_h + 6.0 + 2.0;
-        let card_w = (root_rect.width() - 80.0).min(568.0).max(360.0).round();
-        let pop_w = card_w + side_pad * 2.0;
-        let pop_h = (top_pad + top_h + gap_h + max_sheet_h + bottom_pad).round();
-        let pop_x = (root_rect.center().x - card_w * 0.5 - side_pad).round();
-        let pop_y = (root_rect.min.y + root_rect.height() * 0.16 - top_pad)
+        let pop_w = (root_rect.width() - 80.0).min(568.0).max(360.0).round();
+        let pop_h = if sheet_h > 0.0 {
+            (top_h + gap_h + sheet_h).round()
+        } else {
+            top_h.round()
+        };
+        let pop_x = (root_rect.center().x - pop_w * 0.5).round();
+        let pop_y = (root_rect.min.y + root_rect.height() * 0.16)
             .max(root_rect.min.y + 24.0)
             .round();
 
         let dark = self.dark_mode();
-        let ppp = ctx.pixels_per_point().max(1.0);
-        let cap_origin_px = ((pop_x * ppp).round() as i32, (pop_y * ppp).round() as i32);
-        let cap_max_h_px = (pop_h * ppp).round() as i32;
-        let cap_w_px = (pop_w * ppp).round() as i32;
-        let need_qs_cap = self.quick_search_backdrop.as_ref().is_none_or(|b| {
-            b.style != self.state.window_surface_style
-                || b.material != self.state.button_material_style
-                || b.dark != dark
-                || (b.req_origin_px.0 - cap_origin_px.0).abs() > 2
-                || (b.req_origin_px.1 - cap_origin_px.1).abs() > 2
-                || (b.req_size_px.0 - cap_w_px).abs() > 2
-        });
-        if need_qs_cap {
-            self.quick_search_backdrop = capture_popup_backdrop_cache(
-                ctx,
-                "vane_quick_search_bd",
-                cap_origin_px,
-                (cap_w_px, cap_max_h_px),
-                self.state.window_surface_style,
-                self.state.button_material_style,
-                dark,
-                p,
-            );
-        }
-        if self.acrylic_noise_tex.is_none() {
-            let tile = glass_fx::build_acrylic_noise_tile();
-            self.acrylic_noise_tex = Some(ctx.load_texture(
-                "vane_acrylic_noise_64",
-                tile,
-                egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
-            ));
-        }
-
         let in_grace = self
             .quick_search_opened_at
             .is_some_and(|t| t.elapsed() < Duration::from_millis(160));
@@ -21684,31 +21293,22 @@ impl VaneApp {
             "Vane Quick Search",
             egui::pos2(pop_x, pop_y),
             egui::vec2(pop_w, pop_h),
-            self.quick_search_open,
+            true,
         );
 
-        let qs_bd_clone = self.quick_search_backdrop.clone();
-        let qs_bd_ref = qs_bd_clone.as_ref();
-        let noise_id = self.acrylic_noise_tex.as_ref().map(|t| t.id());
-        let style_now = self.state.window_surface_style;
-        let qs_is_open = self.quick_search_open;
-
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
-            if is_priming {
-                ctx.request_repaint();
-                pop_ctx.request_repaint();
-            } else if still_moving {
-                ctx.request_repaint_after(Duration::from_millis(7));
-                pop_ctx.request_repaint_after(Duration::from_millis(7));
-            }
             let pop_ppp = pop_ctx.pixels_per_point().max(1.0);
-            configure_borderless_seamless_popup(frame, "Vane Quick Search", dark);
-            let live_client = query_window_screen_rect(frame, "Vane Quick Search").unwrap_or((
-                cap_origin_px.0,
-                cap_origin_px.1,
+            configure_capsule_popup_region(
+                frame,
+                "Vane Quick Search",
+                dark,
                 (pop_w * pop_ppp).round() as i32,
                 (pop_h * pop_ppp).round() as i32,
-            ));
+                (top_h * pop_ppp).round() as i32,
+                (gap_h * pop_ppp).round() as i32,
+                (sheet_h * pop_ppp).round() as i32,
+                (sheet_rad * pop_ppp).round() as i32,
+            );
             let (hov_pos, primary_pressed, esc, enter, tab_key, down, up, mod_new_tab, shift_del, focused) = pop_ctx.input(|i| {
                 (
                     i.pointer.hover_pos(),
@@ -21723,111 +21323,92 @@ impl VaneApp {
                     i.focused,
                 )
             });
-            if qs_is_open {
-                if shift_del {
-                    if let Some(sel) = self.quick_search_selected {
-                        if let Some(item) = suggestions.get(sel) {
-                            match &item.action {
-                                SuggestionAction::SwitchTab(tid)
-                                    if matches!(item.kind, SuggestionKind::OpenTab) =>
-                                {
-                                    close_tab_id = Some(*tid);
-                                }
-                                SuggestionAction::Navigate(u)
-                                    if matches!(item.kind, SuggestionKind::History) =>
-                                {
-                                    deleted_history_url = Some(u.clone());
-                                }
-                                _ => {}
+            if shift_del {
+                if let Some(sel) = self.quick_search_selected {
+                    if let Some(item) = suggestions.get(sel) {
+                        match &item.action {
+                            SuggestionAction::SwitchTab(tid)
+                                if matches!(item.kind, SuggestionKind::OpenTab) =>
+                            {
+                                close_tab_id = Some(*tid);
                             }
+                            SuggestionAction::Navigate(u)
+                                if matches!(item.kind, SuggestionKind::History) =>
+                            {
+                                deleted_history_url = Some(u.clone());
+                            }
+                            _ => {}
                         }
                     }
                 }
-                if focused {
-                    self.quick_search_was_focused = true;
-                }
-                if esc || (self.quick_search_was_focused && !focused && !in_grace) {
-                    close_qs = true;
-                } else if tab_key && site_lbl.is_some() {
-                    toggle_scope = true;
-                } else if down && !suggestions.is_empty() {
-                    self.quick_search_selected = Some(match self.quick_search_selected {
-                        Some(i) => (i + 1) % suggestions.len(),
-                        None => 0,
-                    });
-                } else if up && !suggestions.is_empty() {
-                    self.quick_search_selected = Some(match self.quick_search_selected {
-                        Some(0) | None => suggestions.len() - 1,
-                        Some(i) => i - 1,
-                    });
-                }
+            }
+            if focused {
+                self.quick_search_was_focused = true;
+            }
+            if esc || (self.quick_search_was_focused && !focused && !in_grace) {
+                close_qs = true;
+            } else if tab_key && site_lbl.is_some() {
+                toggle_scope = true;
+            } else if down && !suggestions.is_empty() {
+                self.quick_search_selected = Some(match self.quick_search_selected {
+                    Some(i) => (i + 1) % suggestions.len(),
+                    None => 0,
+                });
+            } else if up && !suggestions.is_empty() {
+                self.quick_search_selected = Some(match self.quick_search_selected {
+                    Some(0) | None => suggestions.len() - 1,
+                    Some(i) => i - 1,
+                });
             }
 
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
                 .show(pop_ctx, |ui| {
                     let sr = pop_ctx.screen_rect();
-                    let card_rect = egui::Rect::from_min_max(
-                        egui::pos2(sr.min.x + side_pad, sr.min.y + top_pad),
-                        egui::pos2(sr.max.x - side_pad, sr.max.y - bottom_pad),
+                    let pill_bar = egui::Rect::from_min_size(
+                        sr.min,
+                        egui::vec2(sr.width(), top_h),
                     );
-                    let base_pill_bar = egui::Rect::from_min_size(
-                        card_rect.min,
-                        egui::vec2(card_rect.width(), top_h),
-                    );
-                    let y_off = -(1.0 - anim_t) * 18.0;
-                    let scale = 0.94 + 0.06 * anim_t;
-                    let anim_pill_bar = egui::Rect::from_center_size(
-                        egui::pos2(base_pill_bar.center().x, base_pill_bar.center().y + y_off),
-                        egui::vec2(base_pill_bar.width() * scale, base_pill_bar.height() * scale),
-                    );
-                    let sheet_opt = if sh_t > 0.005 && sh_h > 1.0 {
-                        let sh_y_off = -(1.0 - sh_t) * 10.0;
-                        let sh_top = card_rect.min.y + top_h + gap_h + sh_y_off;
-                        let sh_max_y = (sh_top + sh_h).min(card_rect.max.y);
-                        if sh_max_y > sh_top + 1.0 {
-                            Some(egui::Rect::from_min_max(
-                                egui::pos2(card_rect.min.x, sh_top),
-                                egui::pos2(card_rect.max.x, sh_max_y),
-                            ))
-                        } else {
-                            None
-                        }
+                    let sheet_opt = if sheet_h > 1.0 {
+                        Some(egui::Rect::from_min_size(
+                            egui::pos2(sr.min.x, sr.min.y + top_h + gap_h),
+                            egui::vec2(sr.width(), sheet_h),
+                        ))
                     } else {
                         None
                     };
-                    if qs_is_open && primary_pressed {
+                    if primary_pressed {
                         if let Some(pt) = hov_pos {
-                            let inside = anim_pill_bar.contains(pt)
+                            let inside = pill_bar.contains(pt)
                                 || sheet_opt.is_some_and(|s| s.contains(pt));
                             if !inside {
                                 close_qs = true;
                             }
                         }
                     }
-                    paint_optical_capsule_sheet(
-                        ui.painter(),
-                        sr,
-                        anim_pill_bar,
-                        sheet_opt,
-                        qs_is_open,
-                        qs_bd_ref,
-                        noise_id,
-                        live_client,
-                        style_now,
-                        p,
-                        c_alpha,
-                        sh_t,
+                    ui.painter().rect_filled(pill_bar, top_h * 0.5, p.surface_elevated);
+                    ui.painter().rect_stroke(
+                        pill_bar,
+                        top_h * 0.5,
+                        egui::Stroke::new(1.0_f32, p.accent),
+                        egui::StrokeKind::Inside,
                     );
+                    if let Some(drop_card) = sheet_opt {
+                        ui.painter().rect_filled(drop_card, sheet_rad, p.surface_elevated);
+                        ui.painter().rect_stroke(
+                            drop_card,
+                            sheet_rad,
+                            egui::Stroke::new(1.0_f32, p.border),
+                            egui::StrokeKind::Inside,
+                        );
+                    }
                     let row = egui::Rect::from_min_size(
-                        egui::pos2(anim_pill_bar.min.x + 18.0, anim_pill_bar.min.y),
-                        egui::vec2((anim_pill_bar.width() - 36.0).max(200.0), anim_pill_bar.height()),
+                        egui::pos2(pill_bar.min.x + 18.0, pill_bar.min.y),
+                        egui::vec2((pill_bar.width() - 36.0).max(200.0), pill_bar.height()),
                     );
-                    if c_alpha > 0.02 {
                     let b = egui::UiBuilder::new().max_rect(row);
                     ui.scope_builder(b, |ui| {
-                        ui.set_opacity(c_alpha);
-                        ui.set_clip_rect(anim_pill_bar);
+                        ui.set_clip_rect(pill_bar);
                         ui.horizontal_centered(|ui| {
                             ui.spacing_mut().item_spacing.x = 8.0;
                             if site_active {
@@ -21980,13 +21561,9 @@ impl VaneApp {
                             }
                         });
                     });
-                    }
-
-                    if sh_t > 0.02 {
                     if let Some(drop_card) = sheet_opt {
                         let s_builder = egui::UiBuilder::new().max_rect(drop_card);
                         ui.scope_builder(s_builder, |ui| {
-                            ui.set_opacity(sh_t);
                             ui.set_clip_rect(drop_card);
                             if let Some(ans) = &cmd_answer {
                                 let ans_rect = egui::Rect::from_min_size(
@@ -22094,15 +21671,12 @@ impl VaneApp {
                             }
                         });
                     }
-                    }
                 });
         });
 
         if let Some((display_res, raw_val)) = copy_cmd_answer {
             ctx.copy_text(raw_val);
             self.quick_search_open = false;
-            self.quick_search_anim.reset();
-            self.quick_search_backdrop = None;
             self.set_notice(format!("Copied {display_res}"), false);
         } else if let Some(tid) = close_tab_id {
             self.close_tab(tid);
@@ -22114,8 +21688,6 @@ impl VaneApp {
             self.persist();
         } else if open_customize {
             self.quick_search_open = false;
-            self.quick_search_anim.reset();
-            self.quick_search_backdrop = None;
             self.settings_window_open = true;
             self.settings_section = SettingsSection::General;
         } else if toggle_scope {
@@ -22124,8 +21696,6 @@ impl VaneApp {
             self.quick_search_selected = None;
         } else if let Some(act) = chosen_action {
             self.quick_search_open = false;
-            self.quick_search_anim.reset();
-            self.quick_search_backdrop = None;
             match act {
                 SuggestionAction::Navigate(u) if open_in_new_tab => {
                     let id = self.open_new_tab_with_privacy(&u, true, focused_is_priv);
@@ -22136,8 +21706,6 @@ impl VaneApp {
         } else if submit_qs {
             let q = self.quick_search_query.trim().to_string();
             self.quick_search_open = false;
-            self.quick_search_anim.reset();
-            self.quick_search_backdrop = None;
             if !q.is_empty() {
                 // Support customizable shortcut prefixes like "yt rust", "gh egui", "rd windows"
                 let mut shortcut_target: Option<String> = None;
