@@ -81,17 +81,14 @@ pub fn capture_screen_rect_physical(
                 return Err("Screen capture failed".to_string());
             }
 
-            let mut rgba = Vec::with_capacity(bgra.len());
-            for chunk in bgra.chunks_exact(4) {
-                rgba.push(chunk[2]);
-                rgba.push(chunk[1]);
-                rgba.push(chunk[0]);
-                rgba.push(255);
+            for px in bgra.chunks_exact_mut(4) {
+                px.swap(0, 2);
+                px[3] = 255;
             }
             Ok(CapturedFrame {
                 width: w as u32,
                 height: h as u32,
-                rgba,
+                rgba: bgra,
             })
         }
     }
@@ -110,10 +107,34 @@ pub fn query_window_screen_rect<W: HasWindowHandle>(
 ) -> Option<(i32, i32, i32, i32)> {
     #[cfg(windows)]
     {
+        use std::collections::HashMap;
+        use std::sync::{Mutex, OnceLock};
         use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
         use windows_sys::Win32::UI::WindowsAndMessaging::{
             EnumWindows, FindWindowW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+            IsWindow,
         };
+
+        static RECT_HWND_CACHE: OnceLock<Mutex<HashMap<String, isize>>> = OnceLock::new();
+        let cache = RECT_HWND_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
+        if let Ok(mut guard) = cache.lock() {
+            if let Some(&hwnd_raw) = guard.get(title) {
+                let cand = hwnd_raw as HWND;
+                if !cand.is_null() && unsafe { IsWindow(cand) } != 0 {
+                    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+                    if unsafe { GetWindowRect(cand, &mut rc) } != 0 {
+                        return Some((
+                            rc.left,
+                            rc.top,
+                            (rc.right - rc.left).max(1),
+                            (rc.bottom - rc.top).max(1),
+                        ));
+                    }
+                    return None;
+                }
+                guard.remove(title);
+            }
+        }
 
         #[repr(C)]
         struct EnumCtx<'a> {
@@ -173,6 +194,9 @@ pub fn query_window_screen_rect<W: HasWindowHandle>(
         }
         if hwnd.is_null() {
             return None;
+        }
+        if let Ok(mut guard) = cache.lock() {
+            guard.insert(title.to_string(), hwnd as isize);
         }
         let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
         if unsafe { GetWindowRect(hwnd, &mut rc) } == 0 {

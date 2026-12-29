@@ -137,12 +137,18 @@ fn downscale_half(src: &[u8], w: usize, h: usize) -> (usize, usize, Vec<u8>) {
     (dw, dh, dst)
 }
 
+fn downscale_quarter(src: &[u8], w: usize, h: usize) -> (usize, usize, Vec<u8>) {
+    let (w2, h2, mid) = downscale_half(src, w, h);
+    downscale_half(&mid, w2, h2)
+}
+
 fn box_blur_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
     if radius == 0 || w == 0 || h == 0 {
         dst.copy_from_slice(src);
         return;
     }
     let span = (radius * 2 + 1) as u32;
+    let inv_span: u32 = ((1u32 << 16) + span / 2) / span;
     for y in 0..h {
         let row = y * w * 4;
         let mut sr: u32 = 0;
@@ -163,9 +169,9 @@ fn box_blur_h(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
 
         for x in 0..w {
             let oi = row + x * 4;
-            dst[oi] = (sr / span) as u8;
-            dst[oi + 1] = (sg / span) as u8;
-            dst[oi + 2] = (sb / span) as u8;
+            dst[oi] = ((sr * inv_span) >> 16).min(255) as u8;
+            dst[oi + 1] = ((sg * inv_span) >> 16).min(255) as u8;
+            dst[oi + 2] = ((sb * inv_span) >> 16).min(255) as u8;
             dst[oi + 3] = 255;
 
             let rem_x = x.saturating_sub(radius);
@@ -185,6 +191,7 @@ fn box_blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
         return;
     }
     let span = (radius * 2 + 1) as u32;
+    let inv_span: u32 = ((1u32 << 16) + span / 2) / span;
     let stride = w * 4;
     for x in 0..w {
         let col = x * 4;
@@ -205,9 +212,9 @@ fn box_blur_v(src: &[u8], dst: &mut [u8], w: usize, h: usize, radius: usize) {
 
         for y in 0..h {
             let oi = y * stride + col;
-            dst[oi] = (sr / span) as u8;
-            dst[oi + 1] = (sg / span) as u8;
-            dst[oi + 2] = (sb / span) as u8;
+            dst[oi] = ((sr * inv_span) >> 16).min(255) as u8;
+            dst[oi + 1] = ((sg * inv_span) >> 16).min(255) as u8;
+            dst[oi + 2] = ((sb * inv_span) >> 16).min(255) as u8;
             dst[oi + 3] = 255;
 
             let rem_y = y.saturating_sub(radius);
@@ -255,7 +262,12 @@ pub fn build_glass_backdrop_rgba(
         return (1, 1, vec![p.surface_elevated.r(), p.surface_elevated.g(), p.surface_elevated.b(), 255]);
     }
 
-    let (dw, dh, mut buf) = downscale_half(raw_rgba, w0, h0);
+    let quarter = w0 >= 256 || h0 >= 128;
+    let (dw, dh, mut buf) = if quarter {
+        downscale_quarter(raw_rgba, w0, h0)
+    } else {
+        downscale_half(raw_rgba, w0, h0)
+    };
     let effective_liquid =
         style == WindowSurfaceStyle::LiquidGlass || material == ButtonMaterialStyle::LiquidGlass;
     let effective_acrylic = style == WindowSurfaceStyle::Transparent
@@ -265,7 +277,8 @@ pub fn build_glass_backdrop_rgba(
 
     if effective_liquid && style != WindowSurfaceStyle::Opaque && style != WindowSurfaceStyle::MaterialYou {
         // Liquid Glass: crisp frosted blur + radial edge refraction + subtle R/G/B dispersion + saturation boost
-        separable_blur(&mut buf, dw, dh, 5, 2);
+        separable_blur(&mut buf, dw, dh, if quarter { 3 } else { 5 }, 2);
+        let disp = if quarter { 0.5_f32 } else { 1.0_f32 };
         let src = buf.clone();
         let (tr, tg, tb, tint_a) = if dark {
             (18.0_f32, 24.0_f32, 36.0_f32, 0.56_f32)
@@ -282,29 +295,30 @@ pub fn build_glass_backdrop_rgba(
                 let dx_n = (fx - cx) / cx.max(1.0);
                 // Stronger displacement toward bevel shoulders (nikdelvin/liquid-glass lens curve)
                 let edge = dx_n.abs().max(dy_n.abs()).clamp(0.0, 1.0);
-                let lens = ((edge - 0.58) / 0.42).clamp(0.0, 1.0).powf(2.0);
+                let t = ((edge - 0.58) / 0.42).clamp(0.0, 1.0);
+                let lens = t * t;
                 let dir_x = dx_n * lens;
                 let dir_y = dy_n * lens;
                 let pr = sample_clamped(
                     &src,
                     dw,
                     dh,
-                    (fx - dir_x * 6.0).round() as i32,
-                    (fy - dir_y * 4.5).round() as i32,
+                    (fx - dir_x * (6.0 * disp)).round() as i32,
+                    (fy - dir_y * (4.5 * disp)).round() as i32,
                 );
                 let pg = sample_clamped(
                     &src,
                     dw,
                     dh,
-                    (fx - dir_x * 4.0).round() as i32,
-                    (fy - dir_y * 3.0).round() as i32,
+                    (fx - dir_x * (4.0 * disp)).round() as i32,
+                    (fy - dir_y * (3.0 * disp)).round() as i32,
                 );
                 let pb = sample_clamped(
                     &src,
                     dw,
                     dh,
-                    (fx - dir_x * 2.0).round() as i32,
-                    (fy - dir_y * 1.5).round() as i32,
+                    (fx - dir_x * (2.0 * disp)).round() as i32,
+                    (fy - dir_y * (1.5 * disp)).round() as i32,
                 );
                 let r = pr[0] as f32;
                 let g = pg[1] as f32;
@@ -324,7 +338,7 @@ pub fn build_glass_backdrop_rgba(
         }
     } else if effective_acrylic && style != WindowSurfaceStyle::Opaque && style != WindowSurfaceStyle::MaterialYou {
         // Windows Acrylic: deep 3-pass blur + luminosity compression + tint overlay + 2.2% noise grain
-        separable_blur(&mut buf, dw, dh, 10, 3);
+        separable_blur(&mut buf, dw, dh, if quarter { 5 } else { 10 }, 3);
         let (target_lum, tr, tg, tb, tint_a) = if dark {
             (40.0_f32, 34.0_f32, 38.0_f32, 46.0_f32, 0.70_f32)
         } else {
@@ -367,7 +381,7 @@ pub fn build_glass_backdrop_rgba(
         let mr = avg_r as f32 / count as f32;
         let mg = avg_g as f32 / count as f32;
         let mb = avg_b as f32 / count as f32;
-        separable_blur(&mut buf, dw, dh, 14, 2);
+        separable_blur(&mut buf, dw, dh, if quarter { 7 } else { 14 }, 2);
         for px in buf.chunks_exact_mut(4) {
             let sr = px[0] as f32 * 0.5 + mr * 0.5;
             let sg = px[1] as f32 * 0.5 + mg * 0.5;
@@ -491,5 +505,23 @@ mod tests {
             min_r,
             max_r
         );
+    }
+
+    #[test]
+    fn large_backdrop_uses_fast_quarter_res_downscale() {
+        let raw = make_gradient_rgba(800, 400);
+        let p = palette(ThemeMode::Ink, AccentTheme::Cloud);
+        let (dw, dh, out) = build_glass_backdrop_rgba(
+            &raw,
+            800,
+            400,
+            WindowSurfaceStyle::LiquidGlass,
+            ButtonMaterialStyle::LiquidGlass,
+            true,
+            p,
+        );
+        assert_eq!((dw, dh), (200, 100));
+        assert_eq!(out.len(), 200 * 100 * 4);
+        assert!(out.chunks_exact(4).all(|px| px[3] == 255));
     }
 }

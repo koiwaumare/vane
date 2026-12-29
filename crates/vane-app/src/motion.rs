@@ -29,16 +29,22 @@ pub enum VMotionPreset {
     Sweet,
     /// Silky damped inertia for meters, visualizers, and progress bars.
     Silky,
+    /// Critically damped (~190–210 ms) silky entrance for floating search capsules.
+    Glide,
+    /// Crisp critically damped (~135–150 ms) exit for floating search capsules.
+    Dismiss,
 }
 
 impl VMotionPreset {
     pub fn params(self) -> (f32, f32) {
-        // Tightly critically damped springs (zero bounce, crisp ~60-100ms settle).
+        // Tightly critically damped springs (zero bounce, crisp settle).
         match self {
             VMotionPreset::Snappy => (1600.0, 80.0),
             VMotionPreset::Fluid => (1225.0, 70.0),
             VMotionPreset::Sweet => (1024.0, 64.0),
             VMotionPreset::Silky => (784.0, 56.0),
+            VMotionPreset::Glide => (625.0, 50.0),
+            VMotionPreset::Dismiss => (900.0, 60.0),
         }
     }
 }
@@ -213,6 +219,169 @@ pub fn smooth_value(ctx: &egui::Context, id: egui::Id, target: f32, secs: f32) -
     spring_float(ctx, id, target, preset)
 }
 
+/// Frame-0-gated critically damped reveal controller for floating search capsules.
+///
+/// Prevents Win32 HWND/WGL creation latency from eating the first 40–60 ms of the entrance
+/// animation by holding `t = 0.0` until after Frame 0 presents, then advancing with clamped `dt`.
+#[derive(Debug, Clone)]
+pub struct PopupRevealMotion {
+    mounted: bool,
+    present_frames: u8,
+    spring: VMotionSpring,
+    sheet_spring: VMotionSpring,
+    sheet_height_spring: VMotionSpring,
+    last_frame: Option<std::time::Instant>,
+}
+
+impl Default for PopupRevealMotion {
+    fn default() -> Self {
+        Self {
+            mounted: false,
+            present_frames: 0,
+            spring: VMotionSpring::new(0.0),
+            sheet_spring: VMotionSpring::new(0.0),
+            sheet_height_spring: VMotionSpring::new(0.0),
+            last_frame: None,
+        }
+    }
+}
+
+impl PopupRevealMotion {
+    pub fn reset(&mut self) {
+        self.mounted = false;
+        self.present_frames = 0;
+        self.spring = VMotionSpring::new(0.0);
+        self.sheet_spring = VMotionSpring::new(0.0);
+        self.sheet_height_spring = VMotionSpring::new(0.0);
+        self.last_frame = None;
+    }
+
+    pub fn is_mounted(&self) -> bool {
+        self.mounted
+    }
+
+    pub fn step_open(
+        &mut self,
+        open: bool,
+        target_sheet_open: bool,
+        target_sheet_h: f32,
+        now: std::time::Instant,
+    ) -> bool {
+        let tgt_h = target_sheet_h.max(0.0);
+        if is_reduce_motion() {
+            self.mounted = open;
+            self.present_frames = if open { 2 } else { 0 };
+            self.spring = VMotionSpring::new(if open { 1.0 } else { 0.0 });
+            self.sheet_spring = VMotionSpring::new(if open && target_sheet_open {
+                1.0
+            } else {
+                0.0
+            });
+            self.sheet_height_spring = VMotionSpring::new(tgt_h);
+            self.last_frame = None;
+            return false;
+        }
+        if !open && !self.mounted {
+            return false;
+        }
+        if open && !self.mounted {
+            self.mounted = true;
+            self.present_frames = 0;
+            self.spring = VMotionSpring::new(0.0);
+            self.sheet_spring = VMotionSpring::new(0.0);
+            self.sheet_height_spring = VMotionSpring::new(tgt_h);
+            self.last_frame = None;
+            return true;
+        }
+        if self.present_frames == 0 {
+            self.spring.pos = 0.0;
+            self.spring.vel = 0.0;
+            self.sheet_spring.pos = 0.0;
+            self.sheet_spring.vel = 0.0;
+            self.sheet_height_spring = VMotionSpring::new(tgt_h);
+            self.present_frames = 1;
+            self.last_frame = None;
+            return true;
+        }
+        let dt = if self.present_frames == 1 {
+            self.present_frames = 2;
+            self.last_frame = Some(now);
+            0.012_f32
+        } else {
+            let elapsed = self
+                .last_frame
+                .map(|prev| now.duration_since(prev).as_secs_f32())
+                .unwrap_or(0.016);
+            self.last_frame = Some(now);
+            elapsed.clamp(0.004, 0.020)
+        };
+
+        let moving_main = self.spring.step(
+            if open { 1.0 } else { 0.0 },
+            dt,
+            if open {
+                VMotionPreset::Glide
+            } else {
+                VMotionPreset::Dismiss
+            },
+        );
+        let sheet_target = if open && target_sheet_open { 1.0 } else { 0.0 };
+        let moving_sheet = self.sheet_spring.step(
+            sheet_target,
+            dt,
+            if target_sheet_open {
+                VMotionPreset::Glide
+            } else {
+                VMotionPreset::Dismiss
+            },
+        );
+        let moving_h = if self.sheet_spring.pos < 0.02 && tgt_h > 0.0 {
+            self.sheet_height_spring = VMotionSpring::new(tgt_h);
+            false
+        } else {
+            let _ = self
+                .sheet_height_spring
+                .step(tgt_h, dt, VMotionPreset::Fluid);
+            let dist = (tgt_h - self.sheet_height_spring.pos).abs();
+            let speed = self.sheet_height_spring.vel.abs();
+            if dist < 0.5 && speed < 1.0 {
+                self.sheet_height_spring.pos = tgt_h;
+                self.sheet_height_spring.vel = 0.0;
+                false
+            } else {
+                true
+            }
+        };
+
+        if !open && !moving_main && self.spring.pos <= 0.005 {
+            self.reset();
+            return false;
+        }
+        moving_main || moving_sheet || moving_h
+    }
+
+    pub fn capsule_t(&self) -> f32 {
+        self.spring.pos.clamp(0.0, 1.0)
+    }
+
+    pub fn capsule_alpha(&self) -> f32 {
+        (self.capsule_t() * 1.35).clamp(0.0, 1.0)
+    }
+
+    pub fn sheet_t(&self, stagger: bool) -> f32 {
+        let base = if stagger {
+            ((self.capsule_t() - 0.14) / 0.86).clamp(0.0, 1.0)
+        } else {
+            self.capsule_t()
+        };
+        (base * self.sheet_spring.pos.clamp(0.0, 1.0)).clamp(0.0, 1.0)
+    }
+
+    pub fn sheet_height(&self) -> f32 {
+        self.sheet_height_spring.pos.max(0.0)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -224,6 +393,8 @@ mod tests {
             VMotionPreset::Fluid,
             VMotionPreset::Sweet,
             VMotionPreset::Silky,
+            VMotionPreset::Glide,
+            VMotionPreset::Dismiss,
         ] {
             let mut s = VMotionSpring::new(0.0);
             for _ in 0..180 {
@@ -263,6 +434,81 @@ mod tests {
         assert!((val - 1.0).abs() < f32::EPSILON);
         let val2 = spring_float(&ctx, egui::Id::new("rm_test"), 0.0, VMotionPreset::Fluid);
         assert!(val2.abs() < f32::EPSILON);
+        set_reduce_motion(prev);
+    }
+
+    #[test]
+    fn popup_reveal_motion_gates_frame_zero_and_glides_smoothly() {
+        let prev = is_reduce_motion();
+        set_reduce_motion(false);
+        let mut m = PopupRevealMotion::default();
+        let t0 = std::time::Instant::now();
+        // Mount call
+        assert!(m.step_open(true, true, 160.0, t0));
+        assert!(m.is_mounted());
+        assert_eq!(m.capsule_t(), 0.0);
+        // Frame-0 gate holds at 0.0 even after long HWND creation delay
+        assert!(m.step_open(true, true, 160.0, t0 + std::time::Duration::from_millis(80)));
+        assert_eq!(m.capsule_t(), 0.0);
+        // Frame 1 starts moving smoothly with clamped small dt
+        assert!(m.step_open(true, true, 160.0, t0 + std::time::Duration::from_millis(96)));
+        assert!(m.capsule_t() > 0.0 && m.capsule_t() < 0.25);
+        // Settle over ~40 frames
+        let mut t = t0 + std::time::Duration::from_millis(96);
+        for _ in 0..45 {
+            t += std::time::Duration::from_millis(16);
+            m.step_open(true, true, 160.0, t);
+        }
+        assert!((m.capsule_t() - 1.0).abs() < 0.02);
+        assert!((m.sheet_t(true) - 1.0).abs() < 0.03);
+        assert!((m.sheet_height() - 160.0).abs() < 1.0);
+        set_reduce_motion(prev);
+    }
+
+    #[test]
+    fn popup_reveal_motion_mid_flight_reopen_preserves_momentum() {
+        let prev = is_reduce_motion();
+        set_reduce_motion(false);
+        let mut m = PopupRevealMotion::default();
+        let mut t = std::time::Instant::now();
+        m.step_open(true, false, 0.0, t);
+        t += std::time::Duration::from_millis(16);
+        m.step_open(true, false, 0.0, t);
+        for _ in 0..20 {
+            t += std::time::Duration::from_millis(16);
+            m.step_open(true, false, 0.0, t);
+        }
+        let open_pos = m.capsule_t();
+        assert!(open_pos > 0.8);
+        // Start closing for 3 frames
+        for _ in 0..3 {
+            t += std::time::Duration::from_millis(16);
+            m.step_open(false, false, 0.0, t);
+        }
+        let mid_close = m.capsule_t();
+        assert!(m.is_mounted());
+        assert!(mid_close > 0.1 && mid_close < open_pos);
+        // Re-open mid-flight: should keep mounted and resume from mid_close
+        t += std::time::Duration::from_millis(16);
+        m.step_open(true, false, 0.0, t);
+        assert!(m.is_mounted());
+        assert!(m.capsule_t() >= mid_close * 0.8);
+        set_reduce_motion(prev);
+    }
+
+    #[test]
+    fn popup_reveal_motion_respects_reduce_motion() {
+        let prev = is_reduce_motion();
+        set_reduce_motion(true);
+        let mut m = PopupRevealMotion::default();
+        let t0 = std::time::Instant::now();
+        assert!(!m.step_open(true, true, 120.0, t0));
+        assert!(m.is_mounted());
+        assert!((m.capsule_t() - 1.0).abs() < f32::EPSILON);
+        assert!((m.sheet_t(true) - 1.0).abs() < f32::EPSILON);
+        assert!(!m.step_open(false, false, 0.0, t0));
+        assert!(!m.is_mounted());
+        assert_eq!(m.capsule_t(), 0.0);
         set_reduce_motion(prev);
     }
 }
