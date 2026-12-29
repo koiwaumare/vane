@@ -447,8 +447,8 @@ html[data-theme="dark"] .newtab-wrap.card-translucent {{
   box-shadow: 0 10px 30px rgba(0, 0, 0, 0.38), inset 0 1px 0 rgba(255, 255, 255, 0.06);
 }}
 .newtab-wrap.is-private .priv-stat {{
-  background: rgba(255, 255, 255, 0.045);
-  border-color: rgba(255, 255, 255, 0.09);
+  background: transparent;
+  border-color: rgba(255, 255, 255, 0.11);
 }}
 .newtab-wrap.is-private .fav-squircle {{
   background: rgba(22, 26, 40, 0.88);
@@ -947,16 +947,32 @@ html[data-theme="dark"] .newtab-wrap.card-translucent .mg-brief-card {{
 .priv-stats {{
   display: grid;
   grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: 12px;
-}}
-@media (max-width: 720px) {{
-  .priv-stats {{ grid-template-columns: repeat(2, minmax(0, 1fr)); }}
+  gap: 0;
+  border-top: 1px solid var(--nt-line);
+  border-bottom: 1px solid var(--nt-line);
+  padding: 14px 0;
 }}
 .priv-stat {{
-  background: rgba(118, 118, 128, 0.08);
-  border: 1px solid var(--nt-line);
-  border-radius: 12px;
-  padding: 12px 14px;
+  background: transparent;
+  border: none;
+  border-left: 1px solid var(--nt-line);
+  border-radius: 0;
+  padding: 2px 16px;
+}}
+.priv-stat:first-child {{
+  padding-left: 0;
+  border-left: none;
+}}
+@media (max-width: 720px) {{
+  .priv-stats {{
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 0;
+    padding: 12px 0;
+  }}
+  .priv-stat:nth-child(odd) {{
+    padding-left: 0;
+    border-left: none;
+  }}
 }}
 .priv-stat-num {{
   font-size: 16px;
@@ -1589,10 +1605,9 @@ html[data-theme="dark"] .sf-row {{
   border-bottom: 1px solid rgba(128, 128, 128, 0.22);
 }}
 .mg-brief-label {{
-  font-size: 11px;
-  font-weight: 700;
-  letter-spacing: 0.06em;
-  text-transform: uppercase;
+  font-size: 12px;
+  font-weight: 600;
+  letter-spacing: -0.01em;
 }}
 .mg-brief-sub {{
   font-size: 11px;
@@ -1711,8 +1726,8 @@ html[data-theme="dark"] .sf-row {{
 }}
 .customize-btn {{
   position: fixed;
+  top: 16px;
   right: 18px;
-  bottom: 18px;
   width: 38px;
   height: 38px;
   z-index: 45;
@@ -1750,20 +1765,87 @@ html[data-theme="dark"] .customize-btn:hover {{
 .customize-pop {{
   display: none;
   position: fixed;
+  top: 62px;
   right: 18px;
-  bottom: 64px;
-  z-index: 46;
-  width: 268px;
-  background: var(--nt-tile);
-  color: var(--nt-ink);
-  border: 1px solid var(--nt-line);
+  width: 292px;
+  max-height: calc(100vh - 84px);
+  overflow-y: auto;
+  background: rgba(255, 255, 255, 0.92);
+  -webkit-backdrop-filter: blur(26px) saturate(180%);
+  backdrop-filter: blur(26px) saturate(180%);
+  color: #1C1C1E;
+  border: 1px solid rgba(15, 23, 42, 0.10);
   border-radius: 16px;
-  padding: 14px;
-  box-shadow: 0 10px 28px rgba(0, 0, 0, 0.16);
-  z-index: 50;
+  padding: 16px;
+  box-shadow: 0 20px 48px rgba(15, 23, 42, 0.18), 0 4px 12px rgba(15, 23, 42, 0.08);
+  z-index: 60;
+}}
+html[data-theme="dark"] .customize-pop {{
+  background: rgba(24, 27, 35, 0.92);
+  color: #F5F5F7;
+  border-color: rgba(255, 255, 255, 0.14);
+  box-shadow: 0 22px 52px rgba(0, 0, 0, 0.48);
 }}
 .customize-pop.open {{
   display: block;
+}}
+.customize-pop .sf-seg {{
+  width: 100%;
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+}}
+.customize-pop .sf-seg button {{
+  width: 100%;
+  text-align: center;
+  padding: 5px 8px;
+}}
+.cust-head {{
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  padding-bottom: 10px;
+  margin-bottom: 6px;
+  border-bottom: 1px solid var(--nt-line);
+}}
+.cust-title {{
+  font-size: 13.5px;
+  font-weight: 600;
+  letter-spacing: -0.015em;
+}}
+.cust-close {{
+  width: 26px;
+  height: 26px;
+  padding: 0;
+  border: none;
+  border-radius: 999px;
+  background: transparent;
+  color: var(--nt-muted);
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: background 110ms ease, color 110ms ease;
+}}
+.cust-close:hover {{
+  background: rgba(118, 118, 128, 0.14);
+  color: var(--nt-ink);
+}}
+.cust-group {{
+  display: flex;
+  flex-direction: column;
+  gap: 8px;
+  padding: 10px 0;
+  border-top: 1px solid var(--nt-line);
+}}
+.cust-group-lbl {{
+  font-size: 12px;
+  font-weight: 500;
+  color: var(--nt-ink);
+}}
+.cust-sub-lbl {{
+  font-size: 11px;
+  color: var(--nt-muted);
+  margin-top: 2px;
 }}
 .news-hero {{
   width: 100%;
@@ -1786,7 +1868,7 @@ html[data-theme="dark"] .customize-btn:hover {{
 .wp-grid {{
   display: grid;
   grid-template-columns: repeat(3, minmax(0, 1fr));
-  gap: 6px;
+  gap: 8px;
   width: 100%;
 }}
 .wp-chip {{
@@ -1810,15 +1892,33 @@ html[data-theme="dark"] .customize-btn:hover {{
 .wp-chip.active {{
   border-color: var(--accent);
 }}
+.wp-none-btn {{
+  height: 46px;
+  border-radius: 10px;
+  border: 2px solid var(--nt-line);
+  background: var(--surface);
+  color: var(--nt-ink);
+  font-size: 12px;
+  font-weight: 500;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  cursor: pointer;
+  transition: border-color 120ms ease;
+}}
+.wp-none-btn.active {{
+  border-color: var(--accent);
+}}
 .wp-photo-btn {{
   position: relative;
   height: 46px;
-  border-radius: 8px;
+  border-radius: 10px;
   border: 2px solid var(--border);
   overflow: hidden;
   padding: 0;
   cursor: pointer;
   background: var(--surface-alt);
+  transition: border-color 120ms ease;
 }}
 .wp-photo-btn.active {{
   border-color: var(--accent);
@@ -3915,11 +4015,18 @@ html[data-material="material_you"] .nt-glance-chip {{
   }}
   const custBtn = document.getElementById("customize-toggle");
   const custPop = document.getElementById("customize-popover");
+  const custClose = document.getElementById("customize-close");
   if (custBtn && custPop) {{
     custBtn.addEventListener("click", function(ev) {{
       ev.stopPropagation();
       custPop.classList.toggle("open");
     }});
+    if (custClose) {{
+      custClose.addEventListener("click", function(ev) {{
+        ev.stopPropagation();
+        custPop.classList.remove("open");
+      }});
+    }}
     document.addEventListener("click", function(ev) {{
       if (!custPop.contains(ev.target) && ev.target !== custBtn) {{
         custPop.classList.remove("open");
@@ -4833,7 +4940,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     let shield_title = if data.is_private {
         "Vane Veil Active"
     } else if data.shield_enabled {
-        "Vane Shield (VaneSDK) Active"
+        "Vane Shield Active"
     } else if data.ublock_active {
         "uBlock Origin Lite Active"
     } else {
@@ -4928,7 +5035,7 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         </div>
         <div class="priv-stats">
           <div class="priv-stat"><div class="priv-stat-num">{}</div><div class="priv-stat-lbl">{breakdown}</div></div>
-          <div class="priv-stat"><div class="priv-stat-num">{mode_stat}</div><div class="priv-stat-lbl">Vane Shield (VaneSDK)</div></div>
+          <div class="priv-stat"><div class="priv-stat-num">{mode_stat}</div><div class="priv-stat-lbl">Protection Mode</div></div>
           <div class="priv-stat"><div class="priv-stat-num">{}</div><div class="priv-stat-lbl">Encrypted DNS (DoH)</div></div>
           <div class="priv-stat"><div class="priv-stat-num">{cookies_status}</div><div class="priv-stat-lbl">3rd-party cookies</div></div>
         </div>
@@ -5001,12 +5108,12 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
         let cs_trans = if data.newtab_card_style == "translucent" { "active" } else { "" };
         let cs_opaq = if data.newtab_card_style == "opaque" { "active" } else { "" };
         let wp_id = data.newtab_wallpaper_id.as_str();
-        let wp_act = |id: &str| if wp_id == id { " active" } else { "" };
+        let none_active = if wp_id.is_empty() || wp_id == "none" { " active" } else { "" };
         let auto_off = if data.wallpaper_auto_switch == "off" { "active" } else { "" };
         let auto_tab = if data.wallpaper_auto_switch == "every_tab" { "active" } else { "" };
         let auto_day = if data.wallpaper_auto_switch == "daily" { "active" } else { "" };
-        let mut photo_grid = String::from(
-            r#"<button type="button" class="wp-chip light-txt" style="height:46px;background:#F5F5F7;border-color:#CBD5E1;" data-cmd="wallpaper:none">None</button>"#,
+        let mut photo_grid = format!(
+            r#"<button type="button" class="wp-none-btn{none_active}" data-cmd="wallpaper:none">None</button>"#,
         );
         for (pid, ptitle, purl) in data.wallpaper_photos.iter().take(11) {
             let active_cls = if wp_id == purl || wp_id == pid { " active" } else { "" };
@@ -5023,26 +5130,32 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
   <svg width="16" height="16" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M4 7h16M4 12h16M4 17h16" stroke="currentColor" stroke-width="2" stroke-linecap="round"/><circle cx="9" cy="7" r="2.2" fill="currentColor"/><circle cx="15" cy="12" r="2.2" fill="currentColor"/><circle cx="11" cy="17" r="2.2" fill="currentColor"/></svg>
 </button>
 <div id="customize-popover" class="customize-pop" role="dialog" aria-label="Customize Start Page">
+  <div class="cust-head">
+    <span class="cust-title">Customize</span>
+    <button type="button" id="customize-close" class="cust-close" aria-label="Close Customize">
+      <svg width="14" height="14" viewBox="0 0 24 24" fill="none" aria-hidden="true"><path d="M6 6l12 12M18 6L6 18" stroke="currentColor" stroke-width="2" stroke-linecap="round"/></svg>
+    </button>
+  </div>
   <div class="cust-row"><span>Favorites</span><button type="button" class="btn-ghost" data-cmd="newtab_pins_toggle">{pin_btn}</button></div>
   <div class="cust-row"><span>Recently Visited</span><button type="button" class="btn-ghost" data-cmd="newtab_recent_toggle">{rec_btn}</button></div>
-  <div class="cust-row" style="flex-direction:column;align-items:flex-start;gap:6px;">
-    <span>Media Insights</span>
+  <div class="cust-group">
+    <span class="cust-group-lbl">Media Insights</span>
     <div class="sf-seg">
       <button type="button" class="{mo}" data-cmd="news_mode:off">Off</button>
       <button type="button" class="{mp}" data-cmd="news_mode:partial">Partial</button>
       <button type="button" class="{mf}" data-cmd="news_mode:full">Full</button>
     </div>
-    <span style="font-size:11px;color:var(--muted);margin-top:2px;">Card Surface</span>
+    <span class="cust-sub-lbl">Card Surface</span>
     <div class="sf-seg">
       <button type="button" class="{cs_glass}" data-cmd="newtab_card_style:glass">Glass</button>
       <button type="button" class="{cs_trans}" data-cmd="newtab_card_style:translucent">Translucent</button>
       <button type="button" class="{cs_opaq}" data-cmd="newtab_card_style:opaque">Opaque</button>
     </div>
   </div>
-  <div class="cust-row" style="flex-direction:column;align-items:flex-start;gap:6px;">
-    <span>Wallpaper Photos</span>
+  <div class="cust-group" style="padding-bottom:2px;">
+    <span class="cust-group-lbl">Wallpaper Photos</span>
     <div class="wp-grid">{photo_grid}</div>
-    <span style="font-size:11px;color:var(--muted);margin-top:2px;">Auto-switch wallpaper</span>
+    <span class="cust-sub-lbl">Auto-switch wallpaper</span>
     <div class="sf-seg">
       <button type="button" class="{auto_off}" data-cmd="wallpaper_auto:off">Off</button>
       <button type="button" class="{auto_tab}" data-cmd="wallpaper_auto:every_tab">Every Tab</button>
@@ -5052,10 +5165,8 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
       <button type="button" class="btn-ghost" style="flex:1;" data-cmd="wallpaper_refresh">New Photos</button>
       <button type="button" class="btn-ghost" style="flex:1;" data-cmd="wallpaper_pick">Upload...</button>
     </div>
-    <div style="display:none;">{}</div>
   </div>
 </div>"##,
-            wp_act(""),
         )
     };
 
@@ -9012,5 +9123,31 @@ mod tests {
         assert!(lg_html.contains("<feColorMatrix in=\"dispB\""));
         assert!(lg_html.contains("blur(30px) saturate(125%)"));
         assert!(lg_html.contains("feTurbulence"));
+    }
+
+    #[test]
+    fn newtab_customize_top_right_and_clean_privacy_strip() {
+        let d = sample_data();
+        let (_t, html) = build_internal_page_html("vane://newtab", &d);
+        assert!(
+            html.contains(".customize-btn {\n  position: fixed;\n  top: 16px;\n  right: 18px;"),
+            "customize trigger must anchor top-right"
+        );
+        assert!(
+            !html.contains("\n  bottom: 18px;"),
+            "customize trigger must not anchor bottom-right over Media Insights"
+        );
+        assert!(
+            html.contains(".customize-pop {\n  display: none;\n  position: fixed;\n  top: 62px;\n  right: 18px;"),
+            "customize popover must open downward from top-right"
+        );
+        assert!(
+            !html.contains("\n  bottom: 64px;"),
+            "customize popover must not overlap Media Insights controls"
+        );
+        assert!(
+            !html.contains("Vane Shield (VaneSDK)"),
+            "Privacy Report must not expose internal SDK jargon"
+        );
     }
 }

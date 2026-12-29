@@ -626,23 +626,47 @@ pub fn draw_more_dots_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
     }
 }
 
-/// Concentric acoustic soundwave logo for Vane Acoustics / Spatial Audio.
+/// Canonical 5-bar symmetrical waveform spec for the Vane Acoustics emblem.
+/// Each entry is `(x_offset, base_half_height, live_band_index)`.
+pub(crate) const ACOUSTICS_BARS: [(f32, f32, usize); 5] = [
+    (-4.3, 2.3, 2),
+    (-2.15, 4.5, 6),
+    (0.0, 6.0, 10),
+    (2.15, 4.5, 14),
+    (4.3, 2.3, 18),
+];
+
+/// Symmetrical 5-bar acoustic soundwave logo for Vane Acoustics / Spatial Audio.
 pub fn draw_acoustics_icon(painter: &egui::Painter, c: Pos2, size: f32, color: Color32) {
+    draw_acoustics_icon_live(painter, c, size, color, None);
+}
+
+/// Canonical Vane Acoustics emblem with optional gentle live-band breathing.
+/// Always draws the exact same 5 symmetrical rounded capsule bars at every size.
+pub fn draw_acoustics_icon_live(
+    painter: &egui::Painter,
+    c: Pos2,
+    size: f32,
+    color: Color32,
+    bands: Option<&[f32; 28]>,
+) {
     let s = size / 12.0;
-    let st = Stroke::new((1.45_f32 * s).max(1.1), color);
-    // Center waveform bar triad (crisp, legible at 12px and 20px)
-    let bars: &[(f32, f32)] = &[
-        (-4.2, 2.6),
-        (-2.1, 4.8),
-        (0.0, 6.2),
-        (2.1, 4.2),
-        (4.2, 2.2),
-    ];
-    for &(dx, hh) in bars {
+    let bar_w = (1.55_f32 * s).max(1.25);
+    let radius = bar_w * 0.5;
+    for &(dx, base_hh, band_idx) in &ACOUSTICS_BARS {
+        let hh = match bands {
+            Some(b) => {
+                let amp = b[band_idx].clamp(0.0, 1.0);
+                base_hh * (0.72 + 0.34 * amp)
+            }
+            None => base_hh,
+        };
         let x = c.x + dx * s;
-        painter.line_segment(
-            [Pos2::new(x, c.y - hh * s), Pos2::new(x, c.y + hh * s)],
-            st,
+        let bar_h = (hh * 2.0 * s).max(bar_w);
+        painter.rect_filled(
+            egui::Rect::from_center_size(Pos2::new(x, c.y), Vec2::new(bar_w, bar_h)),
+            radius,
+            color,
         );
     }
 }
@@ -1503,5 +1527,20 @@ pub fn draw_song_id_icon(painter: &egui::Painter, c: Pos2, color: Color32) {
             pts.push(Pos2::new(c.x + a.cos() * r, c.y + a.sin() * r));
         }
         painter.add(Shape::line(pts, st));
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::ACOUSTICS_BARS;
+
+    #[test]
+    fn acoustics_icon_spec_is_five_symmetric_bars() {
+        assert_eq!(ACOUSTICS_BARS.len(), 5);
+        assert_eq!(ACOUSTICS_BARS[0].0, -ACOUSTICS_BARS[4].0);
+        assert_eq!(ACOUSTICS_BARS[0].1, ACOUSTICS_BARS[4].1);
+        assert_eq!(ACOUSTICS_BARS[1].0, -ACOUSTICS_BARS[3].0);
+        assert_eq!(ACOUSTICS_BARS[1].1, ACOUSTICS_BARS[3].1);
+        assert_eq!(ACOUSTICS_BARS[2].0, 0.0);
     }
 }

@@ -12,7 +12,8 @@ mod widgets;
 
 use eframe::egui;
 use icons::{
-    draw_acoustics_icon, draw_animated_chevron, draw_clock_icon, draw_close_x, draw_code_icon,
+    draw_acoustics_icon, draw_acoustics_icon_live, draw_animated_chevron, draw_clock_icon,
+    draw_close_x, draw_code_icon,
     draw_dock_icon_btn,
     draw_download_icon, draw_globe_icon, draw_group_icon, draw_lens_icon, draw_more_dots_icon,
     draw_nav_icon_btn, draw_newtab_icon, draw_next_track_icon, draw_open_tab_icon, draw_pause_icon,
@@ -7880,13 +7881,18 @@ impl eframe::App for VaneApp {
                                     if cap_resp.hovered() {
                                         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
-                                    let cht = motion::snappy_hover_t(ctx, egui::Id::new("rail_capture_hov"), cap_resp.hovered() || self.capture_popover_open);
-                                    let cap_p = p;
-                                    let mut cap_pal = cap_p;
-                                    cap_pal.accent = lerp_color(egui::Color32::from_rgb(0x0E, 0xA5, 0xE9), egui::Color32::from_rgb(0x25, 0x63, 0xEB), 0.35 + cht * 0.2);
-                                    theme::paint_material_surface(ui.painter(), cap_r, 9.0, cap_pal, true, cht, cap_resp.is_pointer_button_down_on());
-                                    draw_lens_icon(ui.painter(), cap_r.center(), egui::Color32::WHITE);
-                                    theme::paint_press_wave(ui.painter(), ctx, egui::Id::new("rail_capture_wave"), cap_r, 9.0, &cap_resp, cap_pal);
+                                    let cap_active = self.capture_popover_open || self.capture_region_tex.is_some();
+                                    let cht = motion::snappy_hover_t(ctx, egui::Id::new("rail_capture_hov"), cap_resp.hovered() || cap_active);
+                                    if cap_active {
+                                        theme::paint_material_surface(ui.painter(), cap_r, 9.0, p, true, cht, cap_resp.is_pointer_button_down_on());
+                                        draw_lens_icon(ui.painter(), cap_r.center(), p.accent_on);
+                                        theme::paint_press_wave(ui.painter(), ctx, egui::Id::new("rail_capture_wave"), cap_r, 9.0, &cap_resp, p);
+                                    } else {
+                                        if cht > 0.01 {
+                                            ui.painter().rect_filled(cap_r, 9.0, p.surface_hover.gamma_multiply(cht));
+                                        }
+                                        draw_lens_icon(ui.painter(), cap_r.center(), lerp_color(p.ink_muted, p.ink, cht));
+                                    }
                                     if cap_resp.hovered() {
                                         self.hover_preview = Some(HoverPreview {
                                             title: "Vane Capture".to_string(),
@@ -7907,7 +7913,7 @@ impl eframe::App for VaneApp {
                                         }
                                     }
                                 }
-                                // Unified Media + Vane Acoustics vibrant squircle in Hover Rail
+                                // Unified Media + Vane Acoustics button in Hover Rail (canonical 5-bar emblem)
                                 if rail_ac_visible {
                                     let playing = rail_media.as_ref().is_some_and(|(_, m)| m.playing);
                                     let ac_on = self.acoustics_popover_open
@@ -7920,31 +7926,30 @@ impl eframe::App for VaneApp {
                                     if uresp.hovered() {
                                         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
                                     }
-                                    let mut u_pal = p;
-                                    u_pal.accent = egui::Color32::from_rgb(0xE1, 0x1D, 0x48);
+                                    let solid_active = self.acoustics_popover_open || playing;
+                                    let soft_active = !solid_active && ac_on;
                                     let uht = motion::snappy_hover_t(ctx, egui::Id::new("rail_ac_hov"), uresp.hovered());
-                                    theme::paint_material_surface(ui.painter(), ur, 9.0, u_pal, playing || ac_on, uht, uresp.is_pointer_button_down_on());
-                                    theme::paint_press_wave(ui.painter(), ctx, egui::Id::new("rail_ac_wave"), ur, 9.0, &uresp, u_pal);
-                                    if playing {
-                                        for bi in 0..3 {
-                                            let bx = ur.center().x - 5.0 + (bi as f32) * 5.0;
-                                            let amp = self.audio_smooth_bands[(bi * 4).min(27)].max(0.28 + (bi as f32) * 0.14);
-                                            let bh = 12.0 * amp.min(1.0);
-                                            ui.painter().rect_filled(
-                                                egui::Rect::from_center_size(egui::pos2(bx, ur.center().y), egui::vec2(2.6, bh.max(4.0))),
-                                                1.3,
-                                                egui::Color32::WHITE,
-                                            );
-                                        }
+                                    let icon_fg = if solid_active {
+                                        theme::paint_material_surface(ui.painter(), ur, 9.0, p, true, uht, uresp.is_pointer_button_down_on());
+                                        theme::paint_press_wave(ui.painter(), ctx, egui::Id::new("rail_ac_wave"), ur, 9.0, &uresp, p);
+                                        p.accent_on
+                                    } else if soft_active {
+                                        ui.painter().rect_filled(ur, 9.0, p.accent_soft);
+                                        ui.painter().rect_stroke(ur, 9.0, egui::Stroke::new(1.0_f32, p.accent.gamma_multiply(0.35)), egui::StrokeKind::Inside);
+                                        p.accent
                                     } else {
-                                        draw_acoustics_icon(
-                                            ui.painter(),
-                                            ur.center(),
-                                            13.0,
-                                            if ac_on { egui::Color32::WHITE } else { p.ink_muted },
-                                        );
-                                    }
-                                    theme::paint_press_wave(ui.painter(), ctx, egui::Id::new("rail_media_ac_wave"), ur, 9.0, &uresp, p);
+                                        if uht > 0.01 {
+                                            ui.painter().rect_filled(ur, 9.0, p.surface_hover.gamma_multiply(uht));
+                                        }
+                                        lerp_color(p.ink_muted, p.ink, uht)
+                                    };
+                                    draw_acoustics_icon_live(
+                                        ui.painter(),
+                                        ur.center(),
+                                        13.0,
+                                        icon_fg,
+                                        if playing { Some(&self.audio_smooth_bands) } else { None },
+                                    );
                                     if uresp.hovered() {
                                         let (ttl, sub, badge) = if let Some((_, ref minfo)) = rail_media {
                                             (
@@ -10960,7 +10965,7 @@ impl VaneApp {
                     ui.painter().rect_stroke(
                         card_rect,
                         12.0,
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(0xE1, 0x1D, 0x48, 118)),
+                        egui::Stroke::new(1.0_f32, p.accent.gamma_multiply(0.45)),
                         egui::StrokeKind::Inside,
                     );
                 }
@@ -10968,20 +10973,15 @@ impl VaneApp {
                 // Row 1: Badge + Title + Prev / Play-Pause / Next
                 let row1_cy = card_rect.min.y + 15.0;
                 let badge_r = egui::Rect::from_center_size(egui::pos2(card_rect.min.x + 17.0, row1_cy), egui::vec2(20.0, 20.0));
-                ui.painter().rect_filled(badge_r, 6.0, if is_playing || fx_active || self.acoustics_popover_open { egui::Color32::from_rgb(0xE1, 0x1D, 0x48) } else { p.surface_active });
-                if is_playing {
-                    for bi in 0..3 {
-                        let bx = badge_r.center().x - 3.6 + (bi as f32) * 3.6;
-                        let amp = self.audio_smooth_bands[(bi * 4).min(27)].max(0.3 + (bi as f32) * 0.14);
-                        ui.painter().rect_filled(
-                            egui::Rect::from_center_size(egui::pos2(bx, badge_r.center().y), egui::vec2(2.0, (10.0 * amp).max(3.0))),
-                            1.0,
-                            egui::Color32::WHITE,
-                        );
-                    }
-                } else {
-                    draw_acoustics_icon(ui.painter(), badge_r.center(), 10.0, if fx_active || self.acoustics_popover_open { egui::Color32::WHITE } else { p.ink_muted });
-                }
+                let badge_active = is_playing || fx_active || self.acoustics_popover_open;
+                ui.painter().rect_filled(badge_r, 6.0, if badge_active { p.accent } else { p.surface_active });
+                draw_acoustics_icon_live(
+                    ui.painter(),
+                    badge_r.center(),
+                    10.5,
+                    if badge_active { p.accent_on } else { p.ink_muted },
+                    if is_playing { Some(&self.audio_smooth_bands) } else { None },
+                );
 
                 let pp_r = egui::Rect::from_center_size(egui::pos2(card_rect.max.x - 36.0, row1_cy), egui::vec2(20.0, 20.0));
                 let next_r = egui::Rect::from_center_size(egui::pos2(card_rect.max.x - 14.0, row1_cy), egui::vec2(18.0, 18.0));
@@ -11702,7 +11702,7 @@ impl VaneApp {
                             egui::pos2(mr.min.x + 6.0, mr.center().y),
                             egui::Align2::LEFT_CENTER,
                             title,
-                            egui::FontId::proportional(10.5),
+                            egui::FontId::proportional(11.5),
                             p.ink_muted.gamma_multiply(0.82),
                         );
                         ui.add_space(2.0);
@@ -11770,7 +11770,7 @@ impl VaneApp {
                         resp.clicked()
                     };
 
-                    draw_micro(ui, "BROWSE", true);
+                    draw_micro(ui, "Browse", true);
                     if draw_row(ui, egui::Color32::from_rgb(0x02, 0x84, 0xC7), "History", "Ctrl+H", 0) { open_history = true; }
                     let bm_s = if bm_count > 0 { bm_count.to_string() } else { String::new() };
                     if draw_row(ui, egui::Color32::from_rgb(0xD9, 0x77, 0x06), "Bookmarks", &bm_s, 1) { open_bookmarks = true; }
@@ -11778,7 +11778,7 @@ impl VaneApp {
                     let ext_s = if ext_active > 0 { ext_active.to_string() } else { String::new() };
                     if draw_row(ui, egui::Color32::from_rgb(0x7C, 0x3A, 0xED), "Plugins", &ext_s, 3) { open_plugins = true; }
 
-                    draw_micro(ui, "VANE SUITE", false);
+                    draw_micro(ui, "Vane Suite", false);
                     if self.state.pdf_studio_enabled && draw_row(ui, egui::Color32::from_rgb(0xE1, 0x1D, 0x48), "Vane PDF Studio", "", 4) { open_pdf = true; }
                     if draw_row(ui, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), "Vane Notes", "", 5) { open_notes = true; }
                     if draw_row(ui, egui::Color32::from_rgb(0x0E, 0xA5, 0xE9), "Vane Capture", "Ctrl+Shift+S", 8) { open_capture = true; }
@@ -12035,7 +12035,7 @@ impl VaneApp {
                             egui::pos2(mr.min.x + 6.0, mr.center().y),
                             egui::Align2::LEFT_CENTER,
                             title,
-                            egui::FontId::proportional(10.5),
+                            egui::FontId::proportional(11.5),
                             p.ink_muted.gamma_multiply(0.82),
                         );
                         ui.add_space(2.0);
@@ -12101,13 +12101,13 @@ impl VaneApp {
                         resp.clicked()
                     };
 
-                    draw_micro(ui, "LIBRARY", true);
+                    draw_micro(ui, "Library", true);
                     if draw_row(ui, egui::Color32::from_rgb(0x02, 0x84, 0xC7), "History", "Ctrl+H", 0) { act = Some("history"); }
                     let bm_s = if bm_count > 0 { bm_count.to_string() } else { String::new() };
                     if draw_row(ui, egui::Color32::from_rgb(0xD9, 0x77, 0x06), "Bookmarks", &bm_s, 1) { act = Some("bookmarks"); }
                     if draw_row(ui, egui::Color32::from_rgb(0x0E, 0xA5, 0xE9), "Downloads", "Ctrl+J", 2) { act = Some("downloads"); }
 
-                    draw_micro(ui, "VANE SUITE", false);
+                    draw_micro(ui, "Vane Suite", false);
                     if draw_row(ui, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), "Vane Notes", "", 3) { act = Some("notes"); }
                     if self.state.pdf_studio_enabled && draw_row(ui, egui::Color32::from_rgb(0xE1, 0x1D, 0x48), "Vane PDF Studio", "", 4) { act = Some("pdf"); }
                     if draw_row(ui, egui::Color32::from_rgb(0x0E, 0xA5, 0xE9), "Vane Capture", "Ctrl+Shift+S", 8) { act = Some("capture"); }
@@ -14739,14 +14739,14 @@ impl VaneApp {
                             ui.spacing_mut().item_spacing.y = 2.0;
                             for (group_idx, (group_lbl, items)) in [
                                 (
-                                    "CORE",
+                                    "Core",
                                     vec![
                                         (SettingsSection::General, egui::Color32::from_rgb(0x64, 0x74, 0x8B), SettingsIcon::General, "General"),
                                         (SettingsSection::Appearance, egui::Color32::from_rgb(0x25, 0x63, 0xEB), SettingsIcon::Appearance, "Appearance"),
                                     ],
                                 ),
                                 (
-                                    "SECURITY & AUDIO",
+                                    "Security & Audio",
                                     vec![
                                         (SettingsSection::Vault, egui::Color32::from_rgb(0x58, 0x56, 0xD6), SettingsIcon::Vault, "Vane Vault"),
                                         (SettingsSection::Privacy, egui::Color32::from_rgb(0x16, 0xA3, 0x4A), SettingsIcon::Privacy, "Vane Shield"),
@@ -14754,7 +14754,7 @@ impl VaneApp {
                                     ],
                                 ),
                                 (
-                                    "WORKSPACE",
+                                    "Workspace",
                                     vec![
                                         (SettingsSection::Pdf, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), SettingsIcon::Pdf, "Vane Studio"),
                                         (SettingsSection::Downloads, egui::Color32::from_rgb(0x02, 0x84, 0xC7), SettingsIcon::Downloads, "Downloads"),
@@ -14763,7 +14763,7 @@ impl VaneApp {
                                     ],
                                 ),
                                 (
-                                    "SYSTEM",
+                                    "System",
                                     vec![
                                         (SettingsSection::System, egui::Color32::from_rgb(0x0F, 0x76, 0x6E), SettingsIcon::System, "System"),
                                         (SettingsSection::About, egui::Color32::from_rgb(0x47, 0x55, 0x69), SettingsIcon::About, "About Vane"),
@@ -14780,7 +14780,7 @@ impl VaneApp {
                                     ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new(group_lbl)
-                                            .size(11.0)
+                                            .size(11.5)
                                             .strong()
                                             .color(p.ink_muted.gamma_multiply(0.84)),
                                     );
@@ -14802,25 +14802,24 @@ impl VaneApp {
             let q = self.settings_search.trim().to_ascii_lowercase();
             let searching = !q.is_empty();
             let active_section = self.settings_section;
-            let (hdr_title, hdr_badge, hdr_sub) = if searching {
+            let (hdr_title, hdr_sub) = if searching {
                 (
                     "Search Results".to_string(),
-                    "",
                     format!("Showing settings matching \"{}\"", self.settings_search.trim()),
                 )
             } else {
                 match active_section {
-                    SettingsSection::General => ("General".to_string(), "vCore", "Startup, homepage & default search engine".to_string()),
-                    SettingsSection::Appearance => ("Appearance".to_string(), "vElements", "Window material, colors, glass & typography".to_string()),
-                    SettingsSection::Vault => ("Vane Vault".to_string(), "vVault", "DPAPI-encrypted 2FA authenticator, passwords & wallet".to_string()),
-                    SettingsSection::Privacy => ("Vane Shield".to_string(), "vShield", "Ad blocking, tracker defense & browser security".to_string()),
-                    SettingsSection::Media => ("Vane Acoustics".to_string(), "vAcoustics", "Spatial audio, 10-band EQ & media playback".to_string()),
-                    SettingsSection::Pdf => ("Vane Studio".to_string(), "Vane Studio", "Built-in local-first PDF editor & rich notes".to_string()),
-                    SettingsSection::Downloads => ("Downloads".to_string(), "vTransfers", "Download folder, save prompts & file history".to_string()),
-                    SettingsSection::Tabs => ("Performance".to_string(), "vPulse", "Memory saver, sleeping tabs & energy tuning".to_string()),
-                    SettingsSection::Extensions => ("Extensions".to_string(), "vPlugins", "Chrome Web Store extensions & developer tools".to_string()),
-                    SettingsSection::System => ("System".to_string(), "VaneOS", "Runtime backend, GPU acceleration & reset".to_string()),
-                    SettingsSection::About => ("About Vane".to_string(), "Vane SDK", "Version, architecture & built-in Vane suite".to_string()),
+                    SettingsSection::General => ("General".to_string(), "Startup, homepage & default search engine".to_string()),
+                    SettingsSection::Appearance => ("Appearance".to_string(), "Window material, colors, glass & typography".to_string()),
+                    SettingsSection::Vault => ("Vane Vault".to_string(), "DPAPI-encrypted 2FA authenticator, passwords & wallet".to_string()),
+                    SettingsSection::Privacy => ("Vane Shield".to_string(), "Ad blocking, tracker defense & browser security".to_string()),
+                    SettingsSection::Media => ("Vane Acoustics".to_string(), "Spatial audio, 10-band EQ & media playback".to_string()),
+                    SettingsSection::Pdf => ("Vane Studio".to_string(), "Built-in local-first PDF editor & rich notes".to_string()),
+                    SettingsSection::Downloads => ("Downloads".to_string(), "Download folder, save prompts & file history".to_string()),
+                    SettingsSection::Tabs => ("Performance".to_string(), "Memory saver, sleeping tabs & energy tuning".to_string()),
+                    SettingsSection::Extensions => ("Extensions".to_string(), "Chrome Web Store extensions & developer tools".to_string()),
+                    SettingsSection::System => ("System".to_string(), "Runtime backend, GPU acceleration & reset".to_string()),
+                    SettingsSection::About => ("About Vane".to_string(), "Version, architecture & built-in Vane suite".to_string()),
                 }
             };
 
@@ -14856,17 +14855,7 @@ impl VaneApp {
                     ui.scope_builder(egui::UiBuilder::new().max_rect(title_rect), |ui| {
                         ui.vertical(|ui| {
                             ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.horizontal(|ui| {
-                                ui.spacing_mut().item_spacing.x = 8.0;
-                                ui.label(egui::RichText::new(&hdr_title).size(ts.title).strong().color(p.ink));
-                                if !hdr_badge.is_empty() {
-                                    let bf = egui::FontId::proportional(11.0);
-                                    let bw = ui.painter().layout_no_wrap(hdr_badge.to_string(), bf.clone(), p.accent).size().x + 14.0;
-                                    let (br, _) = ui.allocate_exact_size(egui::vec2(bw, 19.0), egui::Sense::hover());
-                                    ui.painter().rect_filled(br, 999.0, p.accent_soft);
-                                    ui.painter().text(br.center(), egui::Align2::CENTER_CENTER, hdr_badge, bf, p.accent);
-                                }
-                            });
+                            ui.label(egui::RichText::new(&hdr_title).size(ts.title).strong().color(p.ink));
                             ui.label(egui::RichText::new(&hdr_sub).size(ts.caption).color(p.ink_muted));
                         });
                     });
@@ -23754,7 +23743,7 @@ impl VaneApp {
             .unwrap_or(egui::pos2(120.0, 80.0));
         let active_media = self.active_media_tab();
         let pop_w = 336.0_f32;
-        let pop_h = if active_media.is_some() { 552.0_f32 } else { 476.0_f32 };
+        let pop_h = if active_media.is_some() { 576.0_f32 } else { 496.0_f32 };
         let root_h = ctx
             .input(|i| i.viewport().inner_rect)
             .map(|r| r.height())
@@ -23812,8 +23801,8 @@ impl VaneApp {
                     );
                     ui.horizontal_centered(|ui| {
                         let (ir, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-                        ui.painter().rect_filled(ir, 7.0, egui::Color32::from_rgb(0xE1, 0x1D, 0x48));
-                        draw_acoustics_icon(ui.painter(), ir.center(), 13.0, egui::Color32::WHITE);
+                        ui.painter().rect_filled(ir, 7.0, p.accent);
+                        draw_acoustics_icon(ui.painter(), ir.center(), 13.0, p.accent_on);
                         ui.label(egui::RichText::new("Vane Acoustics").size(14.5).strong().color(p.ink));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (cr, cresp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
@@ -23851,9 +23840,9 @@ impl VaneApp {
                             self.state.auto_pip_on_switch = ap;
                             self.persist();
                         }
-                        ui.label(egui::RichText::new("Auto-PiP").size(11.0).color(p.ink_muted));
+                        ui.label(egui::RichText::new("Auto-PiP").size(12.0).color(p.ink_muted));
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                            ui.spacing_mut().item_spacing.x = 6.0;
+                            ui.spacing_mut().item_spacing.x = 8.0;
                             if widgets::vane_primary_button(ui, pop_ctx, "Open Studio", p).clicked() {
                                 open_full_eq = true;
                             }
@@ -23924,8 +23913,8 @@ impl VaneApp {
                         let sc_y = mr.max.y - 13.0;
                         let left_s = if minfo.duration > 0.5 { fmt_t(minfo.current_time) } else { "--:--".to_string() };
                         let right_s = if minfo.duration > 0.5 { fmt_t(minfo.duration) } else { "Live".to_string() };
-                        ui.painter().text(egui::pos2(mr.min.x + 12.0, sc_y), egui::Align2::LEFT_CENTER, left_s, egui::FontId::monospace(10.0), p.ink_muted);
-                        ui.painter().text(egui::pos2(mr.max.x - 12.0, sc_y), egui::Align2::RIGHT_CENTER, right_s, egui::FontId::monospace(10.0), p.ink_muted);
+                        ui.painter().text(egui::pos2(mr.min.x + 12.0, sc_y), egui::Align2::LEFT_CENTER, left_s, egui::FontId::monospace(11.0), p.ink_muted);
+                        ui.painter().text(egui::pos2(mr.max.x - 12.0, sc_y), egui::Align2::RIGHT_CENTER, right_s, egui::FontId::monospace(11.0), p.ink_muted);
                         let tr = egui::Rect::from_min_max(
                             egui::pos2(mr.min.x + 48.0, sc_y - 2.0),
                             egui::pos2(mr.max.x - 48.0, sc_y + 2.0),
@@ -23981,41 +23970,53 @@ impl VaneApp {
                     }
                     ui.add_space(10.0);
 
-                    // Unified 4-column segmented boost bar
-                    let (b_box, _) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::hover());
-                    ui.painter().rect_filled(b_box, 8.0, p.surface);
-                    ui.painter().rect_stroke(b_box, 8.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
-                    let b_in = b_box.shrink(2.0);
-                    let bw = b_in.width() / 4.0;
-                    for (bi, pct) in [100u16, 150, 200, 300].into_iter().enumerate() {
-                        let sr = egui::Rect::from_min_size(egui::pos2(b_in.min.x + bi as f32 * bw, b_in.min.y), egui::vec2(bw, b_in.height()));
-                        let sresp = ui.interact(sr, ui.id().with(("ac_bseg", pct)), egui::Sense::click());
-                        if sresp.hovered() {
-                            pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                    // Clean 4-column tonal boost step chips (distinct from the mode switcher below)
+                    let b_gap = 6.0_f32;
+                    let bw = ((w - b_gap * 3.0) / 4.0).floor().max(56.0);
+                    ui.horizontal(|ui| {
+                        ui.spacing_mut().item_spacing.x = b_gap;
+                        for pct in [100u16, 150, 200, 300] {
+                            let (sr, sresp) = ui.allocate_exact_size(egui::vec2(bw, 28.0), egui::Sense::click());
+                            if sresp.hovered() {
+                                pop_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            let active = self.state.audio_boost_pct == pct;
+                            let bht = motion::snappy_hover_t(pop_ctx, sresp.id.with("acbh"), sresp.hovered());
+                            if active {
+                                ui.painter().rect_filled(sr, 7.0, p.accent_soft);
+                                ui.painter().rect_stroke(sr, 7.0, egui::Stroke::new(1.0_f32, p.accent.gamma_multiply(0.45)), egui::StrokeKind::Inside);
+                                theme::paint_press_wave(ui.painter(), pop_ctx, sresp.id, sr, 7.0, &sresp, p);
+                            } else {
+                                theme::paint_material_surface(ui.painter(), sr, 7.0, p, false, bht, sresp.is_pointer_button_down_on());
+                            }
+                            ui.painter().text(
+                                sr.center(),
+                                egui::Align2::CENTER_CENTER,
+                                format!("{pct}%"),
+                                egui::FontId::proportional(11.5),
+                                if active { p.accent } else { p.ink_muted },
+                            );
+                            if sresp.clicked() && !active {
+                                self.state.audio_boost_pct = pct;
+                                changed = true;
+                            }
                         }
-                        let active = self.state.audio_boost_pct == pct;
-                        let bht = motion::snappy_hover_t(pop_ctx, sresp.id.with("acbh"), sresp.hovered());
-                        if active {
-                            theme::paint_material_surface(ui.painter(), sr, 6.0, p, true, bht, sresp.is_pointer_button_down_on());
-                            theme::paint_press_wave(ui.painter(), pop_ctx, sresp.id, sr, 6.0, &sresp, p);
-                        } else if bht > 0.01 {
-                            ui.painter().rect_filled(sr, 6.0, p.surface_hover.gamma_multiply(bht));
-                        }
-                        ui.painter().text(sr.center(), egui::Align2::CENTER_CENTER, format!("{pct}%"), egui::FontId::proportional(11.5), if active { p.accent_on } else { p.ink_muted });
-                        if sresp.clicked() && !active {
-                            self.state.audio_boost_pct = pct;
-                            changed = true;
-                        }
-                    }
-                    ui.add_space(10.0);
+                    });
+                    ui.add_space(12.0);
+                    let (div_r, _) = ui.allocate_exact_size(egui::vec2(w, 1.0), egui::Sense::hover());
+                    ui.painter().line_segment(
+                        [egui::pos2(div_r.min.x, div_r.center().y), egui::pos2(div_r.max.x, div_r.center().y)],
+                        egui::Stroke::new(1.0_f32, p.hairline),
+                    );
+                    ui.add_space(12.0);
 
-                    // Interactive Presets | 10-Band EQ tab switcher (from System 3)
+                    // Presets | 10-Band EQ segmented switcher
                     let (t_box, _) = ui.allocate_exact_size(egui::vec2(w, 30.0), egui::Sense::hover());
                     ui.painter().rect_filled(t_box, 8.0, p.surface);
                     ui.painter().rect_stroke(t_box, 8.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
                     let t_in = t_box.shrink(2.0);
                     let tw = t_in.width() * 0.5;
-                    for (ti, tlbl) in [(0u8, "Presets (3×3)"), (1u8, "10-Band EQ")] {
+                    for (ti, tlbl) in [(0u8, "Presets"), (1u8, "10-Band EQ")] {
                         let tr = egui::Rect::from_min_size(egui::pos2(t_in.min.x + ti as f32 * tw, t_in.min.y), egui::vec2(tw, t_in.height()));
                         let tresp = ui.interact(tr, ui.id().with(("ac_tab", ti)), egui::Sense::click());
                         if tresp.hovered() {
@@ -24286,12 +24287,12 @@ impl VaneApp {
                     ui.painter().line_segment([egui::pos2(hr.min.x, hr.max.y), egui::pos2(hr.max.x, hr.max.y)], egui::Stroke::new(1.0_f32, p.hairline));
                     ui.horizontal_centered(|ui| {
                         let (ir, _) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::hover());
-                        ui.painter().rect_filled(ir, 7.0, egui::Color32::from_rgb(0x0E, 0xA5, 0xE9));
-                        draw_lens_icon(ui.painter(), ir.center(), egui::Color32::WHITE);
+                        ui.painter().rect_filled(ir, 7.0, p.accent);
+                        draw_lens_icon(ui.painter(), ir.center(), p.accent_on);
                         ui.label(egui::RichText::new("Vane Capture").size(14.5).strong().color(p.ink));
-                        let (kr, _) = ui.allocate_exact_size(egui::vec2(68.0, 18.0), egui::Sense::hover());
+                        let (kr, _) = ui.allocate_exact_size(egui::vec2(76.0, 19.0), egui::Sense::hover());
                         ui.painter().rect_filled(kr, 5.0, p.surface);
-                        ui.painter().text(kr.center(), egui::Align2::CENTER_CENTER, "Ctrl+Shift+S", egui::FontId::monospace(10.0), p.ink_muted);
+                        ui.painter().text(kr.center(), egui::Align2::CENTER_CENTER, "Ctrl+Shift+S", egui::FontId::monospace(11.0), p.ink_muted);
                         ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
                             let (cr, cresp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
                             if cresp.hovered() {
@@ -24339,7 +24340,7 @@ impl VaneApp {
                     ui.spacing_mut().item_spacing.y = 0.0;
                     let cw = ui.available_width();
                     ui.allocate_ui_with_layout(egui::vec2(cw, 16.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new("CAPTURE AREA").size(10.5).strong().color(p.ink_muted));
+                        ui.label(egui::RichText::new("Capture Area").size(12.0).strong().color(p.ink));
                     });
                     ui.add_space(6.0);
                     let gap = 8.0_f32;
@@ -24371,13 +24372,13 @@ impl VaneApp {
                                 }
                             }
                             ui.painter().text(egui::pos2(tr.center().x, tr.min.y + 37.0), egui::Align2::CENTER_CENTER, lbl, egui::FontId::proportional(12.0), fg);
-                            ui.painter().text(egui::pos2(tr.center().x, tr.min.y + 50.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(10.5), sub_fg);
+                            ui.painter().text(egui::pos2(tr.center().x, tr.min.y + 50.0), egui::Align2::CENTER_CENTER, sub, egui::FontId::proportional(11.0), sub_fg);
                             if tresp.clicked() { self.capture_mode = mi; }
                         }
                     });
                     ui.add_space(14.0);
                     ui.allocate_ui_with_layout(egui::vec2(cw, 16.0), egui::Layout::left_to_right(egui::Align::Center), |ui| {
-                        ui.label(egui::RichText::new("OUTPUT FORMAT").size(10.5).strong().color(p.ink_muted));
+                        ui.label(egui::RichText::new("Output Format").size(12.0).strong().color(p.ink));
                     });
                     ui.add_space(6.0);
                     let mut f_idx = self.capture_format as usize;
@@ -25878,12 +25879,12 @@ fn draw_acoustics_visualizer(
     mode: AudioSpatialMode,
     p: theme::Palette,
 ) {
-    let stage_bg = egui::Color32::from_rgb(0x09, 0x0D, 0x15);
+    let stage_bg = egui::Color32::from_rgb(0x13, 0x17, 0x22);
     painter.rect_filled(rect, 12.0, stage_bg);
     painter.rect_stroke(
         rect,
         12.0,
-        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 24)),
+        egui::Stroke::new(1.0_f32, p.border),
         egui::StrokeKind::Inside,
     );
 
