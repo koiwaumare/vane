@@ -39,7 +39,7 @@ No telemetry. No mandatory accounts. Your tabs, bookmarks, folders, notes, captu
 
 ## Architecture
 
-Vane is organized as a clean 5-crate Rust workspace:
+Vane is organized as a clean 6-crate Rust workspace:
 
 | Crate | Role |
 | --- | --- |
@@ -48,17 +48,20 @@ Vane is organized as a clean 5-crate Rust workspace:
 | `crates/vane-engine` | Browser backend orchestration (WebView2 default + opt-in CEF 158 OSR), `internal_pages` (`vane://*`), audio DSP & FFT visualizer, capture pipeline, suggestions, news, favicon cache, PDF tools, and encrypted vault store |
 | `crates/vane-app` | Native Windows desktop shell (`Vane.exe`), `vElements` token system, `vMotion` spring animations, `Material Studio`, popovers, Settings window, and Win32/DWM integration |
 | `crates/vane-worker` | Branded helper worker executable (`vEngineWorker.exe`) for the opt-in `vEngine` CEF 158 OSR backend |
+| `crates/vane-setup` | Guided Windows installer executable (`VaneSetup.exe`) |
 
 See [`DESIGN.md`](DESIGN.md), [`PRODUCT.md`](PRODUCT.md), and [`docs/VANE_SDK.md`](docs/VANE_SDK.md) for architecture and design details.
 
 ## Download & Verify
 
-Download **`VaneSetup-1.0.1.exe`** from [GitHub Releases](https://github.com/koiwaumare/vane/releases/latest) alongside `SHA256SUMS.txt`.
+Download **`Vane-v1.0.1-win64-setup.zip`** from [GitHub Releases](https://github.com/koiwaumare/vane/releases/latest) alongside `SHA256SUMS.txt`.
+
+Extract the archive and run **`VaneSetup-1.0.1.exe`** to install Vane.
 
 Verify your download in PowerShell:
 
 ```powershell
-Get-FileHash .\VaneSetup-1.0.1.exe -Algorithm SHA256
+Get-FileHash .\Vane-v1.0.1-win64-setup.zip -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -80,9 +83,9 @@ Get-Content .\SHA256SUMS.txt
 cargo test --workspace
 
 # Build release binaries
-cargo build --release -p vane-app -p vane-worker
+cargo build --release -p vane-app -p vane-worker -p vane-setup
 
-# Package into dist\Vane\ (syncs icon + optional CEF runtime if CEF_PATH is set)
+# Package into dist\ (clean Vane-Fresh, VaneSetup-<ver>.exe, and Vane-v<ver>-win64-setup.zip)
 powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1
 ```
 

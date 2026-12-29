@@ -7,7 +7,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: "Release tag to build and attach VaneSetup.exe to (e.g. v1.0.1)"
+        description: "Release tag to build and attach Vane-<tag>-win64-setup.zip to (e.g. v1.0.1)"
         required: true
         type: string
         default: "v1.0.1"
@@ -17,7 +17,7 @@ permissions:
 
 jobs:
   build-and-publish:
-    name: Build & Publish Windows x64 Installer (VaneSetup.exe)
+    name: Build & Publish Windows x64 Setup Archive (VaneSetup.exe in .zip)
     runs-on: windows-latest
     steps:
       - name: Checkout
@@ -88,10 +88,28 @@ jobs:
             Remove-Item $pfx -Force -ErrorAction SilentlyContinue
           }
 
-          $hash = (Get-FileHash $setupName -Algorithm SHA256).Hash.ToLowerInvariant()
-          [System.IO.File]::WriteAllText("SHA256SUMS.txt", "$hash  $setupName`n", [System.Text.UTF8Encoding]::new($false))
+          $zipStage = "release-zip-stage"
+          if (Test-Path $zipStage) { Remove-Item -Recurse -Force $zipStage }
+          New-Item -ItemType Directory -Force -Path $zipStage | Out-Null
+          Copy-Item $setupName "$zipStage/$setupName" -Force
+          if (Test-Path "LICENSE") {
+            Copy-Item "LICENSE" "$zipStage/LICENSE" -Force
+          }
+          if (Test-Path "THIRD_PARTY_NOTICES.md") {
+            Copy-Item "THIRD_PARTY_NOTICES.md" "$zipStage/THIRD_PARTY_NOTICES.md" -Force
+          }
+
+          $zipName = "Vane-$tag-win64-setup.zip"
+          if (Test-Path $zipName) { Remove-Item -Force $zipName }
+          Compress-Archive -Path "$zipStage/*" -DestinationPath $zipName -CompressionLevel Optimal -Force
+          Remove-Item -Recurse -Force $zipStage
+
+          $zipHash = (Get-FileHash $zipName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $exeHash = (Get-FileHash $setupName -Algorithm SHA256).Hash.ToLowerInvariant()
+          $sums = "$zipHash  $zipName`n$exeHash  $setupName`n"
+          [System.IO.File]::WriteAllText("SHA256SUMS.txt", $sums, [System.Text.UTF8Encoding]::new($false))
           "tag=$tag" | Add-Content -Path $env:GITHUB_OUTPUT
-          "setup_name=$setupName" | Add-Content -Path $env:GITHUB_OUTPUT
+          "zip_name=$zipName" | Add-Content -Path $env:GITHUB_OUTPUT
         env:
           WINDOWS_CERT_PFX_BASE64: ${{ secrets.WINDOWS_CERT_PFX_BASE64 }}
           WINDOWS_CERT_PASSWORD: ${{ secrets.WINDOWS_CERT_PASSWORD }}
@@ -101,6 +119,6 @@ jobs:
         with:
           tag_name: ${{ steps.pkg.outputs.tag }}
           files: |
-            ${{ steps.pkg.outputs.setup_name }}
+            ${{ steps.pkg.outputs.zip_name }}
             SHA256SUMS.txt
           generate_release_notes: true

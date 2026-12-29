@@ -1,7 +1,9 @@
 # Vane release packaging script (Windows x64)
 # Usage:
 #   powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1
-#     -> Builds clean fresh dist\Vane-Fresh\ + dist\VaneSetup-<ver>.exe + dist\SHA256SUMS.txt
+#     -> Builds clean fresh dist\Vane-Fresh\ + dist\VaneSetup-<ver>.exe +
+#        dist\Vane-v<ver>-win64-setup.zip (containing VaneSetup-<ver>.exe,
+#        LICENSE, THIRD_PARTY_NOTICES.md) + dist\SHA256SUMS.txt
 #        while leaving your existing personal dist\Vane\ completely untouched.
 #   powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1 -UpdatePersonal
 #     -> Also refreshes dist\Vane\ binaries (preserving dist\Vane\vane_state.json).
@@ -157,16 +159,39 @@ if (Test-Path $SetupStubSrc) {
     Remove-Item -Recurse -Force $StageDir
     Remove-Item -Force $PayloadZip
 
-    $Hash = (Get-FileHash -Path $SetupOut -Algorithm SHA256).Hash.ToLowerInvariant()
-    $SumLine = "$Hash  VaneSetup-$ProdVer.exe"
+    $ZipStage = Join-Path $DistRoot "_zip_stage"
+    $ZipOut = Join-Path $DistRoot "Vane-v$ProdVer-win64-setup.zip"
+    if (Test-Path $ZipStage) { Remove-Item -Recurse -Force $ZipStage }
+    if (Test-Path $ZipOut) { Remove-Item -Force $ZipOut }
+    New-Item -ItemType Directory -Force -Path $ZipStage | Out-Null
+
+    Copy-Item -Path $SetupOut -Destination (Join-Path $ZipStage "VaneSetup-$ProdVer.exe") -Force
+    $LicenseSrc = Join-Path $RepoRoot "LICENSE"
+    if (Test-Path $LicenseSrc) {
+        Copy-Item -Path $LicenseSrc -Destination (Join-Path $ZipStage "LICENSE") -Force
+    }
+    $NoticesSrc = Join-Path $RepoRoot "THIRD_PARTY_NOTICES.md"
+    if (Test-Path $NoticesSrc) {
+        Copy-Item -Path $NoticesSrc -Destination (Join-Path $ZipStage "THIRD_PARTY_NOTICES.md") -Force
+    }
+
+    Compress-Archive -Path (Join-Path $ZipStage "*") -DestinationPath $ZipOut -CompressionLevel Optimal -Force
+    Remove-Item -Recurse -Force $ZipStage
+
+    $ZipHash = (Get-FileHash -Path $ZipOut -Algorithm SHA256).Hash.ToLowerInvariant()
+    $ExeHash = (Get-FileHash -Path $SetupOut -Algorithm SHA256).Hash.ToLowerInvariant()
+    $Sums = "$ZipHash  Vane-v$ProdVer-win64-setup.zip`n$ExeHash  VaneSetup-$ProdVer.exe`n"
     $SumPath = Join-Path $DistRoot "SHA256SUMS.txt"
-    [System.IO.File]::WriteAllText($SumPath, "$SumLine`n", [System.Text.UTF8Encoding]::new($false))
+    [System.IO.File]::WriteAllText($SumPath, $Sums, [System.Text.UTF8Encoding]::new($false))
 
     $SetupVer = (Get-Item $SetupOut).VersionInfo
     Write-Host "Packaged: $SetupOut"
     Write-Host "  FileVersion: $($SetupVer.FileVersion)"
     Write-Host "  Size:        $([math]::Round((Get-Item $SetupOut).Length / 1MB, 2)) MB"
-    Write-Host "  SHA256:      $Hash"
+    Write-Host "  SHA256:      $ExeHash"
+    Write-Host "Packaged: $ZipOut"
+    Write-Host "  Size:        $([math]::Round((Get-Item $ZipOut).Length / 1MB, 2)) MB"
+    Write-Host "  SHA256:      $ZipHash"
     Write-Host "Wrote:    $SumPath"
 } else {
     Write-Warning "VaneSetup stub not found at $SetupStubSrc (skipping SFX build)."
