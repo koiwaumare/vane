@@ -1942,6 +1942,8 @@ impl VaneApp {
         self.state.custom_tab_hex.clear();
         self.state.custom_handle_hex.clear();
         self.state.window_surface_style = d.window_surface_style;
+        self.state.button_material_style = d.button_material_style;
+        self.state.custom_button_material = false;
         self.state.reduce_motion = false;
         motion::set_reduce_motion(false);
         self.sync_security_defense();
@@ -3033,7 +3035,7 @@ impl VaneApp {
             p.accent.r(),
             p.accent.g(),
             p.accent.b(),
-            if self.dark_mode() { 0.22 } else { 0.14 }
+            if p.is_dark() { 0.22 } else { 0.14 }
         );
         let zoom_pct = self
             .tab_index(self.focused_tab_id())
@@ -11374,7 +11376,7 @@ impl VaneApp {
             .as_ref()
             .and_then(|d| d.split_drop_side);
         let mut overlay_released = false;
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -12319,18 +12321,30 @@ impl VaneApp {
                         }
                     }
                     ui.painter().rect_filled(capsule_r, bar_h * 0.5, p.surface_elevated);
+                    let cap_border = if self.top_bar_focused {
+                        p.accent
+                    } else if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 110)
+                    } else {
+                        p.border
+                    };
                     ui.painter().rect_stroke(
                         capsule_r,
                         bar_h * 0.5,
-                        egui::Stroke::new(1.0_f32, if self.top_bar_focused { p.accent } else { p.border }),
+                        egui::Stroke::new(1.0_f32, cap_border),
                         egui::StrokeKind::Inside,
                     );
                     if let Some(drop_card) = sheet_opt {
                         ui.painter().rect_filled(drop_card, sheet_rad, p.surface_elevated);
+                        let sh_border = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 76)
+                        } else {
+                            p.border
+                        };
                         ui.painter().rect_stroke(
                             drop_card,
                             sheet_rad,
-                            egui::Stroke::new(1.0_f32, p.border),
+                            egui::Stroke::new(1.0_f32, sh_border),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -12637,7 +12651,7 @@ impl VaneApp {
         let pop_h = card_h;
         let pop_x = (root_origin.x + self.sidebar_addr_rect.min.x).round();
         let pop_y = (root_origin.y + self.sidebar_addr_rect.max.y + 6.0).round();
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -13130,7 +13144,7 @@ impl VaneApp {
         let mut nav_url: Option<String> = None;
         let mut new_tab_url: Option<String> = None;
         let mut remove_bm_url: Option<String> = None;
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -13472,7 +13486,7 @@ impl VaneApp {
         let mut nav_url: Option<String> = None;
         let mut new_tab_url: Option<String> = None;
         let mut remove_hist: Option<(String, u64)> = None;
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -13744,7 +13758,7 @@ impl VaneApp {
         let mut open_full = false;
         let mut open_folder = false;
         let mut clear_dl = false;
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -14611,7 +14625,7 @@ impl VaneApp {
             .with_position(egui::pos2(pos_x, pos_y))
             .with_inner_size(egui::vec2(win_w, win_h));
 
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -14640,11 +14654,16 @@ impl VaneApp {
                 st.spacing.button_padding = egui::vec2(12.0, 6.0);
                 st.visuals.window_stroke = egui::Stroke::NONE;
             });
-            // Full-height frosted/tinted left category rail (Concept A + C hybrid, Vibrant icons)
-            let rail_bg = if dark {
+            // Full-height frosted/tinted left category rail (harmonized with active surface style)
+            let is_lg = self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+            let rail_bg = if is_lg {
+                egui::Color32::from_rgb(0x0D, 0x1A, 0x2B)
+            } else if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
+                if dark { egui::Color32::from_rgb(0x16, 0x1D, 0x2A) } else { egui::Color32::from_rgb(0xE1, 0xEB, 0xF5) }
+            } else if dark {
                 egui::Color32::from_rgb(0x16, 0x19, 0x22)
             } else {
-                egui::Color32::from_rgb(0xE9, 0xED, 0xF3)
+                egui::Color32::from_rgb(0xEB, 0xF0, 0xF7)
             };
             let rail_w = 236.0_f32;
             egui::SidePanel::left("settings_rail")
@@ -14812,7 +14831,9 @@ impl VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if dark {
+                        .fill(if is_lg {
+                            egui::Color32::from_rgb(0x0E, 0x1B, 0x2C)
+                        } else if dark {
                             egui::Color32::from_rgb(0x15, 0x19, 0x23)
                         } else {
                             egui::Color32::from_rgba_unmultiplied(255, 255, 255, 214)
@@ -14875,7 +14896,9 @@ impl VaneApp {
                 });
 
             // Right content pane: Concept C subtle ambient canvas + frosted specular cards
-            let sf_bg = if dark {
+            let sf_bg = if is_lg {
+                egui::Color32::from_rgb(0x0B, 0x16, 0x26)
+            } else if dark {
                 egui::Color32::from_rgb(0x0E, 0x11, 0x17)
             } else {
                 egui::Color32::from_rgb(0xF0, 0xF2, 0xF6)
@@ -14932,22 +14955,26 @@ impl VaneApp {
                         let _ = (sf_card_bg, sf_card_border, spec_hi);
                         let (fill, stroke, corner_r, sh) = match p.button_material {
                             ButtonMaterialStyle::LiquidGlass => (
-                                if dark { theme::lerp_color(p.surface_elevated, egui::Color32::from_rgb(0x28, 0x30, 0x3E), 0.26) } else { theme::lerp_color(p.surface_elevated, egui::Color32::WHITE, 0.35) },
-                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 42 } else { 180 })),
+                                egui::Color32::from_rgba_unmultiplied(20, 34, 52, 186),
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 52)),
                                 14u8,
-                                egui::epaint::Shadow { offset: [0, 3], blur: 10, spread: 0, color: egui::Color32::from_rgba_unmultiplied(4, 7, 14, if dark { 64 } else { 20 }) },
+                                egui::epaint::Shadow::NONE,
                             ),
                             ButtonMaterialStyle::WindowsMica => (
-                                if dark { theme::lerp_color(p.surface_elevated, egui::Color32::from_rgb(0x28, 0x2C, 0x35), 0.32) } else { theme::lerp_color(p.surface_elevated, egui::Color32::from_rgb(0xF8, 0xFA, 0xFD), 0.45) },
+                                if dark { egui::Color32::from_rgb(0x20, 0x25, 0x30) } else { egui::Color32::WHITE },
                                 egui::Stroke::new(1.0_f32, p.hairline),
                                 8u8,
-                                egui::epaint::Shadow { offset: [0, 1], blur: 3, spread: 0, color: egui::Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 30 } else { 10 }) },
+                                egui::epaint::Shadow::NONE,
                             ),
                             ButtonMaterialStyle::WindowsFluent => (
-                                p.surface_elevated,
-                                egui::Stroke::new(1.0_f32, p.border),
+                                if dark {
+                                    egui::Color32::from_rgba_unmultiplied(30, 36, 48, 200)
+                                } else {
+                                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 208)
+                                },
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 38 } else { 195 })),
                                 8u8,
-                                egui::epaint::Shadow { offset: [0, 1], blur: 4, spread: 0, color: egui::Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 48 } else { 16 }) },
+                                egui::epaint::Shadow::NONE,
                             ),
                             ButtonMaterialStyle::OpaqueMatte => (
                                 p.surface_elevated,
@@ -15256,9 +15283,9 @@ impl VaneApp {
                                         "Window Surface & Design Style",
                                         Some(match self.state.window_surface_style {
                                             WindowSurfaceStyle::Opaque => "Crisp solid opaque frame (zero translucency overhead).",
-                                            WindowSurfaceStyle::Glass => "Native Windows 11 Mica wallpaper-tinted calm layered backdrop.",
-                                            WindowSurfaceStyle::Transparent => "Native Windows Acrylic frosted glass with luminosity layer and subtle grain.",
-                                            WindowSurfaceStyle::LiquidGlass => "Optical Liquid Glass with convex refraction, Fresnel sheen, and dispersion rim.",
+                                            WindowSurfaceStyle::Glass => "Calm ambient-tinted Mica backdrop with crisp elevated cards.",
+                                            WindowSurfaceStyle::Transparent => "Frosted translucent Acrylic glass with luminosity layer and subtle grain.",
+                                            WindowSurfaceStyle::LiquidGlass => "Clear fluid optical glass over dark aurora depth with continuous luminous rim.",
                                             WindowSurfaceStyle::MaterialYou => "Dynamic HCT tonal palette derived from your active accent.",
                                         }),
                                     );
@@ -15273,6 +15300,9 @@ impl VaneApp {
                                             };
                                             if clicked {
                                                 self.state.window_surface_style = st;
+                                                if !self.state.custom_button_material {
+                                                    self.state.button_material_style = st.matching_button_material();
+                                                }
                                                 self.surface_style_applied = None;
                                                 theme::apply_with_style(
                                                     ctx,
@@ -15286,6 +15316,7 @@ impl VaneApp {
                                                 );
                                                 self.refresh_open_internal_tabs();
                                                 self.persist();
+                                                feedback_msg = Some(format!("Applied {} across Vane", st.label()));
                                             }
                                         }
                                     });
@@ -15296,58 +15327,96 @@ impl VaneApp {
                                         "Button & Control Material",
                                         Some(self.state.button_material_style.description()),
                                     );
-                                    let mat_p = p.with_button_material(self.state.button_material_style);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(sm.control_gap, sm.control_gap);
-                                        for bm in ButtonMaterialStyle::ALL {
-                                            let active = self.state.button_material_style == bm;
-                                            let clicked = if active {
-                                                widgets::vane_primary_button(ui, win_ctx, bm.label(), mat_p).clicked()
-                                            } else {
-                                                widgets::vane_button(ui, win_ctx, bm.label(), mat_p).clicked()
-                                            };
-                                            if clicked {
-                                                self.state.button_material_style = bm;
-                                                self.material_preview_last = format!("Selected {} material", bm.label());
-                                                ctx.request_repaint();
-                                                win_ctx.request_repaint();
-                                                self.refresh_open_internal_tabs();
-                                                self.persist();
-                                                feedback_msg = Some(format!("Applied {} material across Vane", bm.label()));
-                                            }
+                                    let mut custom_bm = self.state.custom_button_material;
+                                    if toggle_row(
+                                        ui,
+                                        egui::Id::new("tg_custom_btn_mat"),
+                                        "Customize button material separately",
+                                        Some("Off keeps buttons automatically matched to your Window Surface."),
+                                        &mut custom_bm,
+                                    ) {
+                                        self.state.custom_button_material = custom_bm;
+                                        if !custom_bm {
+                                            self.state.button_material_style =
+                                                self.state.window_surface_style.matching_button_material();
                                         }
-                                    });
+                                        self.refresh_open_internal_tabs();
+                                        self.persist();
+                                    }
+                                    ui.add_space(6.0);
+                                    let mat_p = p.with_button_material(self.state.button_material_style);
+                                    if self.state.custom_button_material {
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = egui::vec2(sm.control_gap, sm.control_gap);
+                                            for bm in ButtonMaterialStyle::ALL {
+                                                let active = self.state.button_material_style == bm;
+                                                let clicked = if active {
+                                                    widgets::vane_primary_button(ui, win_ctx, bm.label(), mat_p).clicked()
+                                                } else {
+                                                    widgets::vane_button(ui, win_ctx, bm.label(), mat_p).clicked()
+                                                };
+                                                if clicked {
+                                                    self.state.button_material_style = bm;
+                                                    self.material_preview_last = format!("Selected {} material", bm.label());
+                                                    ctx.request_repaint();
+                                                    win_ctx.request_repaint();
+                                                    self.refresh_open_internal_tabs();
+                                                    self.persist();
+                                                    feedback_msg = Some(format!("Applied {} material across Vane", bm.label()));
+                                                }
+                                            }
+                                        });
+                                    } else {
+                                        ui.label(
+                                            egui::RichText::new(format!(
+                                                "Synced with {}",
+                                                self.state.window_surface_style.label()
+                                            ))
+                                            .size(ts.caption)
+                                            .color(p.ink_muted),
+                                        );
+                                    }
                                     ui.add_space(12.0);
-                                    // Interactive Optical Material Preview Stage (shows rim lighting, refraction & press wave)
-                                    let preview_p = p.with_button_material(self.state.button_material_style);
+                                    // Interactive Optical Material Preview Stage (always rendered in the preview material's own palette)
+                                    let preview_surface = match self.state.button_material_style {
+                                        ButtonMaterialStyle::LiquidGlass => WindowSurfaceStyle::LiquidGlass,
+                                        ButtonMaterialStyle::WindowsMica => WindowSurfaceStyle::Glass,
+                                        ButtonMaterialStyle::WindowsFluent => WindowSurfaceStyle::Transparent,
+                                        ButtonMaterialStyle::MaterialYou => WindowSurfaceStyle::MaterialYou,
+                                        ButtonMaterialStyle::OpaqueMatte => WindowSurfaceStyle::Opaque,
+                                    };
+                                    let preview_p = theme::palette_with_style(
+                                        self.state.theme,
+                                        self.state.accent,
+                                        &self.state.custom_accent_hex,
+                                        &self.state.custom_sidebar_hex,
+                                        &self.state.custom_tab_hex,
+                                        &self.state.custom_handle_hex,
+                                        preview_surface,
+                                    )
+                                    .with_button_material(self.state.button_material_style);
                                     let stage_h = 84.0_f32;
                                     let (stage_r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_h), egui::Sense::hover());
                                     theme::paint_window_ambient_backdrop(
                                         ui.painter(),
                                         stage_r,
                                         preview_p,
-                                        match self.state.button_material_style {
-                                            ButtonMaterialStyle::LiquidGlass => WindowSurfaceStyle::LiquidGlass,
-                                            ButtonMaterialStyle::WindowsMica => WindowSurfaceStyle::Glass,
-                                            ButtonMaterialStyle::WindowsFluent => WindowSurfaceStyle::Transparent,
-                                            ButtonMaterialStyle::MaterialYou => WindowSurfaceStyle::MaterialYou,
-                                            ButtonMaterialStyle::OpaqueMatte => WindowSurfaceStyle::Opaque,
-                                        },
+                                        preview_surface,
                                     );
-                                    ui.painter().rect_stroke(stage_r, 12.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+                                    ui.painter().rect_stroke(stage_r, 12.0, egui::Stroke::new(1.0_f32, preview_p.hairline), egui::StrokeKind::Inside);
                                     let stage_in = stage_r.shrink2(egui::vec2(14.0, 10.0));
                                     ui.scope_builder(egui::UiBuilder::new().max_rect(stage_in), |ui| {
                                         ui.vertical(|ui| {
                                             ui.spacing_mut().item_spacing.y = 8.0;
                                             ui.horizontal(|ui| {
-                                                ui.label(egui::RichText::new("Interactive Preview").size(11.5).strong().color(p.ink));
+                                                ui.label(egui::RichText::new("Interactive Preview").size(11.5).strong().color(preview_p.ink));
                                                 let hint_txt = if self.material_preview_last.is_empty() {
                                                     "Click any control to test rim light & press wave"
                                                 } else {
                                                     self.material_preview_last.as_str()
                                                 };
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    ui.label(egui::RichText::new(hint_txt).size(11.0).color(p.ink_muted));
+                                                    ui.label(egui::RichText::new(hint_txt).size(11.0).color(preview_p.ink_muted));
                                                 });
                                             });
                                             ui.horizontal_wrapped(|ui| {
@@ -20432,7 +20501,7 @@ impl VaneApp {
         let pop_x = pos.x.clamp(root_rect.min.x + 4.0, max_x).round();
         let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
 
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -20917,7 +20986,7 @@ impl VaneApp {
         let pop_x = pos.x.clamp(root_rect.min.x + 4.0, max_x).round();
         let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
 
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -21387,18 +21456,28 @@ impl VaneApp {
                         }
                     }
                     ui.painter().rect_filled(pill_bar, top_h * 0.5, p.surface_elevated);
+                    let qs_border = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                        egui::Color32::from_rgba_unmultiplied(224, 247, 255, 190)
+                    } else {
+                        p.accent
+                    };
                     ui.painter().rect_stroke(
                         pill_bar,
                         top_h * 0.5,
-                        egui::Stroke::new(1.0_f32, p.accent),
+                        egui::Stroke::new(1.0_f32, qs_border),
                         egui::StrokeKind::Inside,
                     );
                     if let Some(drop_card) = sheet_opt {
                         ui.painter().rect_filled(drop_card, sheet_rad, p.surface_elevated);
+                        let sh_border = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 76)
+                        } else {
+                            p.border
+                        };
                         ui.painter().rect_stroke(
                             drop_card,
                             sheet_rad,
-                            egui::Stroke::new(1.0_f32, p.border),
+                            egui::Stroke::new(1.0_f32, sh_border),
                             egui::StrokeKind::Inside,
                         );
                     }
@@ -21797,7 +21876,7 @@ impl VaneApp {
         let vp_rect = self.last_viewport_logical_rect;
         let pop_x = (root_origin.x + vp_rect.min.x + 10.0).round();
         let pop_y = (root_origin.y + vp_rect.max.y - pop_h - 10.0).round();
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -24358,7 +24437,7 @@ impl VaneApp {
         let pop_h = 440.0_f32;
         let pop_x = (root_origin.x + if self.state.sidebar_open { self.state.sidebar_width + 12.0 } else { 48.0 }).round();
         let pop_y = (root_origin.y + (root_h - pop_h - 60.0).max(36.0)).round();
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -24896,7 +24975,7 @@ impl VaneApp {
         let max_y = (root_origin.y + root_h - pop_h - 8.0).max(root_origin.y + 8.0);
         let pop_x = raw_x.clamp(root_origin.x + 8.0, max_x).round();
         let pop_y = raw_y.clamp(root_origin.y + 8.0, max_y).round();
-        let dark = self.dark_mode();
+        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,

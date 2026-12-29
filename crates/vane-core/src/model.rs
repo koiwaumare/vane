@@ -1008,8 +1008,8 @@ impl ButtonMaterialStyle {
     pub fn label(self) -> &'static str {
         match self {
             ButtonMaterialStyle::LiquidGlass => "Liquid Glass",
-            ButtonMaterialStyle::WindowsMica => "Windows Mica",
-            ButtonMaterialStyle::WindowsFluent => "Windows Acrylic",
+            ButtonMaterialStyle::WindowsMica => "Mica",
+            ButtonMaterialStyle::WindowsFluent => "Acrylic",
             ButtonMaterialStyle::OpaqueMatte => "Opaque Matte",
             ButtonMaterialStyle::MaterialYou => "Material You",
         }
@@ -1017,9 +1017,9 @@ impl ButtonMaterialStyle {
 
     pub fn description(self) -> &'static str {
         match self {
-            ButtonMaterialStyle::LiquidGlass => "Convex lens refraction, subtle chromatic rim dispersion, Fresnel specular sheen, and press wave.",
-            ButtonMaterialStyle::WindowsMica => "Calm wallpaper-tinted layered surface with crisp top highlight and subtle elevation.",
-            ButtonMaterialStyle::WindowsFluent => "Frosted translucent glass with luminosity layer, micro-noise grain, and directional bevel.",
+            ButtonMaterialStyle::LiquidGlass => "Clear fluid optical glass with continuous luminous rim over dark aurora depth.",
+            ButtonMaterialStyle::WindowsMica => "Calm ambient-tinted layered surface with crisp elevated cards and quiet hairlines.",
+            ButtonMaterialStyle::WindowsFluent => "Frosted translucent glass with diffused blur, luminosity layer, and subtle grain.",
             ButtonMaterialStyle::OpaqueMatte => "Clean flat surfaces with sharp hairline borders and zero translucency overhead.",
             ButtonMaterialStyle::MaterialYou => "Soft dynamic tonal containers tinted by your active accent.",
         }
@@ -1076,10 +1076,20 @@ impl WindowSurfaceStyle {
     pub fn label(self) -> &'static str {
         match self {
             WindowSurfaceStyle::Opaque => "Opaque",
-            WindowSurfaceStyle::Glass => "Windows Mica",
-            WindowSurfaceStyle::Transparent => "Windows Acrylic",
+            WindowSurfaceStyle::Glass => "Mica",
+            WindowSurfaceStyle::Transparent => "Acrylic",
             WindowSurfaceStyle::LiquidGlass => "Liquid Glass",
             WindowSurfaceStyle::MaterialYou => "Material You",
+        }
+    }
+
+    pub fn matching_button_material(self) -> ButtonMaterialStyle {
+        match self {
+            WindowSurfaceStyle::Opaque => ButtonMaterialStyle::OpaqueMatte,
+            WindowSurfaceStyle::Glass => ButtonMaterialStyle::WindowsMica,
+            WindowSurfaceStyle::Transparent => ButtonMaterialStyle::WindowsFluent,
+            WindowSurfaceStyle::LiquidGlass => ButtonMaterialStyle::LiquidGlass,
+            WindowSurfaceStyle::MaterialYou => ButtonMaterialStyle::MaterialYou,
         }
     }
 
@@ -1533,6 +1543,8 @@ pub struct AppStateSnapshot {
     #[serde(default)]
     pub button_material_style: ButtonMaterialStyle,
     #[serde(default)]
+    pub custom_button_material: bool,
+    #[serde(default)]
     pub captures: Vec<CaptureEntry>,
     #[serde(default = "default_true")]
     pub auto_group_on_open: bool,
@@ -1755,7 +1767,8 @@ impl Default for AppStateSnapshot {
             ext_pin_new_to_toolbar: true,
             pinned_extension_ids: Vec::new(),
             window_surface_style: WindowSurfaceStyle::Opaque,
-            button_material_style: ButtonMaterialStyle::LiquidGlass,
+            button_material_style: ButtonMaterialStyle::OpaqueMatte,
+            custom_button_material: false,
             captures: Vec::new(),
             auto_group_on_open: true,
             auto_group_rules: default_auto_group_rules(),
@@ -2142,7 +2155,14 @@ mod tests {
             assert_eq!(serde_json::from_str::<ButtonMaterialStyle>(&j).unwrap(), m);
             assert_eq!(ButtonMaterialStyle::from_id(m.id()), Some(m));
             assert!(!m.label().is_empty() && !m.description().is_empty());
+            assert!(!m.label().contains("Windows"), "label must not include Windows prefix: {}", m.label());
         }
+        for s in WindowSurfaceStyle::ALL {
+            assert!(!s.label().contains("Windows"), "surface label must not include Windows prefix: {}", s.label());
+        }
+        assert_eq!(WindowSurfaceStyle::Glass.matching_button_material(), ButtonMaterialStyle::WindowsMica);
+        assert_eq!(WindowSurfaceStyle::Transparent.matching_button_material(), ButtonMaterialStyle::WindowsFluent);
+        assert_eq!(WindowSurfaceStyle::LiquidGlass.matching_button_material(), ButtonMaterialStyle::LiquidGlass);
         let entry = CaptureEntry {
             id: "cap_1".to_string(),
             title: "Example Page".to_string(),

@@ -640,7 +640,8 @@ fn paint_vertical_gradient_mesh(
 }
 
 /// GPU-shaded atmospheric ambient backdrop for Sidebar, Hover Rail, and Settings chrome.
-/// Brings genuine optical depth to `Liquid Glass` and authentic luminance drift to `Windows Glass (Mica)`.
+/// Renders the approved dark aurora-glass backdrop for `Liquid Glass`, frosted bokeh bleed for
+/// `Acrylic`, and calm single-tone ambient luminance for `Mica`.
 pub fn paint_window_ambient_backdrop(
     painter: &egui::Painter,
     rect: Rect,
@@ -651,54 +652,44 @@ pub fn paint_window_ambient_backdrop(
     let cp = painter.with_clip_rect(rect);
     match style {
         WindowSurfaceStyle::LiquidGlass => {
-            let top = if dark {
-                lerp_color(p.frame_bg, Color32::from_rgb(0x28, 0x35, 0x4E), 0.42)
-            } else {
-                lerp_color(p.frame_bg, Color32::WHITE, 0.55)
-            };
-            let mid = p.frame_bg;
-            let bot = if dark {
-                lerp_color(p.frame_bg, Color32::from_rgb(0x0B, 0x0F, 0x18), 0.55)
-            } else {
-                lerp_color(p.frame_bg, Color32::from_rgb(0xD8, 0xE2, 0xF2), 0.35)
-            };
+            // Approved Mockup 1: dark translucent teal-cobalt aurora glass (always dark in Light & Dark)
+            let top = Color32::from_rgb(0x0B, 0x16, 0x26);
+            let mid = Color32::from_rgb(0x10, 0x28, 0x3A);
+            let bot = Color32::from_rgb(0x09, 0x13, 0x22);
             paint_vertical_gradient_mesh(&cp, rect, top, mid, bot);
-            // Soft directional top-left key-light bloom
             cp.circle_filled(
-                egui::pos2(rect.min.x + rect.width() * 0.18, rect.min.y + 42.0),
-                rect.width().max(240.0) * 0.72,
-                Color32::from_rgba_unmultiplied(180, 215, 255, if dark { 20 } else { 42 }),
+                egui::pos2(rect.min.x + rect.width() * 0.28, rect.min.y + rect.height() * 0.42),
+                rect.width().max(260.0) * 0.62,
+                Color32::from_rgba_unmultiplied(0x14, 0x94, 0xA6, 46),
             );
-            // Subtle bottom-right accent caustic counter-light
             cp.circle_filled(
-                egui::pos2(rect.max.x - rect.width() * 0.12, rect.max.y - 36.0),
-                rect.width().max(220.0) * 0.62,
-                p.accent.gamma_multiply(if dark { 0.085 } else { 0.06 }),
+                egui::pos2(rect.max.x - rect.width() * 0.16, rect.min.y + rect.height() * 0.66),
+                rect.width().max(260.0) * 0.56,
+                Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 36),
             );
-            // Crisp top specular edge
+            cp.circle_filled(
+                egui::pos2(rect.min.x + rect.width() * 0.08, rect.min.y + rect.height() * 0.12),
+                rect.width().max(220.0) * 0.42,
+                Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 22),
+            );
             cp.line_segment(
                 [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 42 } else { 185 })),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 62)),
             );
         }
         WindowSurfaceStyle::Glass => {
-            // Authentic Windows 11 Mica tonal luminance drift + upper key-light wash
+            // Approved Mockup 3 (Mica): calm single-tone ambient luminance drift (zero bokeh noise)
             let top = if dark {
-                lerp_color(p.frame_bg, Color32::from_rgb(0x2B, 0x31, 0x3E), 0.36)
+                Color32::from_rgb(0x1A, 0x1F, 0x29)
             } else {
-                lerp_color(p.frame_bg, Color32::WHITE, 0.42)
+                Color32::from_rgb(0xE8, 0xEE, 0xF6)
             };
             let bot = if dark {
-                lerp_color(p.frame_bg, Color32::from_rgb(0x10, 0x13, 0x1A), 0.36)
+                Color32::from_rgb(0x14, 0x18, 0x20)
             } else {
-                lerp_color(p.frame_bg, Color32::from_rgb(0xE0, 0xE6, 0xEF), 0.28)
+                Color32::from_rgb(0xED, 0xF2, 0xF8)
             };
             paint_vertical_gradient_mesh(&cp, rect, top, p.frame_bg, bot);
-            cp.circle_filled(
-                egui::pos2(rect.center().x, rect.min.y + 20.0),
-                rect.width().max(220.0) * 0.85,
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 12 } else { 32 }),
-            );
         }
         WindowSurfaceStyle::MaterialYou => {
             let top = lerp_color(p.frame_bg, p.accent, if dark { 0.14 } else { 0.08 });
@@ -706,21 +697,40 @@ pub fn paint_window_ambient_backdrop(
             paint_vertical_gradient_mesh(&cp, rect, top, p.frame_bg, bot);
         }
         WindowSurfaceStyle::Transparent => {
-            // Authentic Windows Acrylic frosted depth wash + luminosity tint
+            // Approved Mockup 2 (Acrylic): frosted desktop indigo/emerald bokeh bleed + luminosity wash
             let top = if dark {
-                lerp_color(p.frame_bg, Color32::from_rgb(0x2F, 0x35, 0x42), 0.34)
+                Color32::from_rgb(0x16, 0x1D, 0x2B)
             } else {
-                lerp_color(p.frame_bg, Color32::WHITE, 0.56)
+                Color32::from_rgb(0xE4, 0xED, 0xF7)
             };
             let bot = if dark {
-                lerp_color(p.frame_bg, Color32::from_rgb(0x16, 0x1A, 0x22), 0.38)
+                Color32::from_rgb(0x11, 0x16, 0x22)
             } else {
-                lerp_color(p.frame_bg, Color32::from_rgb(0xE6, 0xEC, 0xF5), 0.32)
+                Color32::from_rgb(0xDC, 0xE7, 0xF4)
             };
             paint_vertical_gradient_mesh(&cp, rect, top, p.frame_bg, bot);
+            cp.circle_filled(
+                egui::pos2(rect.min.x + rect.width() * 0.22, rect.min.y + rect.height() * 0.30),
+                rect.width().max(240.0) * 0.50,
+                Color32::from_rgba_unmultiplied(0x4F, 0x46, 0xE5, if dark { 32 } else { 26 }),
+            );
+            cp.circle_filled(
+                egui::pos2(rect.max.x - rect.width() * 0.18, rect.max.y - rect.height() * 0.22),
+                rect.width().max(240.0) * 0.52,
+                Color32::from_rgba_unmultiplied(0x0D, 0x94, 0x88, if dark { 28 } else { 22 }),
+            );
+            cp.rect_filled(
+                rect,
+                0.0,
+                if dark {
+                    Color32::from_rgba_unmultiplied(20, 25, 36, 175)
+                } else {
+                    Color32::from_rgba_unmultiplied(244, 248, 255, 175)
+                },
+            );
             cp.line_segment(
                 [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 150 })),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 42 } else { 215 })),
             );
         }
         WindowSurfaceStyle::Opaque => {}
@@ -777,184 +787,132 @@ pub fn paint_material_surface(
 
     match p.button_material {
         ButtonMaterialStyle::LiquidGlass => {
-            // 1) Dual-layer optical elevation shadow (accent glow on primary, cool drop on secondary)
-            let sh_outer_a = if primary {
-                if dark { 88u8 } else { 52u8 }
-            } else if dark {
-                72u8
-            } else {
-                32u8
-            };
-            let sh_outer_col = if primary {
-                Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), sh_outer_a)
-            } else {
-                Color32::from_rgba_unmultiplied(0x05, 0x08, 0x10, sh_outer_a)
-            };
-            let sh_y = if pressed { 1.0 } else { 3.0 };
-            painter.rect_filled(
-                rect.translate(egui::vec2(0.0, sh_y)).expand2(egui::vec2(1.0, 0.8)),
-                r + 1.0,
-                sh_outer_col,
-            );
-            painter.rect_filled(
-                rect.translate(egui::vec2(0.0, if pressed { 0.5 } else { 1.5 })),
-                r,
-                Color32::from_rgba_unmultiplied(0x04, 0x06, 0x0C, if dark { 54 } else { 20 }),
-            );
-
-            // 2) Core translucent glass body
-            let body = if primary {
-                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.16);
-                if pressed { lerp_color(b, Color32::BLACK, 0.12) } else { b }
-            } else {
-                let base = if dark {
-                    lerp_color(p.surface, Color32::from_rgb(0x3A, 0x42, 0x52), 0.34)
+            // Approved Mockup 1: clear fluid optical water-lens glass (zero muddy shadows, zero plastic split gradients)
+            let r_lg = if is_capsule { max_r } else { radius.max(10.0).min(max_r) };
+            let cp = painter.with_clip_rect(rect);
+            if primary {
+                let tint_rgb = lerp_color(p.accent, Color32::from_rgb(0x38, 0xBD, 0xF8), 0.38);
+                let fill_a = if pressed {
+                    172u8
                 } else {
-                    lerp_color(p.surface_elevated, Color32::WHITE, 0.62)
+                    (132.0 + ht * 32.0).round().min(196.0) as u8
                 };
-                let hov = lerp_color(base, lerp_color(p.surface_hover, p.accent, 0.14), ht);
-                if pressed { lerp_color(hov, p.ink, 0.08) } else { hov }
-            };
-            painter.rect_filled(rect, r, body);
-
-            // 3) True GPU-interpolated vertical refractive dome mesh (smooth meniscus, zero stepping)
-            let cp = painter.with_clip_rect(rect.shrink(0.5));
-            let dome_rect = Rect::from_min_max(
-                egui::pos2(rect.min.x + 1.0, rect.min.y + 1.0),
-                egui::pos2(rect.max.x - 1.0, rect.min.y + rect.height() * 0.56),
-            );
-            let dome_top = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 96 } else { 116 })
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 52 } else { 168 })
-            };
-            let dome_mid = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 28 } else { 42 })
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 14 } else { 54 })
-            };
-            paint_vertical_gradient_mesh(&cp, dome_rect, dome_top, dome_mid, Color32::TRANSPARENT);
-
-            // Subtle lower smoked-glass Fresnel depth
-            let bot_rect = Rect::from_min_max(
-                egui::pos2(rect.min.x + 1.0, rect.center().y),
-                egui::pos2(rect.max.x - 1.0, rect.max.y - 1.0),
-            );
-            paint_vertical_gradient_mesh(
-                &cp,
-                bot_rect,
-                Color32::TRANSPARENT,
-                Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 18 } else { 8 }),
-                Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 42 } else { 16 }),
-            );
-
-            // 4) Directional Fresnel top specular lip + subtle chromatic dispersion shoulder shimmer
-            let lip_a = if primary {
-                if dark { 205u8 } else { 235u8 }
-            } else if dark {
-                (175.0 + ht * 55.0).min(248.0) as u8
-            } else {
-                250u8
-            };
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
-                Stroke::new(1.25_f32, Color32::from_rgba_unmultiplied(255, 255, 255, lip_a)),
-            );
-            if primary || ht > 0.12 {
-                let da = if primary { if dark { 72u8 } else { 48u8 } } else { (ht * 56.0).round() as u8 };
-                // Cool cyan inner left rim + warm highlight inner right rim (grazing dispersion)
-                painter.line_segment(
-                    [egui::pos2(rect.min.x + 1.5, rect.min.y + inset_h * 0.8), egui::pos2(rect.min.x + 1.5, rect.max.y - inset_h * 0.8)],
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(125, 211, 252, da)),
+                painter.rect_filled(
+                    rect,
+                    r_lg,
+                    Color32::from_rgba_unmultiplied(tint_rgb.r(), tint_rgb.g(), tint_rgb.b(), fill_a),
                 );
-                painter.line_segment(
-                    [egui::pos2(rect.max.x - 1.5, rect.min.y + inset_h * 0.8), egui::pos2(rect.max.x - 1.5, rect.max.y - inset_h * 0.8)],
-                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(253, 224, 71, da / 2 + 8)),
+                let sheen_r = Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.max.x, rect.min.y + rect.height() * 0.42),
+                );
+                paint_vertical_gradient_mesh(
+                    &cp,
+                    sheen_r,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 52),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                    Color32::TRANSPARENT,
+                );
+                painter.rect_stroke(
+                    rect,
+                    r_lg,
+                    Stroke::new(1.25_f32, Color32::from_rgba_unmultiplied(224, 247, 255, 214)),
+                    egui::StrokeKind::Inside,
+                );
+            } else {
+                let base_a = if pressed {
+                    52u8
+                } else {
+                    (22.0 + ht * 20.0).round() as u8
+                };
+                painter.rect_filled(
+                    rect,
+                    r_lg,
+                    if dark {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, base_a)
+                    } else {
+                        Color32::from_rgba_unmultiplied(255, 255, 255, (148.0 + ht * 44.0).min(220.0) as u8)
+                    },
+                );
+                let sheen_r = Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.max.x, rect.min.y + rect.height() * 0.36),
+                );
+                paint_vertical_gradient_mesh(
+                    &cp,
+                    sheen_r,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 32 } else { 88 }),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 6),
+                    Color32::TRANSPARENT,
+                );
+                let rim_a = (86.0 + ht * 78.0).round().min(200.0) as u8;
+                painter.rect_stroke(
+                    rect,
+                    r_lg,
+                    Stroke::new(
+                        1.0_f32,
+                        if dark {
+                            Color32::from_rgba_unmultiplied(255, 255, 255, rim_a)
+                        } else {
+                            Color32::from_rgba_unmultiplied(15, 23, 42, (36.0 + ht * 32.0) as u8)
+                        },
+                    ),
+                    egui::StrokeKind::Inside,
                 );
             }
-            let caustic_col = if primary || ht > 0.15 {
-                let a = if primary { 126u8 } else { (ht * 108.0).round() as u8 };
-                Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), a)
-            } else {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 38 } else { 130 })
-            };
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h, rect.max.y - 1.0)],
-                Stroke::new(1.0_f32, caustic_col),
-            );
-
-            // 5) Crisp luminous glass rim stroke
-            let rim = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 128 } else { 150 })
-            } else if dark {
-                lerp_color(Color32::from_rgba_unmultiplied(255, 255, 255, 68), p.accent.gamma_multiply(0.88), ht * 0.72)
-            } else {
-                lerp_color(Color32::from_rgba_unmultiplied(15, 23, 42, 42), p.accent.gamma_multiply(0.82), ht * 0.72)
-            };
-            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
         }
         ButtonMaterialStyle::WindowsMica => {
-            // Microsoft Learn Mica LayerFill control: calm wallpaper-tinted neutral surface, crisp subtle top rim
+            // Approved Mockup 3 (Mica): calm layered surface, crisp hairline border, zero drop shadow
             let body = if primary {
                 let b = lerp_color(p.accent, Color32::WHITE, ht * 0.10);
-                if pressed { lerp_color(b, Color32::BLACK, 0.09) } else { b }
+                if pressed { lerp_color(b, Color32::BLACK, 0.08) } else { b }
             } else {
                 let base = if dark {
-                    lerp_color(p.surface, Color32::from_rgb(0x2D, 0x31, 0x3B), 0.50)
+                    Color32::from_rgb(0x27, 0x2D, 0x38)
                 } else {
-                    lerp_color(p.canvas, Color32::from_rgb(0xF6, 0xF8, 0xFB), 0.55)
+                    Color32::WHITE
                 };
                 let hov = lerp_color(base, p.surface_hover, ht);
-                if pressed { lerp_color(hov, p.frame_bg, 0.18) } else { hov }
+                if pressed { lerp_color(hov, p.frame_bg, 0.14) } else { hov }
             };
             painter.rect_filled(rect, r, body);
             let rim = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+                Color32::from_rgba_unmultiplied(255, 255, 255, 36)
             } else {
-                lerp_color(p.hairline, p.border, 0.6 + ht * 0.4)
+                lerp_color(p.border, p.accent.gamma_multiply(0.45), ht * 0.5)
+            };
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
+            if !primary {
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + inset_h * 0.6, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h * 0.6, rect.min.y + 1.0)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 24 } else { 180 })),
+                );
+            }
+        }
+        ButtonMaterialStyle::WindowsFluent => {
+            // Approved Mockup 2 (Acrylic): frosted translucent control with crisp top highlight (zero dark bottom bevel)
+            let body = if primary {
+                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.12);
+                if pressed { lerp_color(b, Color32::BLACK, 0.09) } else { b }
+            } else if dark {
+                let base = Color32::from_rgba_unmultiplied(42, 50, 64, (182.0 + ht * 28.0) as u8);
+                if pressed { Color32::from_rgba_unmultiplied(52, 62, 78, 210) } else { base }
+            } else {
+                let base = Color32::from_rgba_unmultiplied(255, 255, 255, (192.0 + ht * 32.0) as u8);
+                if pressed { Color32::from_rgba_unmultiplied(238, 244, 252, 224) } else { base }
+            };
+            painter.rect_filled(rect, r, body);
+            let rim = if primary {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 68)
+            } else if dark {
+                lerp_color(Color32::from_rgba_unmultiplied(255, 255, 255, 38), p.accent.gamma_multiply(0.60), ht * 0.5)
+            } else {
+                lerp_color(p.border, p.accent.gamma_multiply(0.55), ht * 0.5)
             };
             painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
             painter.line_segment(
                 [egui::pos2(rect.min.x + inset_h * 0.6, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h * 0.6, rect.min.y + 1.0)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 32 } else { 195 })),
-            );
-        }
-        ButtonMaterialStyle::WindowsFluent => {
-            // Authentic Windows Acrylic control: frosted luminosity fill, crisp directional bevel
-            let body = if primary {
-                let b = lerp_color(p.accent, Color32::WHITE, ht * 0.13);
-                if pressed { lerp_color(b, Color32::BLACK, 0.10) } else { b }
-            } else {
-                let base = if dark {
-                    Color32::from_rgb(0x2D, 0x32, 0x3E)
-                } else {
-                    Color32::from_rgb(0xFC, 0xFC, 0xFE)
-                };
-                let hov = lerp_color(base, p.surface_hover, ht);
-                if pressed { lerp_color(hov, p.canvas, 0.16) } else { hov }
-            };
-            painter.rect_filled(rect, r, body);
-            let rim = if primary {
-                Color32::from_rgba_unmultiplied(255, 255, 255, 64)
-            } else {
-                lerp_color(p.border, p.accent.gamma_multiply(0.60), ht * 0.65)
-            };
-            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, rim), egui::StrokeKind::Inside);
-            // Bright top highlight rim
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h * 0.7, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h * 0.7, rect.min.y + 1.0)],
-                Stroke::new(
-                    1.0_f32,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 58 } else { 228 }),
-                ),
-            );
-            // Deeper bottom elevation bevel
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h * 0.7, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h * 0.7, rect.max.y - 1.0)],
-                Stroke::new(
-                    1.2_f32,
-                    Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 96 } else { 48 }),
-                ),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 48 } else { 220 })),
             );
         }
         ButtonMaterialStyle::OpaqueMatte => {
@@ -1023,58 +981,41 @@ pub fn paint_material_card(
         ButtonMaterialStyle::OpaqueMatte => radius.min(12.0),
         ButtonMaterialStyle::LiquidGlass => radius.max(12.0),
     };
-    let inset_h = (r * 0.65).clamp(6.0, 18.0).min(rect.width() * 0.25);
+    let _inset_h = (r * 0.65).clamp(6.0, 18.0).min(rect.width() * 0.25);
 
     match p.button_material {
         ButtonMaterialStyle::LiquidGlass => {
-            painter.rect_filled(
-                rect.translate(egui::vec2(0.0, 2.5)).expand2(egui::vec2(0.5, 0.5)),
-                r + 0.5,
-                Color32::from_rgba_unmultiplied(0x04, 0x07, 0x0E, if dark { 68 } else { 22 }),
+            let fill = Color32::from_rgba_unmultiplied(20, 34, 52, 182);
+            painter.rect_filled(rect, r, fill);
+            painter.rect_filled(rect, r, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
+            painter.rect_stroke(
+                rect,
+                r,
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 52)),
+                egui::StrokeKind::Inside,
             );
+        }
+        ButtonMaterialStyle::WindowsMica => {
             let fill = if dark {
-                lerp_color(base_fill, Color32::from_rgb(0x28, 0x30, 0x3E), 0.26)
+                Color32::from_rgb(0x20, 0x25, 0x30)
             } else {
-                lerp_color(base_fill, Color32::WHITE, 0.35)
+                Color32::WHITE
+            };
+            painter.rect_filled(rect, r, fill);
+            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+        }
+        ButtonMaterialStyle::WindowsFluent => {
+            let fill = if dark {
+                Color32::from_rgba_unmultiplied(30, 36, 48, 200)
+            } else {
+                Color32::from_rgba_unmultiplied(255, 255, 255, 208)
             };
             painter.rect_filled(rect, r, fill);
             painter.rect_stroke(
                 rect,
                 r,
-                Stroke::new(
-                    1.0_f32,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 42 } else { 180 }),
-                ),
+                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 38 } else { 195 })),
                 egui::StrokeKind::Inside,
-            );
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 90 } else { 220 })),
-            );
-        }
-        ButtonMaterialStyle::WindowsMica => {
-            let fill = if dark {
-                lerp_color(base_fill, Color32::from_rgb(0x28, 0x2C, 0x35), 0.35)
-            } else {
-                lerp_color(base_fill, Color32::from_rgb(0xF8, 0xFA, 0xFD), 0.45)
-            };
-            painter.rect_filled(rect, r, fill);
-            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 24 } else { 185 })),
-            );
-        }
-        ButtonMaterialStyle::WindowsFluent => {
-            painter.rect_filled(rect, r, base_fill);
-            painter.rect_stroke(rect, r, Stroke::new(1.0_f32, p.border), egui::StrokeKind::Inside);
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h, rect.min.y + 1.0), egui::pos2(rect.max.x - inset_h, rect.min.y + 1.0)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 34 } else { 190 })),
-            );
-            painter.line_segment(
-                [egui::pos2(rect.min.x + inset_h, rect.max.y - 1.0), egui::pos2(rect.max.x - inset_h, rect.max.y - 1.0)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0, 0, 0, if dark { 68 } else { 28 })),
             );
         }
         ButtonMaterialStyle::OpaqueMatte => {
@@ -1289,25 +1230,52 @@ pub fn palette_with_style(
             p.handle_col = argb_to_color32(s.outline);
         }
         WindowSurfaceStyle::LiquidGlass => {
-            if dark {
-                p.border = Color32::from_rgb(0x36, 0x3D, 0x49);
-                p.hairline = Color32::from_rgb(0x26, 0x2B, 0x35);
-                p.surface_elevated = Color32::from_rgb(0x1C, 0x1F, 0x24);
-            } else {
-                p.frame_bg = Color32::from_rgb(0xEE, 0xF3, 0xFB);
-                p.border = Color32::from_rgb(0xC8, 0xD8, 0xF0);
-                p.hairline = Color32::from_rgb(0xD8, 0xE3, 0xF5);
-                p.surface_elevated = Color32::from_rgb(0xFC, 0xFD, 0xFF);
-            }
+            // Approved Mockup 1: ALWAYS dark translucent aurora-glass in both Light and Dark modes
+            p.frame_bg = Color32::from_rgb(0x0E, 0x19, 0x29);
+            p.canvas = Color32::from_rgb(0x09, 0x12, 0x1F);
+            p.surface = Color32::from_rgb(0x1A, 0x2B, 0x3E);
+            p.surface_hover = Color32::from_rgb(0x24, 0x3A, 0x52);
+            p.surface_active = Color32::from_rgb(0x2C, 0x46, 0x63);
+            p.surface_elevated = Color32::from_rgb(0x15, 0x24, 0x36);
+            p.border = Color32::from_rgb(0x4A, 0x69, 0x84);
+            p.hairline = Color32::from_rgb(0x28, 0x3E, 0x56);
+            p.ink = Color32::from_rgb(0xF2, 0xF6, 0xFC);
+            p.ink_muted = Color32::from_rgb(0x9C, 0xB4, 0xCC);
+            p.tab_active_bg = Color32::from_rgb(0x1F, 0x39, 0x52);
+            p.handle_col = Color32::from_rgb(0x7E, 0xA5, 0xC4);
         }
         WindowSurfaceStyle::Glass => {
-            if !dark {
-                p.frame_bg = Color32::from_rgb(0xF1, 0xF4, 0xF9);
-                p.border = Color32::from_rgb(0xD6, 0xDD, 0xE8);
-                p.hairline = Color32::from_rgb(0xE1, 0xE6, 0xF0);
+            if dark {
+                p.frame_bg = Color32::from_rgb(0x16, 0x1A, 0x22);
+                p.surface_elevated = Color32::from_rgb(0x20, 0x25, 0x30);
+                p.surface = Color32::from_rgb(0x26, 0x2C, 0x38);
+                p.border = Color32::from_rgb(0x36, 0x3E, 0x4E);
+                p.hairline = Color32::from_rgb(0x2A, 0x31, 0x3E);
+            } else {
+                p.frame_bg = Color32::from_rgb(0xEB, 0xF0, 0xF7);
+                p.surface_elevated = Color32::WHITE;
+                p.surface = Color32::from_rgb(0xF7, 0xF9, 0xFC);
+                p.surface_hover = Color32::from_rgb(0xEE, 0xF3, 0xFA);
+                p.border = Color32::from_rgb(0xD5, 0xDD, 0xE9);
+                p.hairline = Color32::from_rgb(0xE2, 0xE8, 0xF1);
             }
         }
-        WindowSurfaceStyle::Opaque | WindowSurfaceStyle::Transparent => {}
+        WindowSurfaceStyle::Transparent => {
+            if dark {
+                p.frame_bg = Color32::from_rgb(0x14, 0x19, 0x23);
+                p.surface_elevated = Color32::from_rgb(0x1F, 0x26, 0x33);
+                p.surface = Color32::from_rgb(0x25, 0x2D, 0x3C);
+                p.border = Color32::from_rgb(0x3B, 0x46, 0x59);
+                p.hairline = Color32::from_rgb(0x2C, 0x35, 0x45);
+            } else {
+                p.frame_bg = Color32::from_rgb(0xE4, 0xED, 0xF7);
+                p.surface_elevated = Color32::from_rgb(0xF5, 0xF9, 0xFE);
+                p.surface = Color32::from_rgb(0xED, 0xF3, 0xFA);
+                p.border = Color32::from_rgb(0xCA, 0xD8, 0xE8);
+                p.hairline = Color32::from_rgb(0xDA, 0xE4, 0xF0);
+            }
+        }
+        WindowSurfaceStyle::Opaque => {}
     }
     if let Ok(mut guard) = cache.lock() {
         *guard = Some((
@@ -1439,9 +1407,13 @@ pub fn apply_with_style(
     );
     ctx.set_visuals_of(egui::Theme::Dark, build_visuals_from_palette(ThemeMode::Ink, dark_p));
     ctx.set_visuals_of(egui::Theme::Light, build_visuals_from_palette(ThemeMode::Paper, light_p));
-    ctx.set_theme(match mode {
-        ThemeMode::Ink => egui::ThemePreference::Dark,
-        ThemeMode::Paper => egui::ThemePreference::Light,
+    ctx.set_theme(if style == WindowSurfaceStyle::LiquidGlass {
+        egui::ThemePreference::Dark
+    } else {
+        match mode {
+            ThemeMode::Ink => egui::ThemePreference::Dark,
+            ThemeMode::Paper => egui::ThemePreference::Light,
+        }
     });
     let active_p = match mode {
         ThemeMode::Ink => dark_p,
@@ -1614,6 +1586,30 @@ mod tests {
             assert!(contrast_ratio(p.ink, p.surface_elevated) >= 10.0);
             assert!(contrast_ratio(p.ink_muted, p.surface_elevated) >= 4.5);
             assert!(contrast_ratio(p.ink_muted, p.frame_bg) >= 4.5);
+        }
+    }
+
+    #[test]
+    fn liquid_glass_stays_dark_aurora_in_light_and_dark_modes_with_high_contrast() {
+        for mode in [ThemeMode::Paper, ThemeMode::Ink] {
+            let p = palette_with_style(
+                mode,
+                AccentTheme::Cloud,
+                "",
+                "",
+                "",
+                "",
+                WindowSurfaceStyle::LiquidGlass,
+            );
+            assert!(p.is_dark(), "LiquidGlass must stay dark aurora in {mode:?}");
+            assert!(
+                contrast_ratio(p.ink, p.frame_bg) >= 10.0,
+                "LiquidGlass ink/frame_bg contrast too low in {mode:?}"
+            );
+            assert!(
+                contrast_ratio(p.ink, p.surface_elevated) >= 9.0,
+                "LiquidGlass ink/surface_elevated contrast too low in {mode:?}"
+            );
         }
     }
 }

@@ -3412,7 +3412,7 @@ button.row:hover {{
   border-radius: 999px !important;
 }}
 
-/* Liquid Glass: convex lens Fresnel dome sheen + live pointer specular + deep frosted refraction */
+/* Liquid Glass: clear fluid optical glass over dark aurora depth with continuous luminous meniscus */
 html[data-material="liquid_glass"] .btn-primary,
 html[data-material="liquid_glass"] .btn-ghost,
 html[data-material="liquid_glass"] .chip,
@@ -3423,19 +3423,22 @@ html[data-material="liquid_glass"] .nt-glance-chip,
 html[data-material="liquid_glass"] .customize-btn,
 html[data-material="liquid_glass"] .vane-go {{
   border-radius: 999px !important;
-  -webkit-backdrop-filter: blur(18px) saturate(195%) brightness(1.08) !important;
-  backdrop-filter: blur(18px) saturate(195%) brightness(1.08) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.58), inset 0 -1px 0 rgba(255, 255, 255, 0.16), 0 8px 24px rgba(0, 0, 0, 0.22) !important;
+  -webkit-backdrop-filter: blur(18px) saturate(185%) brightness(1.06) !important;
+  backdrop-filter: blur(18px) saturate(185%) brightness(1.06) !important;
+  border: 1px solid rgba(255, 255, 255, 0.24) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42) !important;
   background-image:
-    radial-gradient(125% 90% at var(--mx, 30%) var(--my, 0%), rgba(255, 255, 255, 0.40), rgba(255, 255, 255, 0.08) 46%, transparent 74%),
-    linear-gradient(180deg, rgba(255, 255, 255, 0.22) 0%, rgba(255, 255, 255, 0.04) 48%, rgba(0, 0, 0, 0.09) 100%) !important;
+    radial-gradient(120% 85% at var(--mx, 30%) var(--my, 0%), rgba(255, 255, 255, 0.22), transparent 68%) !important;
 }}
 html[data-material="liquid_glass"] .group,
 html[data-material="liquid_glass"] .privacy-card,
 html[data-material="liquid_glass"] .cap-card {{
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.28), inset 0 -1px 0 rgba(255, 255, 255, 0.08), 0 14px 36px rgba(0, 0, 0, 0.24) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(1.05) !important;
-  backdrop-filter: blur(22px) saturate(190%) brightness(1.05) !important;
+  background-color: rgba(16, 30, 48, 0.56) !important;
+  color: #F2F6FC !important;
+  border: 1px solid rgba(255, 255, 255, 0.22) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(175%) brightness(1.05) !important;
+  backdrop-filter: blur(22px) saturate(175%) brightness(1.05) !important;
 }}
 @media (prefers-reduced-motion: no-preference) {{
   html[data-material="liquid_glass"] .customize-btn,
@@ -3447,7 +3450,7 @@ html[data-material="liquid_glass"] .cap-card {{
   }}
 }}
 
-/* Windows Mica: calm wallpaper-tinted LayerFill cards, crisp 6px rectangular controls, low GPU cost */
+/* Mica: calm ambient-tinted layered cards, crisp 6px rectangular controls, low GPU cost */
 html[data-material="windows_mica"] .btn-primary,
 html[data-material="windows_mica"] .btn-ghost,
 html[data-material="windows_mica"] .chip,
@@ -3479,7 +3482,7 @@ html[data-material="windows_mica"] .cap-card {{
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.10), 0 2px 8px rgba(0, 0, 0, 0.10) !important;
 }}
 
-/* Windows Acrylic: frosted translucency + luminosity + subtle 2% micro-noise grain + crisp bevel */
+/* Acrylic: frosted translucency + luminosity + subtle micro-noise grain + crisp hairline */
 html[data-material="windows_fluent"] .btn-primary,
 html[data-material="windows_fluent"] .btn-ghost,
 html[data-material="windows_fluent"] .chip,
