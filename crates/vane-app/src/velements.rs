@@ -29,9 +29,9 @@ pub struct VTypeScale {
 impl Default for VTypeScale {
     fn default() -> Self {
         Self {
-            title: 20.0,
+            title: 22.0,
             heading: 15.0,
-            body: 13.0,
+            body: 13.5,
             label: 12.0,
             caption: 11.0,
         }
@@ -76,26 +76,28 @@ pub struct SettingsMetrics {
     pub control_gap: f32,
     pub control_h: f32,
     pub row_h: f32,
+    pub max_content_w: f32,
 }
 
 impl Default for SettingsMetrics {
     fn default() -> Self {
         Self {
-            win_w: 920.0,
-            win_h: 640.0,
-            header_h: 56.0,
-            rail_w: 224.0,
-            content_pad_x: 24,
+            win_w: 960.0,
+            win_h: 680.0,
+            header_h: 68.0,
+            rail_w: 240.0,
+            content_pad_x: 28,
             content_pad_y: 20,
-            card_pad: 16,
-            card_gap: 12.0,
-            card_radius: 12.0,
-            section_gap: 16.0,
+            card_pad: 20,
+            card_gap: 16.0,
+            card_radius: 16.0,
+            section_gap: 20.0,
             title_sub_gap: 4.0,
             body_gap: 12.0,
             control_gap: 8.0,
             control_h: 32.0,
-            row_h: 36.0,
+            row_h: 40.0,
+            max_content_w: 760.0,
         }
     }
 }
@@ -403,6 +405,7 @@ mod tests {
         assert!(on_grid(sm.control_gap));
         assert!(on_grid(sm.control_h));
         assert!(on_grid(sm.row_h));
+        assert!(on_grid(sm.max_content_w));
     }
 
     #[test]

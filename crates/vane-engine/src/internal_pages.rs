@@ -1315,41 +1315,56 @@ html[data-theme="dark"] .glass-pill:hover {{
   color: var(--nt-ink);
 }}
 .page-wrap {{
-  max-width: 820px;
+  max-width: 760px;
   margin: 0 auto;
-  padding: 40px 28px 64px;
+  padding: 36px 28px 64px;
 }}
 body.vane-page {{
   background: #F5F5F7;
   color: #1D1D1F;
 }}
 html[data-theme="dark"] body.vane-page {{
-  background: #1D1D1F;
+  background: #14171F;
   color: #F5F5F7;
 }}
 .sf-card {{
-  background: #FFFFFF;
-  border: 1px solid rgba(0, 0, 0, 0.08);
+  background: rgba(255, 255, 255, 0.92);
+  border: 1px solid rgba(15, 23, 42, 0.08);
   border-radius: 16px;
   overflow: hidden;
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.85) inset, 0 8px 24px -16px rgba(15, 23, 42, 0.14);
+  transition: border-color 140ms ease, box-shadow 160ms ease;
 }}
 html[data-theme="dark"] .sf-card {{
-  background: #272729;
+  background: rgba(30, 35, 46, 0.86);
   border-color: rgba(255, 255, 255, 0.10);
+  box-shadow: 0 1px 0 rgba(255, 255, 255, 0.07) inset;
 }}
 .sf-row {{
   display: flex;
   align-items: center;
   justify-content: space-between;
-  gap: 14px;
-  padding: 13px 16px;
-  border-bottom: 1px solid rgba(0, 0, 0, 0.06);
+  gap: 16px;
+  padding: 16px 20px;
+  border-bottom: 1px solid rgba(15, 23, 42, 0.06);
+  transition: background 140ms ease;
+}}
+.sf-row:hover {{
+  background: rgba(15, 23, 42, 0.025);
 }}
 html[data-theme="dark"] .sf-row {{
   border-bottom-color: rgba(255, 255, 255, 0.07);
 }}
+html[data-theme="dark"] .sf-row:hover {{
+  background: rgba(255, 255, 255, 0.035);
+}}
 .sf-row:last-child {{
   border-bottom: none;
+}}
+@media (prefers-reduced-motion: reduce) {{
+  .sf-card, .sf-row, .btn-ghost, .swatch {{
+    transition: none !important;
+  }}
 }}
 .mg-bands {{
   display: flex;
@@ -2443,13 +2458,15 @@ html[data-theme="dark"] .newtab-wrap.has-wp .news-region-menu {{
   font-weight: 600;
 }}
 .group {{
-  margin-bottom: 26px;
+  margin-bottom: 24px;
 }}
 .group-title {{
-  font-size: 13px;
-  font-weight: 600;
-  color: var(--ink);
-  margin: 0 0 10px;
+  font-size: 11px;
+  font-weight: 700;
+  letter-spacing: 0.06em;
+  text-transform: uppercase;
+  color: var(--muted);
+  margin: 0 0 10px 4px;
 }}
 .row {{
   display: flex;
@@ -2495,13 +2512,16 @@ button.row:hover {{
   border: 1px solid var(--border);
   border-radius: 8px;
   padding: 6px 12px;
-  font-size: 12.5px;
-  font-weight: 400;
+  font-size: 12px;
+  font-weight: 500;
   cursor: pointer;
-  transition: border-color 110ms ease, background 110ms ease;
+  transition: border-color 140ms ease, background 140ms ease, transform 110ms ease;
 }}
 .btn-ghost:hover {{
   border-color: var(--accent);
+}}
+.btn-ghost:active {{
+  transform: scale(0.97);
 }}
 .btn-ghost.active {{
   background: var(--accent);

@@ -1650,12 +1650,16 @@ pub fn apply_unified_scroll_style(ctx: &egui::Context, _p: Palette) {
     ctx.style_mut(|st| {
         let mut sc = egui::style::ScrollStyle::floating();
         sc.bar_width = 5.0;
-        sc.floating_width = 3.0;
+        sc.floating_width = 3.5;
         sc.handle_min_length = 28.0;
         sc.bar_outer_margin = 4.0;
         sc.bar_inner_margin = 4.0;
         sc.floating_allocated_width = 0.0;
         sc.foreground_color = true;
+        sc.dormant_handle_opacity = 0.25;
+        sc.active_handle_opacity = 0.58;
+        sc.dormant_background_opacity = 0.0;
+        sc.active_background_opacity = 0.06;
         st.spacing.scroll = sc;
     });
 }

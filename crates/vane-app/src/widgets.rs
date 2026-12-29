@@ -6,6 +6,164 @@ use crate::motion;
 use crate::theme::{self, lerp_color};
 use eframe::egui::{self, Color32, Response, Sense, Stroke, Ui, Vec2};
 
+/// Semantic vibrant status tone for Settings badges and destructive actions.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SemanticTone {
+    Accent,
+    Success,
+    Experimental,
+    Warning,
+    Danger,
+}
+
+impl SemanticTone {
+    /// Returns `(fill, border, foreground)` tuned for Light and Dark readability.
+    pub fn colors(self, p: theme::Palette) -> (Color32, Color32, Color32) {
+        let dark = p.is_dark();
+        match self {
+            SemanticTone::Accent => (
+                p.accent_soft,
+                p.accent.gamma_multiply(if dark { 0.42 } else { 0.28 }),
+                p.accent,
+            ),
+            SemanticTone::Success => {
+                let fg = if dark {
+                    Color32::from_rgb(0x34, 0xD3, 0x99)
+                } else {
+                    Color32::from_rgb(0x05, 0x96, 0x69)
+                };
+                let bg = if dark {
+                    Color32::from_rgba_unmultiplied(0x10, 0xB9, 0x81, 38)
+                } else {
+                    Color32::from_rgba_unmultiplied(0x10, 0xB9, 0x81, 24)
+                };
+                let border = if dark {
+                    Color32::from_rgba_unmultiplied(0x34, 0xD3, 0x99, 96)
+                } else {
+                    Color32::from_rgba_unmultiplied(0x05, 0x96, 0x69, 64)
+                };
+                (bg, border, fg)
+            }
+            SemanticTone::Experimental => {
+                let fg = if dark {
+                    Color32::from_rgb(0xC4, 0xB5, 0xFD)
+                } else {
+                    Color32::from_rgb(0x6D, 0x28, 0xD9)
+                };
+                let bg = if dark {
+                    Color32::from_rgba_unmultiplied(0x8B, 0x5C, 0xF6, 44)
+                } else {
+                    Color32::from_rgba_unmultiplied(0x8B, 0x5C, 0xF6, 26)
+                };
+                let border = if dark {
+                    Color32::from_rgba_unmultiplied(0xC4, 0xB5, 0xFD, 96)
+                } else {
+                    Color32::from_rgba_unmultiplied(0x7C, 0x3A, 0xED, 66)
+                };
+                (bg, border, fg)
+            }
+            SemanticTone::Warning => {
+                let fg = if dark {
+                    Color32::from_rgb(0xFC, 0xD3, 0x4D)
+                } else {
+                    Color32::from_rgb(0xB4, 0x53, 0x09)
+                };
+                let bg = if dark {
+                    Color32::from_rgba_unmultiplied(0xF5, 0x9E, 0x0B, 40)
+                } else {
+                    Color32::from_rgba_unmultiplied(0xF5, 0x9E, 0x0B, 28)
+                };
+                let border = if dark {
+                    Color32::from_rgba_unmultiplied(0xFC, 0xD3, 0x4D, 96)
+                } else {
+                    Color32::from_rgba_unmultiplied(0xB4, 0x53, 0x09, 64)
+                };
+                (bg, border, fg)
+            }
+            SemanticTone::Danger => {
+                let fg = if dark {
+                    Color32::from_rgb(0xFC, 0xA5, 0xA5)
+                } else {
+                    Color32::from_rgb(0xDC, 0x26, 0x26)
+                };
+                let bg = if dark {
+                    Color32::from_rgba_unmultiplied(0xEF, 0x44, 0x44, 40)
+                } else {
+                    Color32::from_rgba_unmultiplied(0xEF, 0x44, 0x44, 24)
+                };
+                let border = if dark {
+                    Color32::from_rgba_unmultiplied(0xFC, 0xA5, 0xA5, 96)
+                } else {
+                    Color32::from_rgba_unmultiplied(0xDC, 0x26, 0x26, 66)
+                };
+                (bg, border, fg)
+            }
+        }
+    }
+}
+
+/// Compact 20px-tall semantic pill badge for status labels (`ACTIVE`, `EXPERIMENTAL`, etc.).
+pub fn vane_semantic_badge(
+    ui: &mut Ui,
+    label: &str,
+    tone: SemanticTone,
+    p: theme::Palette,
+) -> Response {
+    let (bg, border, fg) = tone.colors(p);
+    let font = egui::FontId::proportional(crate::velements::VTypeScale::default().caption);
+    let text = label.to_ascii_uppercase();
+    let tw = ui.painter().layout_no_wrap(text.clone(), font.clone(), fg).size().x;
+    let size = Vec2::new((tw + 16.0).max(40.0), 20.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::hover());
+    ui.painter().rect_filled(rect, 999.0, bg);
+    ui.painter().rect_stroke(rect, 999.0, Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+    ui.painter().text(rect.center(), egui::Align2::CENTER_CENTER, text, font, fg);
+    resp
+}
+
+/// Rose-tinted semantic button for destructive actions (`Delete data`, `Reset Settings`).
+pub fn vane_danger_button(
+    ui: &mut Ui,
+    ctx: &egui::Context,
+    label: &str,
+    p: theme::Palette,
+) -> Response {
+    let (bg_base, border_base, fg) = SemanticTone::Danger.colors(p);
+    let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
+    let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), fg).size().x;
+    let size = Vec2::new((text_w + 28.0).max(72.0), 32.0);
+    let (rect, resp) = ui.allocate_exact_size(size, Sense::click());
+    if resp.hovered() {
+        ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+    }
+    let ht = motion::spring_bool(ctx, resp.id.with("db_h"), resp.hovered(), motion::VMotionPreset::Snappy);
+    let pressed = resp.is_pointer_button_down_on();
+    let dark = p.is_dark();
+    let bg_hover = if dark {
+        Color32::from_rgba_unmultiplied(0xEF, 0x44, 0x44, 72)
+    } else {
+        Color32::from_rgba_unmultiplied(0xDC, 0x26, 0x26, 42)
+    };
+    let fill = lerp_color(bg_base, bg_hover, ht);
+    let fill = if pressed {
+        lerp_color(fill, fg, 0.16)
+    } else {
+        fill
+    };
+    let draw_r = if pressed { rect.shrink(0.5) } else { rect };
+    ui.painter().rect_filled(draw_r, 8.0, fill);
+    ui.painter().rect_stroke(draw_r, 8.0, Stroke::new(1.0_f32, border_base), egui::StrokeKind::Inside);
+    theme::paint_press_wave(ui.painter(), ctx, resp.id, draw_r, 8.0, &resp, p);
+    ui.painter().text(
+        draw_r.center(),
+        egui::Align2::CENTER_CENTER,
+        label,
+        font,
+        fg,
+    );
+    resp
+}
+
 pub fn vane_button(ui: &mut Ui, ctx: &egui::Context, label: &str, p: theme::Palette) -> Response {
     let font = egui::FontId::proportional(crate::velements::VTypeScale::default().label);
     let text_w = ui.painter().layout_no_wrap(label.to_string(), font.clone(), p.ink).size().x;
@@ -96,6 +254,39 @@ pub fn vane_segmented(
     }
 
     let mut picked = None;
+    let mut x_cur = track_r.min.x + 4.0;
+    let mut target_x = x_cur;
+    let mut target_w = widths.first().copied().unwrap_or(48.0);
+    for (i, &w) in widths.iter().enumerate() {
+        if i == current {
+            target_x = x_cur;
+            target_w = w;
+            break;
+        }
+        x_cur += w;
+    }
+    let anim_x = motion::spring_float(ctx, id.with("thumb_x"), target_x, motion::VMotionPreset::Snappy);
+    let anim_w = motion::spring_float(ctx, id.with("thumb_w"), target_w, motion::VMotionPreset::Snappy);
+    let thumb_rect = egui::Rect::from_min_size(
+        egui::pos2(anim_x, track_r.min.y + 4.0),
+        Vec2::new(anim_w.max(20.0), 24.0),
+    );
+    let active_sr = egui::Rect::from_min_size(
+        egui::pos2(target_x, track_r.min.y + 4.0),
+        Vec2::new(target_w, 24.0),
+    );
+    let active_resp = ui.interact(active_sr, id.with(("seg_a", current)), Sense::click());
+    let active_ht = motion::snappy_hover_t(ctx, id.with(("segah", current)), active_resp.hovered());
+    theme::paint_material_surface(
+        ui.painter(),
+        thumb_rect,
+        thumb_r_val,
+        p,
+        p.button_material == vane_core::ButtonMaterialStyle::MaterialYou,
+        active_ht,
+        active_resp.is_pointer_button_down_on(),
+    );
+
     let mut x = track_r.min.x + 4.0;
     for (i, &opt) in options.iter().enumerate() {
         let sr = egui::Rect::from_min_size(egui::pos2(x, track_r.min.y + 4.0), Vec2::new(widths[i], 24.0));
@@ -104,9 +295,8 @@ pub fn vane_segmented(
             ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
         }
         let is_cur = i == current;
-        let ht = motion::snappy_hover_t(ctx, id.with(("segh", i)), sresp.hovered());
+        let ht = motion::spring_bool(ctx, id.with(("segh", i)), sresp.hovered(), motion::VMotionPreset::Snappy);
         if is_cur {
-            theme::paint_material_surface(ui.painter(), sr, thumb_r_val, p, p.button_material == vane_core::ButtonMaterialStyle::MaterialYou, ht, sresp.is_pointer_button_down_on());
             theme::paint_press_wave(ui.painter(), ctx, id.with(("segw", i)), sr, thumb_r_val, &sresp, p);
         } else if ht > 0.01 {
             ui.painter().rect_filled(sr, thumb_r_val, hover_bg.gamma_multiply(ht));
@@ -114,7 +304,7 @@ pub fn vane_segmented(
         let fg = if is_cur {
             if p.button_material == vane_core::ButtonMaterialStyle::MaterialYou { p.accent_on } else { p.ink }
         } else {
-            p.ink_muted
+            lerp_color(p.ink_muted, p.ink, ht * 0.65)
         };
         ui.painter().text(
             sr.center(),
@@ -131,8 +321,8 @@ pub fn vane_segmented(
     picked
 }
 
-/// Clean Vane Settings sidebar row with switchable soft-tinted or vibrant
-/// rounded-square squircle vector icon badge and Vane accent active selection pill.
+/// Clean Vane Settings sidebar row with elevated frosted active pill, left accent bar,
+/// full-saturation vibrant squircle icon, and smooth spring hover feedback.
 pub fn vane_sidebar_row(
     ui: &mut Ui,
     ctx: &egui::Context,
@@ -144,36 +334,97 @@ pub fn vane_sidebar_row(
     p: theme::Palette,
 ) -> Response {
     let w = ui.available_width();
-    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 30.0), Sense::click());
+    let (r, resp) = ui.allocate_exact_size(Vec2::new(w, 34.0), Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
-    let ht = motion::snappy_hover_t(ctx, resp.id.with("asr_h"), resp.hovered());
-    if active {
-        ui.painter().rect_filled(r, 8.0, p.accent);
-    } else if ht > 0.01 {
-        ui.painter().rect_filled(
-            r,
-            8.0,
-            lerp_color(Color32::TRANSPARENT, p.surface_hover, ht),
+    let dark = p.is_dark();
+    let ht = motion::spring_bool(ctx, resp.id.with("asr_h"), resp.hovered(), motion::VMotionPreset::Snappy);
+    let act_t = motion::spring_bool(ctx, resp.id.with("asr_a"), active, motion::VMotionPreset::Snappy);
+
+    if active || act_t > 0.01 {
+        let active_fill = if dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 30)
+        } else {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 232)
+        }
+        .gamma_multiply(act_t);
+        let active_border = if dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+        } else {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 22)
+        }
+        .gamma_multiply(act_t);
+        if !dark {
+            ui.painter().rect_filled(
+                r.translate(Vec2::new(0.0, 1.5)),
+                9.0,
+                Color32::from_rgba_unmultiplied(15, 23, 42, (16.0 * act_t) as u8),
+            );
+        }
+        ui.painter().rect_filled(r, 9.0, active_fill);
+        ui.painter().rect_stroke(r, 9.0, Stroke::new(1.0_f32, active_border), egui::StrokeKind::Inside);
+        // Subtle top inner specular rim
+        ui.painter().line_segment(
+            [egui::pos2(r.min.x + 10.0, r.min.y + 1.0), egui::pos2(r.max.x - 10.0, r.min.y + 1.0)],
+            Stroke::new(
+                1.0_f32,
+                Color32::from_rgba_unmultiplied(255, 255, 255, ((if dark { 38.0 } else { 220.0 }) * act_t) as u8),
+            ),
         );
+        // Crisp left vertical vibrant indicator bar
+        let bar_h = 16.0 * act_t;
+        let bar_r = egui::Rect::from_center_size(
+            egui::pos2(r.min.x + 3.0, r.center().y),
+            Vec2::new(3.5, bar_h.max(2.0)),
+        );
+        ui.painter().rect_filled(bar_r, 999.0, icon_bg.gamma_multiply(act_t));
+    } else if ht > 0.01 {
+        let hover_wash = if dark {
+            Color32::from_rgba_unmultiplied(255, 255, 255, 18)
+        } else {
+            Color32::from_rgba_unmultiplied(15, 23, 42, 14)
+        };
+        ui.painter().rect_filled(r, 9.0, hover_wash.gamma_multiply(ht));
     }
-    let badge_r = egui::Rect::from_center_size(egui::pos2(r.min.x + 15.0, r.center().y), Vec2::splat(20.0));
-    let (badge_fill, icon_fg) = if active {
-        (Color32::from_rgba_unmultiplied(255, 255, 255, 56), Color32::WHITE)
-    } else if soft_icons {
-        (icon_bg.gamma_multiply(0.15), icon_bg)
+
+    let lift = if !active { -0.5 * ht } else { 0.0 };
+    let badge_r = egui::Rect::from_center_size(
+        egui::pos2(r.min.x + 21.0, r.center().y + lift),
+        Vec2::splat(22.0),
+    );
+    let (badge_fill, icon_fg) = if soft_icons {
+        (icon_bg.gamma_multiply(0.16), icon_bg)
     } else {
         (icon_bg, Color32::WHITE)
     };
-    ui.painter().rect_filled(badge_r, 6.0, badge_fill);
+    ui.painter().rect_filled(badge_r, 6.5, badge_fill);
+    if !soft_icons {
+        ui.painter().line_segment(
+            [
+                egui::pos2(badge_r.min.x + 5.0, badge_r.min.y + 0.8),
+                egui::pos2(badge_r.max.x - 5.0, badge_r.min.y + 0.8),
+            ],
+            Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 92)),
+        );
+    }
     crate::icons::draw_settings_icon(ui.painter(), badge_r.center(), icon, icon_fg);
+    let label_size = if active {
+        crate::velements::VTypeScale::default().label + 0.5
+    } else {
+        crate::velements::VTypeScale::default().label
+    };
+    let text_col = if active {
+        p.ink
+    } else {
+        lerp_color(p.ink.gamma_multiply(0.88), p.ink, ht)
+    };
     ui.painter().text(
-        egui::pos2(r.min.x + 34.0, r.center().y),
+        egui::pos2(r.min.x + 40.0, r.center().y),
         egui::Align2::LEFT_CENTER,
         label,
-        egui::FontId::proportional(crate::velements::VTypeScale::default().label),
-        if active { p.accent_on } else { p.ink },
+        egui::FontId::proportional(label_size),
+        text_col,
     );
     resp
 }
@@ -215,12 +466,20 @@ pub fn vane_slider(
         ui.painter().rect_filled(fill_r, 2.5, p.accent);
     }
     let thumb_x = rect.min.x + 7.0 + t * (rect.width() - 14.0);
-    let hov = crate::motion::snappy_hover_t(ctx, id, resp.hovered() || resp.dragged());
-    let thumb_rad = 6.5 + hov * 1.2;
+    let hov = motion::spring_bool(ctx, id.with("sl_h"), resp.hovered() || resp.dragged(), motion::VMotionPreset::Snappy);
+    let thumb_rad = 6.5 + hov * 1.5;
     let tc = egui::pos2(thumb_x, rect.center().y);
+    if resp.dragged() || hov > 0.05 {
+        let halo_a = if resp.dragged() { 64.0 } else { 32.0 * hov };
+        ui.painter().circle_filled(
+            tc,
+            thumb_rad + 4.0,
+            Color32::from_rgba_unmultiplied(p.accent.r(), p.accent.g(), p.accent.b(), halo_a as u8),
+        );
+    }
     ui.painter().circle_filled(tc + egui::vec2(0.0, 1.0), thumb_rad + 0.4, Color32::from_rgba_unmultiplied(0, 0, 0, 38));
     ui.painter().circle_filled(tc, thumb_rad, Color32::WHITE);
-    ui.painter().circle_stroke(tc, thumb_rad, Stroke::new(1.0_f32, p.border));
+    ui.painter().circle_stroke(tc, thumb_rad, Stroke::new(1.0_f32, lerp_color(p.border, p.accent, hov * 0.45)));
     changed
 }
 
@@ -425,4 +684,43 @@ pub fn audio_mode_chip(
         fg,
     );
     resp
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn semantic_tone_colors_are_distinct_and_visible_in_light_and_dark() {
+        for mode in [vane_core::ThemeMode::Paper, vane_core::ThemeMode::Ink] {
+            let p = theme::palette_with_style(
+                mode,
+                vane_core::AccentTheme::Cloud,
+                "",
+                "",
+                "",
+                "",
+                vane_core::WindowSurfaceStyle::LiquidGlass,
+            );
+            let tones = [
+                SemanticTone::Accent,
+                SemanticTone::Success,
+                SemanticTone::Experimental,
+                SemanticTone::Warning,
+                SemanticTone::Danger,
+            ];
+            let fgs: Vec<Color32> = tones.iter().map(|t| t.colors(p).2).collect();
+            for (i, tone) in tones.iter().enumerate() {
+                let (bg, border, fg) = tone.colors(p);
+                assert!(bg.a() > 0);
+                assert!(border.a() > 0);
+                assert_eq!(fg.a(), 255);
+                for (j, other) in fgs.iter().enumerate() {
+                    if i != j {
+                        assert_ne!(fg, *other, "duplicate semantic foreground for {mode:?}");
+                    }
+                }
+            }
+        }
+    }
 }

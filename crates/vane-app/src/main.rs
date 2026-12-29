@@ -14821,7 +14821,7 @@ impl VaneApp {
             } else {
                 egui::Color32::from_rgb(0xEB, 0xF0, 0xF7)
             };
-            let rail_w = 236.0_f32;
+            let rail_w = sm.rail_w;
             egui::SidePanel::left("settings_rail")
                 .resizable(false)
                 .exact_width(rail_w)
@@ -14829,56 +14829,72 @@ impl VaneApp {
                 .frame(
                     egui::Frame::new()
                         .fill(rail_bg)
-                        .inner_margin(egui::Margin::symmetric(12, 14)),
+                        .inner_margin(egui::Margin::symmetric(14, 16)),
                 )
                 .show(win_ctx, |ui| {
-                    let rail_rect = ui.max_rect().expand2(egui::vec2(12.0, 14.0));
+                    let rail_rect = ui.max_rect().expand2(egui::vec2(14.0, 16.0));
                     ui.painter().line_segment(
                         [egui::pos2(rail_rect.max.x, rail_rect.min.y), egui::pos2(rail_rect.max.x, rail_rect.max.y)],
                         egui::Stroke::new(1.0_f32, p.hairline),
                     );
                     // Top brand header (draggable)
                     ui.horizontal(|ui| {
-                        draw_vane_logo(ui, 22.0, p);
+                        draw_vane_logo(ui, 24.0, p);
                         ui.add_space(velements::GRID_2);
-                        ui.label(egui::RichText::new("Settings").size(ts.heading).strong().color(p.ink));
+                        ui.label(egui::RichText::new("Settings").size(ts.heading + 1.0).strong().color(p.ink));
                         let drag_w = ui.available_width().max(8.0);
-                        let (_, dr) = ui.allocate_exact_size(egui::vec2(drag_w, 26.0), egui::Sense::drag());
+                        let (_, dr) = ui.allocate_exact_size(egui::vec2(drag_w, 28.0), egui::Sense::drag());
                         if dr.drag_started() {
                             win_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
                         }
                     });
-                    ui.add_space(10.0);
+                    ui.add_space(velements::GRID_3);
 
-                    // Search bar anchored cleanly inside top of sidebar
+                    // Search bar anchored cleanly inside top of sidebar with focus ring & clear button
                     let search_w = ui.available_width();
+                    let s_id = egui::Id::new("settings_rail_search_in");
+                    let s_focused = win_ctx.memory(|m| m.has_focus(s_id));
                     let srect = egui::Rect::from_min_size(
                         ui.cursor().min,
-                        egui::vec2(search_w, 32.0),
+                        egui::vec2(search_w, 34.0),
                     );
-                    paint_elevated_pill(
-                        ui.painter(),
+                    let has_q = !self.settings_search.is_empty();
+                    let s_fill = if dark {
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, if s_focused { 28 } else { 18 })
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, if s_focused { 244 } else { 216 })
+                    };
+                    let s_border = if s_focused {
+                        p.accent
+                    } else if dark {
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(15, 23, 42, 24)
+                    };
+                    ui.painter().rect_filled(srect, 17.0, s_fill);
+                    ui.painter().rect_stroke(
                         srect,
-                        16.0,
-                        if dark { p.surface } else { egui::Color32::WHITE },
-                        p.border,
-                        0.0,
+                        17.0,
+                        egui::Stroke::new(if s_focused { 1.5_f32 } else { 1.0_f32 }, s_border),
+                        egui::StrokeKind::Inside,
                     );
+                    let clear_reserve = if has_q { 24.0 } else { 10.0 };
                     ui.allocate_ui_with_layout(
-                        egui::vec2(search_w, 32.0),
+                        egui::vec2(search_w, 34.0),
                         egui::Layout::left_to_right(egui::Align::Center),
                         |ui| {
-                            ui.add_space(10.0);
+                            ui.add_space(12.0);
                             draw_search_icon(
                                 ui.painter(),
-                                ui.cursor().min + egui::vec2(6.0, 16.0),
+                                egui::pos2(srect.min.x + 17.0, srect.center().y),
                                 5.0,
-                                p.ink_muted,
+                                if s_focused { p.accent } else { p.ink_muted },
                             );
                             ui.add_space(16.0);
                             ui.add_sized(
-                                [(search_w - 38.0).max(60.0), 22.0],
+                                [(search_w - 34.0 - clear_reserve).max(60.0), 22.0],
                                 egui::TextEdit::singleline(&mut self.settings_search)
+                                    .id(s_id)
                                     .frame(false)
                                     .font(egui::FontId::proportional(ts.label))
                                     .vertical_align(egui::Align::Center)
@@ -14887,66 +14903,74 @@ impl VaneApp {
                             );
                         },
                     );
-                    ui.add_space(12.0);
+                    if has_q {
+                        let cx_r = egui::Rect::from_center_size(
+                            egui::pos2(srect.max.x - 16.0, srect.center().y),
+                            egui::vec2(20.0, 20.0),
+                        );
+                        let cx_resp = ui.interact(cx_r, egui::Id::new("settings_search_clear"), egui::Sense::click());
+                        if cx_resp.hovered() {
+                            win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            ui.painter().circle_filled(cx_r.center(), 9.0, p.surface_hover);
+                        }
+                        draw_close_x(ui.painter(), cx_r.center(), 3.6, p.ink_muted);
+                        if cx_resp.clicked() {
+                            self.settings_search.clear();
+                        }
+                    }
+                    ui.add_space(velements::GRID_3);
+
+                    let section_meta = |sec: SettingsSection| -> (&'static str, &'static str, egui::Color32, SettingsIcon) {
+                        match sec {
+                            SettingsSection::General => ("General", "Startup, homepage & default search engine", egui::Color32::from_rgb(0x47, 0x55, 0x69), SettingsIcon::General),
+                            SettingsSection::Appearance => ("Appearance", "Window material, colors, glass & typography", egui::Color32::from_rgb(0x0A, 0x84, 0xFF), SettingsIcon::Appearance),
+                            SettingsSection::Vault => ("Vane Vault", "DPAPI-encrypted 2FA authenticator, passwords & wallet", egui::Color32::from_rgb(0x58, 0x56, 0xD6), SettingsIcon::Vault),
+                            SettingsSection::Privacy => ("Vane Shield", "Ad blocking, tracker defense & browser security", egui::Color32::from_rgb(0x10, 0xB9, 0x81), SettingsIcon::Privacy),
+                            SettingsSection::Media => ("Vane Acoustics", "Spatial audio, 10-band EQ & media playback", egui::Color32::from_rgb(0xE1, 0x1D, 0x48), SettingsIcon::Media),
+                            SettingsSection::Pdf => ("Vane Studio", "Built-in local-first PDF editor & rich notes", egui::Color32::from_rgb(0xEA, 0x58, 0x0C), SettingsIcon::Pdf),
+                            SettingsSection::Downloads => ("Downloads", "Download folder, save prompts & file history", egui::Color32::from_rgb(0x02, 0x84, 0xC7), SettingsIcon::Downloads),
+                            SettingsSection::Tabs => ("Performance", "Memory saver, sleeping tabs & energy tuning", egui::Color32::from_rgb(0xD9, 0x77, 0x06), SettingsIcon::Tabs),
+                            SettingsSection::Extensions => ("Extensions", "Chrome Web Store extensions & developer tools", egui::Color32::from_rgb(0x7C, 0x3A, 0xED), SettingsIcon::Extensions),
+                            SettingsSection::System => ("System", "Runtime backend, GPU acceleration & reset", egui::Color32::from_rgb(0x0F, 0x76, 0x6E), SettingsIcon::System),
+                            SettingsSection::About => ("About Vane", "Version, architecture & built-in Vane suite", egui::Color32::from_rgb(0x33, 0x41, 0x55), SettingsIcon::About),
+                        }
+                    };
 
                     egui::ScrollArea::vertical()
                         .id_salt("settings_rail_scroll")
                         .auto_shrink([false, false])
                         .show(ui, |ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
+                            ui.spacing_mut().item_spacing.y = 3.0;
                             for (group_idx, (group_lbl, items)) in [
-                                (
-                                    "Core",
-                                    vec![
-                                        (SettingsSection::General, egui::Color32::from_rgb(0x64, 0x74, 0x8B), SettingsIcon::General, "General"),
-                                        (SettingsSection::Appearance, egui::Color32::from_rgb(0x25, 0x63, 0xEB), SettingsIcon::Appearance, "Appearance"),
-                                    ],
-                                ),
-                                (
-                                    "Security & Audio",
-                                    vec![
-                                        (SettingsSection::Vault, egui::Color32::from_rgb(0x58, 0x56, 0xD6), SettingsIcon::Vault, "Vane Vault"),
-                                        (SettingsSection::Privacy, egui::Color32::from_rgb(0x16, 0xA3, 0x4A), SettingsIcon::Privacy, "Vane Shield"),
-                                        (SettingsSection::Media, egui::Color32::from_rgb(0xE1, 0x1D, 0x48), SettingsIcon::Media, "Vane Acoustics"),
-                                    ],
-                                ),
-                                (
-                                    "Workspace",
-                                    vec![
-                                        (SettingsSection::Pdf, egui::Color32::from_rgb(0xEA, 0x58, 0x0C), SettingsIcon::Pdf, "Vane Studio"),
-                                        (SettingsSection::Downloads, egui::Color32::from_rgb(0x02, 0x84, 0xC7), SettingsIcon::Downloads, "Downloads"),
-                                        (SettingsSection::Tabs, egui::Color32::from_rgb(0xD9, 0x77, 0x06), SettingsIcon::Tabs, "Performance"),
-                                        (SettingsSection::Extensions, egui::Color32::from_rgb(0x7C, 0x3A, 0xED), SettingsIcon::Extensions, "Extensions"),
-                                    ],
-                                ),
-                                (
-                                    "System",
-                                    vec![
-                                        (SettingsSection::System, egui::Color32::from_rgb(0x0F, 0x76, 0x6E), SettingsIcon::System, "System"),
-                                        (SettingsSection::About, egui::Color32::from_rgb(0x47, 0x55, 0x69), SettingsIcon::About, "About Vane"),
-                                    ],
-                                ),
+                                ("CORE", vec![SettingsSection::General, SettingsSection::Appearance]),
+                                ("SECURITY & AUDIO", vec![SettingsSection::Vault, SettingsSection::Privacy, SettingsSection::Media]),
+                                ("WORKSPACE", vec![SettingsSection::Pdf, SettingsSection::Downloads, SettingsSection::Tabs, SettingsSection::Extensions]),
+                                ("SYSTEM", vec![SettingsSection::System, SettingsSection::About]),
                             ]
                             .into_iter()
                             .enumerate()
                             {
                                 if group_idx > 0 {
-                                    ui.add_space(10.0);
+                                    ui.add_space(velements::GRID_4);
                                 }
                                 ui.horizontal(|ui| {
                                     ui.add_space(8.0);
                                     ui.label(
                                         egui::RichText::new(group_lbl)
-                                            .size(11.5)
+                                            .size(ts.caption)
                                             .strong()
-                                            .color(p.ink_muted.gamma_multiply(0.84)),
+                                            .color(if dark {
+                                                p.ink_muted.gamma_multiply(0.95)
+                                            } else {
+                                                egui::Color32::from_rgba_unmultiplied(30, 41, 59, 178)
+                                            }),
                                     );
                                 });
-                                ui.add_space(2.0);
-                                for (sec, bg, icon, label) in items {
+                                ui.add_space(4.0);
+                                for sec in items {
+                                    let (label, _, bg, icon) = section_meta(sec);
                                     let active = self.settings_search.trim().is_empty()
                                         && self.settings_section == sec;
-                                    // Vibrant solid squircles only
                                     if widgets::vane_sidebar_row(ui, win_ctx, bg, label, icon, active, false, p).clicked() {
                                         self.settings_search.clear();
                                         self.settings_section = sec;
@@ -14959,31 +14983,33 @@ impl VaneApp {
             let q = self.settings_search.trim().to_ascii_lowercase();
             let searching = !q.is_empty();
             let active_section = self.settings_section;
-            let (hdr_title, hdr_sub) = if searching {
+            let (hdr_title, hdr_sub, hdr_bg, hdr_icon) = if searching {
                 (
                     "Search Results".to_string(),
                     format!("Showing settings matching \"{}\"", self.settings_search.trim()),
+                    p.accent,
+                    SettingsIcon::General,
                 )
             } else {
                 match active_section {
-                    SettingsSection::General => ("General".to_string(), "Startup, homepage & default search engine".to_string()),
-                    SettingsSection::Appearance => ("Appearance".to_string(), "Window material, colors, glass & typography".to_string()),
-                    SettingsSection::Vault => ("Vane Vault".to_string(), "DPAPI-encrypted 2FA authenticator, passwords & wallet".to_string()),
-                    SettingsSection::Privacy => ("Vane Shield".to_string(), "Ad blocking, tracker defense & browser security".to_string()),
-                    SettingsSection::Media => ("Vane Acoustics".to_string(), "Spatial audio, 10-band EQ & media playback".to_string()),
-                    SettingsSection::Pdf => ("Vane Studio".to_string(), "Built-in local-first PDF editor & rich notes".to_string()),
-                    SettingsSection::Downloads => ("Downloads".to_string(), "Download folder, save prompts & file history".to_string()),
-                    SettingsSection::Tabs => ("Performance".to_string(), "Memory saver, sleeping tabs & energy tuning".to_string()),
-                    SettingsSection::Extensions => ("Extensions".to_string(), "Chrome Web Store extensions & developer tools".to_string()),
-                    SettingsSection::System => ("System".to_string(), "Runtime backend, GPU acceleration & reset".to_string()),
-                    SettingsSection::About => ("About Vane".to_string(), "Version, architecture & built-in Vane suite".to_string()),
+                    SettingsSection::General => ("General".to_string(), "Startup, homepage & default search engine".to_string(), egui::Color32::from_rgb(0x47, 0x55, 0x69), SettingsIcon::General),
+                    SettingsSection::Appearance => ("Appearance".to_string(), "Window material, colors, glass & typography".to_string(), egui::Color32::from_rgb(0x0A, 0x84, 0xFF), SettingsIcon::Appearance),
+                    SettingsSection::Vault => ("Vane Vault".to_string(), "DPAPI-encrypted 2FA authenticator, passwords & wallet".to_string(), egui::Color32::from_rgb(0x58, 0x56, 0xD6), SettingsIcon::Vault),
+                    SettingsSection::Privacy => ("Vane Shield".to_string(), "Ad blocking, tracker defense & browser security".to_string(), egui::Color32::from_rgb(0x10, 0xB9, 0x81), SettingsIcon::Privacy),
+                    SettingsSection::Media => ("Vane Acoustics".to_string(), "Spatial audio, 10-band EQ & media playback".to_string(), egui::Color32::from_rgb(0xE1, 0x1D, 0x48), SettingsIcon::Media),
+                    SettingsSection::Pdf => ("Vane Studio".to_string(), "Built-in local-first PDF editor & rich notes".to_string(), egui::Color32::from_rgb(0xEA, 0x58, 0x0C), SettingsIcon::Pdf),
+                    SettingsSection::Downloads => ("Downloads".to_string(), "Download folder, save prompts & file history".to_string(), egui::Color32::from_rgb(0x02, 0x84, 0xC7), SettingsIcon::Downloads),
+                    SettingsSection::Tabs => ("Performance".to_string(), "Memory saver, sleeping tabs & energy tuning".to_string(), egui::Color32::from_rgb(0xD9, 0x77, 0x06), SettingsIcon::Tabs),
+                    SettingsSection::Extensions => ("Extensions".to_string(), "Chrome Web Store extensions & developer tools".to_string(), egui::Color32::from_rgb(0x7C, 0x3A, 0xED), SettingsIcon::Extensions),
+                    SettingsSection::System => ("System".to_string(), "Runtime backend, GPU acceleration & reset".to_string(), egui::Color32::from_rgb(0x0F, 0x76, 0x6E), SettingsIcon::System),
+                    SettingsSection::About => ("About Vane".to_string(), "Version, architecture & built-in Vane suite".to_string(), egui::Color32::from_rgb(0x33, 0x41, 0x55), SettingsIcon::About),
                 }
             };
 
-            // Dedicated 64px sticky right-pane header (placed AFTER SidePanel so it spans only the right pane)
+            // Dedicated 68px sticky right-pane header with active-section vibrant emblem
             egui::TopBottomPanel::top("settings_pane_hdr")
                 .resizable(false)
-                .exact_height(64.0)
+                .exact_height(sm.header_h)
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
@@ -14991,45 +15017,64 @@ impl VaneApp {
                             if s_clear {
                                 if dark { egui::Color32::from_rgba_unmultiplied(14, 18, 28, 36) } else { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36) }
                             } else if dark {
-                                egui::Color32::from_rgba_unmultiplied(14, 18, 28, 120)
+                                egui::Color32::from_rgba_unmultiplied(14, 18, 28, 126)
                             } else {
-                                egui::Color32::from_rgba_unmultiplied(248, 250, 255, 124)
+                                egui::Color32::from_rgba_unmultiplied(248, 250, 255, 134)
                             }
                         } else if dark {
                             egui::Color32::from_rgb(0x15, 0x19, 0x23)
                         } else {
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 214)
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 224)
                         })
-                        .inner_margin(egui::Margin::symmetric(24, 0)),
+                        .inner_margin(egui::Margin::symmetric(sm.content_pad_x, 0)),
                 )
                 .show(win_ctx, |ui| {
-                    let h_rect = ui.max_rect().expand2(egui::vec2(24.0, 0.0));
+                    let h_rect = ui.max_rect().expand2(egui::vec2(sm.content_pad_x as f32, 0.0));
                     ui.painter().line_segment(
                         [egui::pos2(h_rect.min.x, h_rect.max.y), egui::pos2(h_rect.max.x, h_rect.max.y)],
                         egui::Stroke::new(1.0_f32, p.hairline),
                     );
                     let row_r = ui.max_rect();
-                    // Vertically center left title + badge + subtitle block inside the 64px header.
-                    let block_h = 40.0_f32;
+                    // Vertically center vibrant squircle emblem + title + subtitle block inside header.
+                    let block_h = 44.0_f32;
                     let title_rect = egui::Rect::from_min_size(
                         egui::pos2(row_r.min.x, row_r.center().y - block_h * 0.5),
-                        egui::vec2((row_r.width() - 180.0).max(160.0), block_h),
+                        egui::vec2((row_r.width() - 184.0).max(200.0), block_h),
                     );
                     ui.scope_builder(egui::UiBuilder::new().max_rect(title_rect), |ui| {
-                        ui.vertical(|ui| {
-                            ui.spacing_mut().item_spacing.y = 2.0;
-                            ui.label(egui::RichText::new(&hdr_title).size(ts.title).strong().color(p.ink));
-                            ui.label(egui::RichText::new(&hdr_sub).size(ts.caption).color(p.ink_muted));
+                        ui.horizontal_centered(|ui| {
+                            ui.spacing_mut().item_spacing.x = 12.0;
+                            let (badge_r, _) = ui.allocate_exact_size(egui::vec2(32.0, 32.0), egui::Sense::hover());
+                            ui.painter().rect_filled(
+                                badge_r.translate(egui::vec2(0.0, 1.5)),
+                                9.0,
+                                hdr_bg.gamma_multiply(if dark { 0.32 } else { 0.24 }),
+                            );
+                            ui.painter().rect_filled(badge_r, 9.0, hdr_bg);
+                            ui.painter().line_segment(
+                                [egui::pos2(badge_r.min.x + 7.0, badge_r.min.y + 1.0), egui::pos2(badge_r.max.x - 7.0, badge_r.min.y + 1.0)],
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 110)),
+                            );
+                            if searching {
+                                draw_search_icon(ui.painter(), badge_r.center(), 6.0, egui::Color32::WHITE);
+                            } else {
+                                icons::draw_settings_icon(ui.painter(), badge_r.center(), hdr_icon, egui::Color32::WHITE);
+                            }
+                            ui.vertical(|ui| {
+                                ui.spacing_mut().item_spacing.y = 2.0;
+                                ui.label(egui::RichText::new(&hdr_title).size(ts.title).strong().color(p.ink));
+                                ui.label(egui::RichText::new(&hdr_sub).size(ts.label).color(p.ink_muted));
+                            });
                         });
                     });
-                    // Draggable middle strip + right-aligned actions vertically centered on h_rect.center().y.
+                    // Draggable middle strip + right-aligned actions vertically centered.
                     let right_r = egui::Rect::from_min_max(
                         egui::pos2(title_rect.max.x, row_r.min.y),
                         row_r.max,
                     );
                     ui.scope_builder(egui::UiBuilder::new().max_rect(right_r), |ui| {
                         ui.horizontal_centered(|ui| {
-                            let drag_w = (ui.available_width() - 150.0).max(12.0);
+                            let drag_w = (ui.available_width() - 154.0).max(12.0);
                             let (_, dr) = ui.allocate_exact_size(egui::vec2(drag_w, 40.0), egui::Sense::drag());
                             if dr.drag_started() {
                                 win_ctx.send_viewport_cmd(egui::ViewportCommand::StartDrag);
@@ -15194,65 +15239,144 @@ impl VaneApp {
                         }
                         ui.add_space(sm.card_gap);
                     };
-                    let card_header = |ui: &mut egui::Ui, title: &str, sub: Option<&str>| {
-                        ui.label(egui::RichText::new(title).size(ts.body).strong().color(p.ink));
+                    let card_header_badge = |ui: &mut egui::Ui, title: &str, sub: Option<&str>, badge: Option<(&str, widgets::SemanticTone)>| {
+                        ui.horizontal(|ui| {
+                            ui.label(egui::RichText::new(title).size(ts.heading).strong().color(p.ink));
+                            if let Some((b_lbl, tone)) = badge {
+                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                    widgets::vane_semantic_badge(ui, b_lbl, tone, p);
+                                });
+                            }
+                        });
                         if let Some(s) = sub {
                             ui.add_space(sm.title_sub_gap);
                             ui.label(egui::RichText::new(s).size(ts.label).color(p.ink_muted));
                         }
                         ui.add_space(sm.body_gap);
                     };
+                    let card_header = |ui: &mut egui::Ui, title: &str, sub: Option<&str>| {
+                        card_header_badge(ui, title, sub, None);
+                    };
                     let row_divider = |ui: &mut egui::Ui| {
-                        ui.add_space(velements::GRID_1);
+                        ui.add_space(velements::GRID_2);
                         let (r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), 1.0), egui::Sense::hover());
                         ui.painter().line_segment(
                             [egui::pos2(r.min.x, r.center().y), egui::pos2(r.max.x, r.center().y)],
                             egui::Stroke::new(1.0_f32, p.hairline),
                         );
-                        ui.add_space(velements::GRID_1);
+                        ui.add_space(velements::GRID_2);
                     };
-                    let toggle_row = |ui: &mut egui::Ui, id: egui::Id, label: &str, sub: Option<&str>, val: &mut bool| -> bool {
+                    let toggle_row_badged = |ui: &mut egui::Ui, id: egui::Id, label: &str, sub: Option<&str>, badge: Option<(&str, widgets::SemanticTone)>, val: &mut bool| -> bool {
                         let mut changed = false;
-                        let min_h = if sub.is_some() { 44.0 } else { sm.row_h };
-                        ui.allocate_ui_with_layout(
-                            egui::vec2(ui.available_width(), min_h),
-                            egui::Layout::left_to_right(egui::Align::Center),
-                            |ui| {
-                                let label_w = (ui.available_width() - 56.0).max(80.0);
-                                ui.allocate_ui_with_layout(
-                                    egui::vec2(label_w, min_h),
-                                    egui::Layout::top_down(egui::Align::Min),
-                                    |ui| {
-                                        if sub.is_some() {
-                                            ui.add_space(4.0);
-                                        } else {
-                                            ui.add_space(((min_h - 16.0) * 0.5).max(0.0));
-                                        }
-                                        ui.label(egui::RichText::new(label).size(ts.body).color(p.ink));
-                                        if let Some(s) = sub {
-                                            ui.label(egui::RichText::new(s).size(ts.caption).color(p.ink_muted));
-                                        }
-                                    },
-                                );
-                                ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                    if vane_toggle(ui, win_ctx, id, val, p) {
-                                        changed = true;
-                                    }
+                        let avail_w = ui.available_width();
+                        let text_w = (avail_w - 64.0).max(100.0);
+                        let lbl_font = egui::FontId::proportional(ts.body);
+                        let sub_font = egui::FontId::proportional(ts.label);
+                        let sub_galley = sub.map(|s| ui.painter().layout(s.to_string(), sub_font.clone(), p.ink_muted, text_w));
+                        let lbl_h = 18.0_f32;
+                        let sub_h = sub_galley.as_ref().map(|g| g.size().y + 3.0).unwrap_or(0.0);
+                        let content_h = lbl_h + sub_h;
+                        let row_h = (content_h + 12.0).max(sm.row_h);
+                        let (row_r, row_resp) = ui.allocate_exact_size(egui::vec2(avail_w, row_h), egui::Sense::click());
+                        let ht = motion::spring_bool(win_ctx, id.with("tr_hov"), row_resp.hovered(), motion::VMotionPreset::Snappy);
+                        if row_resp.hovered() {
+                            win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                        }
+                        if ht > 0.01 {
+                            let wash = if dark {
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, (14.0 * ht) as u8)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(15, 23, 42, (10.0 * ht) as u8)
+                            };
+                            ui.painter().rect_filled(row_r.expand2(egui::vec2(6.0, 2.0)), 9.0, wash);
+                        }
+                        let text_top = row_r.center().y - content_h * 0.5;
+                        let lbl_g = ui.painter().layout_no_wrap(label.to_string(), lbl_font, p.ink);
+                        let lbl_w = lbl_g.size().x;
+                        ui.painter().galley(egui::pos2(row_r.min.x, text_top), lbl_g, p.ink);
+                        if let Some((b_lbl, tone)) = badge {
+                            let bx = row_r.min.x + lbl_w + 8.0;
+                            if bx + 72.0 < row_r.max.x - 48.0 {
+                                let br = egui::Rect::from_min_size(egui::pos2(bx, text_top - 1.0), egui::vec2((row_r.max.x - 48.0 - bx).max(40.0), 20.0));
+                                ui.scope_builder(egui::UiBuilder::new().max_rect(br), |ui| {
+                                    ui.horizontal_centered(|ui| {
+                                        widgets::vane_semantic_badge(ui, b_lbl, tone, p);
+                                    });
                                 });
-                            },
+                            }
+                        }
+                        if let Some(sg) = sub_galley {
+                            ui.painter().galley(egui::pos2(row_r.min.x, text_top + lbl_h + 3.0), sg, p.ink_muted);
+                        }
+                        let sw_rect = egui::Rect::from_center_size(
+                            egui::pos2(row_r.max.x - 21.0, row_r.center().y),
+                            egui::vec2(42.0, 24.0),
                         );
+                        let mut sw_clicked = false;
+                        ui.scope_builder(egui::UiBuilder::new().max_rect(sw_rect), |ui| {
+                            if vane_toggle(ui, win_ctx, id, val, p) {
+                                sw_clicked = true;
+                            }
+                        });
+                        if sw_clicked {
+                            changed = true;
+                        } else if row_resp.clicked() {
+                            *val = !*val;
+                            changed = true;
+                        }
                         changed
                     };
+                    let toggle_row = |ui: &mut egui::Ui, id: egui::Id, label: &str, sub: Option<&str>, val: &mut bool| -> bool {
+                        toggle_row_badged(ui, id, label, sub, None, val)
+                    };
 
-                    egui::ScrollArea::vertical()
+                    // Track section transitions for scroll-to-top + crisp 120ms entrance settle
+                    let trans_id = egui::Id::new("settings_sec_transition");
+                    let (prev_sec, changed_at) = win_ctx.data(|d| {
+                        d.get_temp::<(SettingsSection, Instant)>(trans_id)
+                            .unwrap_or((active_section, Instant::now() - Duration::from_secs(2)))
+                    });
+                    let sec_changed = prev_sec != active_section;
+                    let enter_at = if sec_changed {
+                        let now = Instant::now();
+                        win_ctx.data_mut(|d| d.insert_temp(trans_id, (active_section, now)));
+                        now
+                    } else {
+                        changed_at
+                    };
+                    let settle_t = if motion::is_reduce_motion() {
+                        1.0_f32
+                    } else {
+                        let elapsed = enter_at.elapsed().as_secs_f32();
+                        if elapsed < 0.14 {
+                            win_ctx.request_repaint_after(Duration::from_millis(8));
+                        }
+                        motion::ease_out_cubic((elapsed / 0.14).clamp(0.0, 1.0))
+                    };
+                    let enter_offset_y = ((1.0 - settle_t) * 6.0).round();
+
+                    let mut scroll_area = egui::ScrollArea::vertical()
                         .id_salt("settings_content_scroll")
-                        .auto_shrink([false, false])
-                        .show(ui, |ui| {
+                        .auto_shrink([false, false]);
+                    if sec_changed {
+                        scroll_area = scroll_area.vertical_scroll_offset(0.0);
+                    }
+                    scroll_area.show(ui, |ui| {
                             egui::Frame::new()
-                                .inner_margin(egui::Margin { left: 24, right: 20, top: 18, bottom: 24 })
+                                .inner_margin(egui::Margin {
+                                    left: sm.content_pad_x,
+                                    right: sm.content_pad_x,
+                                    top: sm.content_pad_y,
+                                    bottom: sm.content_pad_y + 8,
+                                })
                                 .show(ui, |ui| {
-                                    ui.set_width(ui.available_width());
+                                    let max_w = ui.available_width().min(sm.max_content_w);
+                                    if enter_offset_y > 0.1 {
+                                        ui.add_space(enter_offset_y);
+                                    }
                                     ui.vertical(|ui| {
+                                    ui.set_max_width(max_w);
+                                    ui.set_width(max_w);
                             if show_sec(
                                 SettingsSection::General,
                                 "vcore general search engine google duckduckgo bing brave startpage startup restore newtab pins recent",
@@ -15450,7 +15574,7 @@ impl VaneApp {
                                     ui.add_space(8.0);
                                 }
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Window Surface & Design Style",
                                         Some(match self.state.window_surface_style {
@@ -15460,6 +15584,18 @@ impl VaneApp {
                                             WindowSurfaceStyle::LiquidGlass => "Frosted Crystal in Light mode, Smoked Crystal in Dark mode, with real optical blur and specular rims.",
                                             WindowSurfaceStyle::MaterialYou => "Dynamic HCT tonal palette derived from your active accent.",
                                         }),
+                                        Some((
+                                            if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass && self.state.liquid_glass_clear_lens {
+                                                "Clear Lens"
+                                            } else {
+                                                self.state.window_surface_style.label()
+                                            },
+                                            if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass && self.state.liquid_glass_clear_lens {
+                                                widgets::SemanticTone::Experimental
+                                            } else {
+                                                widgets::SemanticTone::Accent
+                                            },
+                                        )),
                                     );
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = egui::vec2(sm.control_gap, sm.control_gap);
@@ -15494,13 +15630,14 @@ impl VaneApp {
                                         }
                                     });
                                     if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-                                        ui.add_space(10.0);
+                                        row_divider(ui);
                                         let mut clear_lens = self.state.liquid_glass_clear_lens;
-                                        if toggle_row(
+                                        if toggle_row_badged(
                                             ui,
                                             egui::Id::new("tg_lg_clear_lens"),
-                                            "Experimental: Clear Lens",
-                                            Some("Ultra-transparent high-refraction optical glass (experimental). Off uses Frosted Crystal in Light and Smoked Crystal in Dark."),
+                                            "Clear Lens Mode",
+                                            Some("Ultra-transparent high-refraction optical glass. Off uses Frosted Crystal in Light and Smoked Crystal in Dark."),
+                                            Some(("Experimental", widgets::SemanticTone::Experimental)),
                                             &mut clear_lens,
                                         ) {
                                             self.state.liquid_glass_clear_lens = clear_lens;
@@ -15517,10 +15654,15 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Button & Control Material",
                                         Some(self.state.button_material_style.description()),
+                                        Some(if self.state.custom_button_material {
+                                            ("Custom", widgets::SemanticTone::Accent)
+                                        } else {
+                                            ("Synced", widgets::SemanticTone::Success)
+                                        }),
                                     );
                                     let mut custom_bm = self.state.custom_button_material;
                                     if toggle_row(
@@ -15538,9 +15680,9 @@ impl VaneApp {
                                         self.refresh_open_internal_tabs();
                                         self.persist();
                                     }
-                                    ui.add_space(6.0);
-                                    let mat_p = p.with_button_material(self.state.button_material_style);
                                     if self.state.custom_button_material {
+                                        row_divider(ui);
+                                        let mat_p = p.with_button_material(self.state.button_material_style);
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing = egui::vec2(sm.control_gap, sm.control_gap);
                                             for bm in ButtonMaterialStyle::ALL {
@@ -15561,18 +15703,9 @@ impl VaneApp {
                                                 }
                                             }
                                         });
-                                    } else {
-                                        ui.label(
-                                            egui::RichText::new(format!(
-                                                "Synced with {}",
-                                                self.state.window_surface_style.label()
-                                            ))
-                                            .size(ts.caption)
-                                            .color(p.ink_muted),
-                                        );
                                     }
-                                    ui.add_space(12.0);
-                                    // Interactive Optical Material Preview Stage (always rendered in the preview material's own palette)
+                                    ui.add_space(sm.body_gap);
+                                    // Harmonious recessed optical preview stage (inherits active Liquid Glass accent so colors never clash)
                                     let preview_surface = match self.state.button_material_style {
                                         ButtonMaterialStyle::LiquidGlass => WindowSurfaceStyle::LiquidGlass,
                                         ButtonMaterialStyle::WindowsMica => WindowSurfaceStyle::Glass,
@@ -15580,39 +15713,40 @@ impl VaneApp {
                                         ButtonMaterialStyle::MaterialYou => WindowSurfaceStyle::MaterialYou,
                                         ButtonMaterialStyle::OpaqueMatte => WindowSurfaceStyle::Opaque,
                                     };
+                                    let lock_lg_accent = self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
                                     let preview_p = theme::palette_with_style(
                                         self.state.theme,
-                                        self.state.accent,
-                                        &self.state.custom_accent_hex,
-                                        &self.state.custom_sidebar_hex,
-                                        &self.state.custom_tab_hex,
-                                        &self.state.custom_handle_hex,
-                                        preview_surface,
+                                        if lock_lg_accent { AccentTheme::Cloud } else { self.state.accent },
+                                        if lock_lg_accent { "" } else { &self.state.custom_accent_hex },
+                                        if lock_lg_accent { "" } else { &self.state.custom_sidebar_hex },
+                                        if lock_lg_accent { "" } else { &self.state.custom_tab_hex },
+                                        if lock_lg_accent { "" } else { &self.state.custom_handle_hex },
+                                        if lock_lg_accent { WindowSurfaceStyle::LiquidGlass } else { preview_surface },
                                     )
                                     .with_button_material(self.state.button_material_style)
                                     .with_clear_lens(self.state.liquid_glass_clear_lens);
-                                    let stage_h = 84.0_f32;
+                                    let stage_h = 88.0_f32;
                                     let (stage_r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_h), egui::Sense::hover());
-                                    theme::paint_window_ambient_backdrop(
-                                        ui.painter(),
-                                        stage_r,
-                                        preview_p,
-                                        preview_surface,
-                                    );
-                                    ui.painter().rect_stroke(stage_r, 12.0, egui::Stroke::new(1.0_f32, preview_p.hairline), egui::StrokeKind::Inside);
-                                    let stage_in = stage_r.shrink2(egui::vec2(14.0, 10.0));
+                                    let stage_bg = if dark {
+                                        egui::Color32::from_rgba_unmultiplied(8, 12, 20, 124)
+                                    } else {
+                                        egui::Color32::from_rgba_unmultiplied(15, 23, 42, 12)
+                                    };
+                                    ui.painter().rect_filled(stage_r, 12.0, stage_bg);
+                                    ui.painter().rect_stroke(stage_r, 12.0, egui::Stroke::new(1.0_f32, p.hairline), egui::StrokeKind::Inside);
+                                    let stage_in = stage_r.shrink2(egui::vec2(16.0, 12.0));
                                     ui.scope_builder(egui::UiBuilder::new().max_rect(stage_in), |ui| {
                                         ui.vertical(|ui| {
-                                            ui.spacing_mut().item_spacing.y = 8.0;
+                                            ui.spacing_mut().item_spacing.y = 10.0;
                                             ui.horizontal(|ui| {
-                                                ui.label(egui::RichText::new("Interactive Preview").size(11.5).strong().color(preview_p.ink));
+                                                ui.label(egui::RichText::new("Interactive Preview").size(ts.label).strong().color(p.ink));
                                                 let hint_txt = if self.material_preview_last.is_empty() {
                                                     "Click any control to test rim light & press wave"
                                                 } else {
                                                     self.material_preview_last.as_str()
                                                 };
                                                 ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                                    ui.label(egui::RichText::new(hint_txt).size(11.0).color(preview_p.ink_muted));
+                                                    ui.label(egui::RichText::new(hint_txt).size(ts.caption).color(p.ink_muted));
                                                 });
                                             });
                                             ui.horizontal_wrapped(|ui| {
@@ -15640,8 +15774,7 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("Theme Mode").strong());
-                                    ui.add_space(8.0);
+                                    card_header(ui, "Theme Mode", Some("Choose Frosted Light or Smoked Dark crystal styling."));
                                     let cur_tm = if self.state.theme == ThemeMode::Paper { 0 } else { 1 };
                                     if let Some(pick) = widgets::vane_segmented(
                                         ui,
@@ -15660,27 +15793,22 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     let colors_locked = self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
-                                    ui.label(egui::RichText::new("Browser Colors & Themes").strong());
-                                    if colors_locked {
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "Liquid Glass uses its own pure calibrated optical palette and does not blend with custom colors. Switch Window Surface to Mica, Acrylic, Opaque, or Material You to customize Browser Colors & Themes.",
-                                            )
-                                            .size(12.0)
-                                            .color(p.ink_muted),
-                                        );
-                                    } else {
-                                        ui.label(
-                                            egui::RichText::new(
-                                                "Customize Accent, Sidebar, Tabs, and Handles independently or apply a curated theme.",
-                                            )
-                                            .size(12.0)
-                                            .color(p.ink_muted),
-                                        );
-                                    }
-                                    ui.add_space(8.0);
+                                    card_header_badge(
+                                        ui,
+                                        "Browser Colors & Themes",
+                                        Some(if colors_locked {
+                                            "Liquid Glass uses its own pure calibrated optical palette. Switch Window Surface to Mica, Acrylic, Opaque, or Material You to customize colors."
+                                        } else {
+                                            "Customize Accent, Sidebar, Tabs, and Handles independently or apply a curated theme."
+                                        }),
+                                        if colors_locked {
+                                            Some(("Pure Palette", widgets::SemanticTone::Accent))
+                                        } else {
+                                            None
+                                        },
+                                    );
                                     ui.add_enabled_ui(!colors_locked, |ui| {
-                                        ui.label(egui::RichText::new("Recommended Themes").size(12.0).color(p.ink_muted));
+                                        ui.label(egui::RichText::new("Recommended Themes").size(ts.label).color(p.ink_muted));
                                         ui.add_space(4.0);
                                         ui.horizontal_wrapped(|ui| {
                                             ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
@@ -15850,13 +15978,11 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("Start Page Wallpaper").strong());
-                                    ui.label(
-                                        egui::RichText::new("Real daily photography with automatic dark scrim for sharp text contrast.")
-                                            .size(12.0)
-                                            .color(p.ink_muted),
+                                    card_header(
+                                        ui,
+                                        "Start Page Wallpaper",
+                                        Some("Real daily photography with automatic dark scrim for sharp text contrast."),
                                     );
-                                    ui.add_space(8.0);
                                     ui.horizontal_wrapped(|ui| {
                                         if widgets::vane_button(ui, win_ctx, "None", p).clicked() {
                                             self.state.newtab_wallpaper.clear();
@@ -15905,13 +16031,11 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("Homepage Glass, Opacity & Blur Studio").strong());
-                                    ui.label(
-                                        egui::RichText::new("Drag the vertical line to compare Solid Reference against your Live Glass settings.")
-                                            .size(12.0)
-                                            .color(p.ink_muted),
+                                    card_header(
+                                        ui,
+                                        "Homepage Glass, Opacity & Blur Studio",
+                                        Some("Drag the vertical line to compare Solid Reference against your Live Glass settings."),
                                     );
-                                    ui.add_space(10.0);
 
                                     // Interactive animated comparison preview canvas
                                     let pw = ui.available_width().max(260.0);
@@ -16082,15 +16206,15 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("vElements Adaptive UI").strong());
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Persistent responsive density & collision-proof sidebar layout budgets.",
-                                        )
-                                        .size(12.0)
-                                        .color(p.ink_muted),
+                                    card_header_badge(
+                                        ui,
+                                        "vElements Adaptive UI",
+                                        Some("Persistent responsive density & collision-proof sidebar layout budgets."),
+                                        Some((
+                                            self.state.velements_density.label(),
+                                            widgets::SemanticTone::Accent,
+                                        )),
                                     );
-                                    ui.add_space(8.0);
                                     let cur_d = match self.state.velements_density {
                                         VElementsDensity::Auto => 0,
                                         VElementsDensity::Compact => 1,
@@ -16211,10 +16335,11 @@ impl VaneApp {
                                     ui.add_space(8.0);
                                 }
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "2FA Authenticator (TOTP)",
-                                        Some("Paste an otpauth://totp/... URI (Google Authenticator, Authy, Microsoft Authenticator) or a Base32 secret."),
+                                        Some("Paste an otpauth://totp/... URI or a Base32 secret. Encrypted locally with Windows DPAPI."),
+                                        Some(("DPAPI Encrypted", widgets::SemanticTone::Success)),
                                     );
                                     ui.horizontal(|ui| {
                                         let w = (ui.available_width() - 96.0).max(160.0);
@@ -16405,23 +16530,13 @@ impl VaneApp {
                                 let note_count = self.notes_store.notes.iter().filter(|n| !n.deleted).count();
                                 let folder_count = self.notes_store.folders.len();
                                 card(ui, &mut |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("Vane Notes").size(15.0).strong().color(p.ink));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(
-                                                egui::RichText::new(format!("{note_count} note(s) · {folder_count} folder(s)"))
-                                                    .size(11.0)
-                                                    .color(p.ink_muted),
-                                            );
-                                        });
-                                    });
-                                    ui.add_space(8.0);
-                                    ui.label(
-                                        egui::RichText::new("Three-pane desktop notes with folders, date grouping, rich formatting, checklists, tables, web clipping, and Markdown export. Stored locally on your device.")
-                                            .size(12.0)
-                                            .color(p.ink_muted),
+                                    let note_badge = format!("{note_count} notes · {folder_count} folders");
+                                    card_header_badge(
+                                        ui,
+                                        "Vane Notes",
+                                        Some("Three-pane desktop notes with folders, date grouping, rich formatting, checklists, tables, web clipping, and Markdown export. Stored locally on your device."),
+                                        Some((note_badge.as_str(), widgets::SemanticTone::Accent)),
                                     );
-                                    ui.add_space(12.0);
                                     ui.horizontal(|ui| {
                                         if widgets::vane_primary_button(ui, win_ctx, "Open Vane Notes", p).clicked() {
                                             let id = self.open_new_tab("vane://notes", true);
@@ -16449,23 +16564,22 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("Vane PDF Studio").size(15.0).strong().color(p.ink));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            let mut en = self.state.pdf_studio_enabled;
-                                            if vane_toggle(ui, win_ctx, egui::Id::new("tg_pdf_en"), &mut en, p) {
-                                                self.state.pdf_studio_enabled = en;
-                                                self.persist();
-                                            }
-                                        });
-                                    });
-                                    ui.add_space(8.0);
-                                    ui.label(
-                                        egui::RichText::new("Professional PDF reading and editing with Pen, Highlighter, Shapes, Text, Redact, Signature Pad, Rotate, Dark Read, and lossless PDF export.")
-                                            .size(12.0)
-                                            .color(p.ink_muted),
+                                    let mut en = self.state.pdf_studio_enabled;
+                                    card_header_badge(
+                                        ui,
+                                        "Vane PDF Studio",
+                                        Some("Professional PDF reading and editing with Pen, Highlighter, Shapes, Text, Redact, Signature Pad, Rotate, Dark Read, and lossless PDF export."),
+                                        Some(if en {
+                                            ("Enabled", widgets::SemanticTone::Success)
+                                        } else {
+                                            ("Disabled", widgets::SemanticTone::Warning)
+                                        }),
                                     );
-                                    ui.add_space(12.0);
+                                    if toggle_row(ui, egui::Id::new("tg_pdf_en"), "Enable Vane PDF Studio", None, &mut en) {
+                                        self.state.pdf_studio_enabled = en;
+                                        self.persist();
+                                    }
+                                    ui.add_space(sm.body_gap);
                                     ui.horizontal(|ui| {
                                         if widgets::vane_primary_button(ui, win_ctx, "Open PDF Studio", p).clicked() {
                                             let id = self.open_new_tab("vane://pdf", true);
@@ -16579,10 +16693,15 @@ impl VaneApp {
                                     });
                                 }
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Built-in Shield",
                                         Some(&format!("{} tracker request(s) blocked by built-in Shield.", self.state.total_blocked)),
+                                        Some(if self.state.shield.enabled || ublock_on {
+                                            ("Protected", widgets::SemanticTone::Success)
+                                        } else {
+                                            ("Paused", widgets::SemanticTone::Warning)
+                                        }),
                                     );
                                     let mut shield_on = self.state.shield.enabled;
                                     if toggle_row(
@@ -16666,10 +16785,11 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Encrypted DNS (DoH)",
-                                        Some("Prevents local ISP DNS tampering and filtering (restart Vane to apply)."),
+                                        Some("Prevents local ISP DNS tampering and filtering."),
+                                        Some(("Restart Required", widgets::SemanticTone::Warning)),
                                     );
                                     ui.horizontal_wrapped(|ui| {
                                         ui.spacing_mut().item_spacing = egui::vec2(sm.control_gap, sm.control_gap);
@@ -16687,10 +16807,11 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Network Proxy (Optional)",
-                                        Some("Route traffic through an HTTP or SOCKS5 proxy to bypass region/ISP filtering (restart Vane to apply)."),
+                                        Some("Route traffic through an HTTP or SOCKS5 proxy to bypass region/ISP filtering."),
+                                        Some(("Restart Required", widgets::SemanticTone::Warning)),
                                     );
                                     ui.horizontal(|ui| {
                                         let fw = (ui.available_width() - 160.0).max(160.0);
@@ -16714,10 +16835,15 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Security Level & Safe Browsing",
                                         Some("Controls how aggressively Vane blocks pop-unders, deceptive overlays, and tabnabbing scripts."),
+                                        Some(match self.state.security_level {
+                                            SecurityLevel::Enhanced => ("Enhanced", widgets::SemanticTone::Success),
+                                            SecurityLevel::Standard => ("Standard", widgets::SemanticTone::Accent),
+                                            SecurityLevel::Off => ("Off", widgets::SemanticTone::Warning),
+                                        }),
                                     );
                                     let cur_sec = match self.state.security_level {
                                         SecurityLevel::Enhanced => 0,
@@ -17010,7 +17136,7 @@ impl VaneApp {
                                         self.delete_downloads_chk = dd;
                                     }
                                     ui.add_space(sm.body_gap);
-                                    if widgets::vane_primary_button(ui, win_ctx, "Delete data", p).clicked() {
+                                    if widgets::vane_danger_button(ui, win_ctx, "Delete data", p).clicked() {
                                         let window_secs: Option<u64> = match self.delete_range_idx {
                                             0 => Some(15 * 60),
                                             1 => Some(3600),
@@ -17075,18 +17201,21 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("Vane Acoustics · 10-Band Spatial Audio").strong());
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(
-                                                egui::RichText::new(if self.audio_viz_active { "LIVE WASAPI FFT" } else if self.audio_live_level > 0.02 { "LIVE DSP" } else { "READY" })
-                                                    .size(11.0)
-                                                    .strong()
-                                                    .color(if self.audio_viz_active || self.audio_live_level > 0.02 { p.shield_green } else { p.ink_muted }),
-                                            );
-                                        });
-                                    });
-                                    ui.add_space(8.0);
+                                    let is_live_audio = self.audio_viz_active || self.audio_live_level > 0.02;
+                                    let audio_badge = if self.audio_viz_active {
+                                        ("Live WASAPI FFT", widgets::SemanticTone::Success)
+                                    } else if self.audio_live_level > 0.02 {
+                                        ("Live DSP", widgets::SemanticTone::Success)
+                                    } else {
+                                        ("Ready", widgets::SemanticTone::Accent)
+                                    };
+                                    card_header_badge(
+                                        ui,
+                                        "Vane Acoustics · 10-Band Spatial Audio",
+                                        Some("Real-time loopback spectrum analyzer, 3D soundstage, and parametric EQ."),
+                                        Some(audio_badge),
+                                    );
+                                    let _ = is_live_audio;
                                     let vis_w = ui.available_width().max(260.0);
                                     let (vis_r, _) = ui.allocate_exact_size(egui::vec2(vis_w, 118.0), egui::Sense::hover());
                                     draw_acoustics_visualizer(
@@ -17279,8 +17408,8 @@ impl VaneApp {
                                             }
                                         }
                                     });
-                                    ui.add_space(8.0);
-                                    ui.label(egui::RichText::new("10-Band Graphic EQ (-12 dB to +12 dB)").size(12.0).color(p.ink_muted));
+                                    ui.add_space(sm.body_gap);
+                                    ui.label(egui::RichText::new("10-Band Graphic EQ (-12 dB to +12 dB)").size(ts.label).color(p.ink_muted));
                                     let band_labels = ["32", "64", "125", "250", "500", "1k", "2k", "4k", "8k", "16k"];
                                     ui.horizontal(|ui| {
                                         ui.spacing_mut().item_spacing.x = 6.0;
@@ -17292,7 +17421,7 @@ impl VaneApp {
                                                     self.state.audio_spatial_mode = AudioSpatialMode::Custom;
                                                     changed_audio = true;
                                                 }
-                                                ui.label(egui::RichText::new(*lbl).size(11.0).color(p.ink_muted));
+                                                ui.label(egui::RichText::new(*lbl).size(ts.caption).color(p.ink_muted));
                                             });
                                         }
                                     });
@@ -17354,10 +17483,12 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    let dl_badge = format!("{} saved", self.state.downloads.len());
+                                    card_header_badge(
                                         ui,
                                         "Download Behavior",
-                                        Some(&format!("{} download item(s) recorded.", self.state.downloads.len())),
+                                        Some("Control whether Vane prompts for a destination folder before saving files."),
+                                        Some((dl_badge.as_str(), widgets::SemanticTone::Accent)),
                                     );
                                     let mut ask_dl = self.state.ask_download_location;
                                     if toggle_row(ui, egui::Id::new("tg_ask_dl"), "Ask where to save each file", None, &mut ask_dl) {
@@ -17474,10 +17605,15 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     let sleeping_cnt = self.state.tabs.iter().filter(|t| t.suspended).count();
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Memory Saver",
                                         Some("Frees memory from inactive background tabs. Sleeping tabs wake automatically when selected."),
+                                        Some(if self.state.memory_saver_enabled {
+                                            ("Active", widgets::SemanticTone::Success)
+                                        } else {
+                                            ("Off", widgets::SemanticTone::Warning)
+                                        }),
                                     );
                                     let mut ms = self.state.memory_saver_enabled;
                                     if toggle_row(ui, egui::Id::new("tg_mem_saver"), "Enable Memory Saver", Some(&format!("Sleeping tabs: {sleeping_cnt}")), &mut ms) {
@@ -17496,10 +17632,15 @@ impl VaneApp {
                                         }
                                         None => "AC power / Desktop".to_string(),
                                     };
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Power & Energy Saver",
                                         Some(&format!("Conserves battery by throttling motion and background activity ({bat_txt}).")),
+                                        Some(if self.state.energy_saver_enabled {
+                                            ("Active", widgets::SemanticTone::Success)
+                                        } else {
+                                            ("Off", widgets::SemanticTone::Accent)
+                                        }),
                                     );
                                     let mut es = self.state.energy_saver_enabled;
                                     if toggle_row(ui, egui::Id::new("tg_energy_saver"), "Enable Energy Saver", None, &mut es) {
@@ -17557,15 +17698,16 @@ impl VaneApp {
                                     .filter(|t| !is_vane_url(&t.url) && !self.should_render_native(t.id, &t.url))
                                     .count();
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("Browser Engine Backend").strong());
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Stable (WebView2) delivers full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and crisp native DPI. Experimental vEngine (CEF 158 + VaneSDK v0.5.0) stays preserved and opt-in while stabilizing.",
-                                        )
-                                        .size(12.0)
-                                        .color(p.ink_muted),
+                                    card_header_badge(
+                                        ui,
+                                        "Browser Engine Backend",
+                                        Some("Stable (WebView2) delivers full Chrome Web Store extensions, native hardware Picture-in-Picture, 4K DRM, and crisp native DPI. Experimental vEngine (CEF 158 + VaneSDK v0.5.0) stays preserved and opt-in while stabilizing."),
+                                        Some(if self.state.engine_backend == VEngineBackend::ChromiumCef {
+                                            ("Experimental", widgets::SemanticTone::Experimental)
+                                        } else {
+                                            ("Stable", widgets::SemanticTone::Success)
+                                        }),
                                     );
-                                    ui.add_space(8.0);
                                     let cur_be = match self.state.engine_backend {
                                         VEngineBackend::WebView2 => 0,
                                         VEngineBackend::ChromiumCef => 1,
@@ -17642,17 +17784,11 @@ impl VaneApp {
                                 });
                                 card(ui, &mut |ui| {
                                     let sleeping_cnt = self.state.tabs.iter().filter(|t| t.suspended).count();
-                                    ui.label(
-                                        egui::RichText::new("Idle Tab Auto-Sleep").strong(),
+                                    card_header(
+                                        ui,
+                                        "Idle Tab Auto-Sleep",
+                                        Some("Unloads inactive background tabs to reduce RAM usage."),
                                     );
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Unloads inactive background tabs to reduce RAM usage.",
-                                        )
-                                        .size(12.0)
-                                        .color(p.ink_muted),
-                                    );
-                                    ui.add_space(8.0);
                                     let cur_idle = match self.state.idle_suspend_secs {
                                         60 => 0,
                                         300 => 1,
@@ -17759,9 +17895,11 @@ impl VaneApp {
                                     );
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("Periodic Auto-Refresh").strong());
-                                    ui.label(egui::RichText::new("Automatically reloads the active web tab on a schedule.").size(12.0).color(p.ink_muted));
-                                    ui.add_space(8.0);
+                                    card_header(
+                                        ui,
+                                        "Periodic Auto-Refresh",
+                                        Some("Automatically reloads the active web tab on a schedule."),
+                                    );
                                     let cur_ar = match self.state.auto_refresh_secs {
                                         30 => 1,
                                         60 => 2,
@@ -17811,18 +17949,20 @@ impl VaneApp {
                                     ui.label(egui::RichText::new(ar_status).size(11.0).color(p.ink_muted));
                                 });
                                 card(ui, &mut |ui| {
-                                    ui.label(egui::RichText::new("Split View").strong());
-                                    ui.label(
-                                        egui::RichText::new(format!(
-                                            "Current divider split: {:.0}% / {:.0}% · {}",
+                                    card_header_badge(
+                                        ui,
+                                        "Split View",
+                                        Some(&format!(
+                                            "Current divider split: {:.0}% / {:.0}%",
                                             self.state.split_ratio * 100.0,
                                             (1.0 - self.state.split_ratio) * 100.0,
-                                            if self.state.split_view.enabled { "Active" } else { "Single pane" }
-                                        ))
-                                        .size(12.0)
-                                        .color(p.ink_muted),
+                                        )),
+                                        Some(if self.state.split_view.enabled {
+                                            ("Active", widgets::SemanticTone::Success)
+                                        } else {
+                                            ("Single Pane", widgets::SemanticTone::Accent)
+                                        }),
                                     );
-                                    ui.add_space(8.0);
                                     ui.horizontal(|ui| {
                                         if widgets::vane_button(ui, win_ctx, "Reset Split to 50 / 50", p).clicked() {
                                             reset_split_ratio = true;
@@ -18119,20 +18259,20 @@ impl VaneApp {
                                                 let audit = ext.audit_permissions();
                                                 ui.vertical(|ui| {
                                                     ui.horizontal(|ui| {
-                                                        ui.label(egui::RichText::new(&ext.manifest.name).size(13.0).strong().color(p.ink));
+                                                        ui.label(egui::RichText::new(&ext.manifest.name).size(ts.body).strong().color(p.ink));
                                                         ui.add_space(4.0);
-                                                        ui.label(egui::RichText::new(format!("v{}", ext.manifest.version)).size(11.0).color(p.ink_muted));
-                                                        let rcol = match audit.risk {
-                                                            vane_core::ExtensionRiskLevel::High => p.error,
-                                                            vane_core::ExtensionRiskLevel::Moderate => p.warning,
-                                                            vane_core::ExtensionRiskLevel::Low => p.shield_green,
+                                                        ui.label(egui::RichText::new(format!("v{}", ext.manifest.version)).size(ts.caption).color(p.ink_muted));
+                                                        let tone = match audit.risk {
+                                                            vane_core::ExtensionRiskLevel::High => widgets::SemanticTone::Danger,
+                                                            vane_core::ExtensionRiskLevel::Moderate => widgets::SemanticTone::Warning,
+                                                            vane_core::ExtensionRiskLevel::Low => widgets::SemanticTone::Success,
                                                         };
-                                                        ui.label(egui::RichText::new(audit.risk.label()).size(11.0).strong().color(rcol)).on_hover_text(&audit.summary);
+                                                        widgets::vane_semantic_badge(ui, audit.risk.label(), tone, p).on_hover_text(&audit.summary);
                                                     });
-                                                    ui.label(egui::RichText::new(truncate_chars(desc, 96)).size(12.0).color(p.ink_muted));
+                                                    ui.label(egui::RichText::new(truncate_chars(desc, 96)).size(ts.label).color(p.ink_muted));
                                                     if self.state.ext_developer_mode {
                                                         let did = ext.cws_id().unwrap_or_else(|| ext.id.clone());
-                                                        ui.label(egui::RichText::new(format!("ID: {did} · MV{}", ext.manifest.manifest_version)).size(11.0).color(p.ink_muted));
+                                                        ui.label(egui::RichText::new(format!("ID: {did} · MV{}", ext.manifest.manifest_version)).size(ts.caption).color(p.ink_muted));
                                                     }
                                                 });
                                             });
@@ -18212,6 +18352,12 @@ impl VaneApp {
                                     ui.add_space(8.0);
                                 }
                                 card(ui, &mut |ui| {
+                                    card_header_badge(
+                                        ui,
+                                        "Runtime & Hardware",
+                                        Some("Control background behavior, GPU acceleration, system notices, and OS proxy."),
+                                        Some(("Restart for GPU", widgets::SemanticTone::Warning)),
+                                    );
                                     let mut bg_apps = self.state.run_in_background;
                                     if toggle_row(
                                         ui,
@@ -18259,18 +18405,19 @@ impl VaneApp {
                                     });
                                 });
                                 card(ui, &mut |ui| {
-                                    card_header(
+                                    card_header_badge(
                                         ui,
                                         "Reset Settings",
                                         Some("Restore preferences to defaults while keeping your bookmarks, folders, notes, vault, and open tabs."),
+                                        Some(("Caution", widgets::SemanticTone::Danger)),
                                     );
                                     if !self.reset_confirm_open {
-                                        if widgets::vane_button(ui, win_ctx, "Restore Settings to Defaults", p).clicked() {
+                                        if widgets::vane_danger_button(ui, win_ctx, "Restore Settings to Defaults", p).clicked() {
                                             self.reset_confirm_open = true;
                                         }
                                     } else {
                                         ui.horizontal(|ui| {
-                                            if widgets::vane_primary_button(ui, win_ctx, "Confirm Reset", p).clicked() {
+                                            if widgets::vane_danger_button(ui, win_ctx, "Confirm Reset", p).clicked() {
                                                 self.reset_settings_to_defaults(ctx);
                                                 self.reset_confirm_open = false;
                                                 root_dirty = true;
@@ -18331,13 +18478,8 @@ impl VaneApp {
                                                 ui.spacing_mut().item_spacing.y = 4.0;
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 8.0;
-                                                    ui.label(egui::RichText::new("Vane Browser").size(18.0).strong().color(p.ink));
-                                                    let v_txt = format!("v{cur_ver} · koiwaumare");
-                                                    let vf = egui::FontId::proportional(ts.caption);
-                                                    let vw = ui.painter().layout_no_wrap(v_txt.clone(), vf.clone(), p.accent).size().x + 14.0;
-                                                    let (pr, _) = ui.allocate_exact_size(egui::vec2(vw, 20.0), egui::Sense::hover());
-                                                    ui.painter().rect_filled(pr, 999.0, p.accent_soft);
-                                                    ui.painter().text(pr.center(), egui::Align2::CENTER_CENTER, v_txt, vf, p.accent);
+                                                    ui.label(egui::RichText::new("Vane Browser").size(ts.title).strong().color(p.ink));
+                                                    widgets::vane_semantic_badge(ui, &format!("v{cur_ver} · koiwaumare"), widgets::SemanticTone::Accent, p);
                                                 });
                                                 ui.label(
                                                     egui::RichText::new("A calm, fast, privacy-first desktop browser crafted in Rust.")
@@ -18600,13 +18742,12 @@ impl VaneApp {
 
                                 // Stacked 2-line Built-In Vane Suite rows with soft icon badges & status pills
                                 card(ui, &mut |ui| {
-                                    ui.horizontal(|ui| {
-                                        ui.label(egui::RichText::new("Built-In Vane Suite").size(ts.body).strong().color(p.ink));
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            ui.label(egui::RichText::new("8 modules").size(ts.caption).color(p.ink_muted));
-                                        });
-                                    });
-                                    ui.add_space(6.0);
+                                    card_header_badge(
+                                        ui,
+                                        "Built-In Vane Suite",
+                                        Some("Local-first modules integrated directly into the browser shell."),
+                                        Some(("8 modules", widgets::SemanticTone::Accent)),
+                                    );
                                     let active_eng_s = if self.state.engine_backend == VEngineBackend::ChromiumCef {
                                         "Experimental CEF 158 OSR"
                                     } else {
@@ -18721,7 +18862,11 @@ impl VaneApp {
                             } else {
                                 (age / 0.10).clamp(0.0, 1.0)
                             };
-                            let slide_y = (1.0 - (age / 0.14).clamp(0.0, 1.0)) * -8.0;
+                            let slide_y = if motion::is_reduce_motion() {
+                                0.0_f32
+                            } else {
+                                (1.0 - motion::ease_out_cubic((age / 0.16).clamp(0.0, 1.0))) * -10.0
+                            };
                             let content_rect = ui.max_rect();
                             let max_toast_w = (content_rect.width() - 48.0).clamp(240.0, 440.0);
                             let font = egui::FontId::proportional(ts.label);
@@ -18732,10 +18877,10 @@ impl VaneApp {
                                 max_toast_w - 78.0,
                             );
                             let tw = (galley.size().x + 78.0).clamp(210.0, max_toast_w);
-                            let th = (galley.size().y + 20.0).max(40.0);
+                            let th = (galley.size().y + 20.0).max(42.0);
                             let anchor = egui::pos2(
                                 (content_rect.center().x - tw * 0.5).round(),
-                                (content_rect.min.y + 12.0 + slide_y).round(),
+                                (content_rect.min.y + 14.0 + slide_y).round(),
                             );
                             let trect = egui::Rect::from_min_size(anchor, egui::vec2(tw, th));
                             let layer = egui::LayerId::new(
@@ -18744,20 +18889,30 @@ impl VaneApp {
                             );
                             let painter = win_ctx.layer_painter(layer);
                             let bg = if dark {
-                                egui::Color32::from_rgb(0x23, 0x27, 0x30)
+                                egui::Color32::from_rgba_unmultiplied(28, 33, 44, 240)
                             } else {
-                                p.canvas
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 246)
                             }
                             .gamma_multiply(alpha);
-                            let border = theme::lerp_color(p.border, p.accent, 0.35).gamma_multiply(alpha);
-                            let shadow = egui::Color32::from_black_alpha((if dark { 112.0 } else { 38.0 } * alpha) as u8);
-                            painter.rect_filled(trect.translate(egui::vec2(0.0, 4.0)), 12.0, shadow);
-                            painter.rect_filled(trect, 12.0, bg);
-                            painter.rect_stroke(trect, 12.0, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+                            let border = if dark {
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(15, 23, 42, 26)
+                            }
+                            .gamma_multiply(alpha);
+                            let shadow = egui::Color32::from_black_alpha((if dark { 112.0 } else { 36.0 } * alpha) as u8);
+                            painter.rect_filled(trect.translate(egui::vec2(0.0, 5.0)), 13.0, shadow);
+                            painter.rect_filled(trect, 13.0, bg);
+                            painter.rect_stroke(trect, 13.0, egui::Stroke::new(1.0_f32, border), egui::StrokeKind::Inside);
+                            painter.line_segment(
+                                [egui::pos2(trect.min.x + 12.0, trect.min.y + 1.0), egui::pos2(trect.max.x - 12.0, trect.min.y + 1.0)],
+                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, ((if dark { 42.0 } else { 220.0 }) * alpha) as u8)),
+                            );
 
-                            // Drawn vector checkmark badge (no missing-glyph box)
+                            // Semantic emerald checkmark badge
                             let badge_c = egui::pos2(trect.min.x + 22.0, trect.center().y);
-                            let ok_col = egui::Color32::from_rgb(0x22, 0xA0, 0x5B).gamma_multiply(alpha);
+                            let (_, _, ok_fg) = widgets::SemanticTone::Success.colors(p);
+                            let ok_col = ok_fg.gamma_multiply(alpha);
                             painter.circle_filled(badge_c, 11.0, ok_col.gamma_multiply(0.18));
                             let ck = [
                                 badge_c + egui::vec2(-4.6, 0.2),
@@ -22768,7 +22923,7 @@ fn open_windows_proxy_settings() {
     }
 }
 
-/// Clean Vane animated pill toggle switch (38 x 22).
+/// Clean Vane spring-animated pill toggle switch (40 x 22) with tactile press stretch.
 fn vane_toggle(
     ui: &mut egui::Ui,
     ctx: &egui::Context,
@@ -22776,7 +22931,7 @@ fn vane_toggle(
     on: &mut bool,
     p: theme::Palette,
 ) -> bool {
-    let (rect, resp) = ui.allocate_exact_size(egui::vec2(38.0, 22.0), egui::Sense::click());
+    let (rect, resp) = ui.allocate_exact_size(egui::vec2(40.0, 22.0), egui::Sense::click());
     if resp.hovered() {
         ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
     }
@@ -22785,15 +22940,42 @@ fn vane_toggle(
         *on = !*on;
         changed = true;
     }
-    let t = motion::hover_t(ctx, id, *on);
-    let track_col = lerp_color(p.border, p.accent, t);
-    ui.painter().rect_filled(rect, 12.0, track_col);
-    let knob_x = rect.min.x + 11.0 + t * 16.0;
-    ui.painter().circle_filled(
-        egui::pos2(knob_x, rect.center().y),
-        8.5,
-        egui::Color32::WHITE,
+    let t = motion::spring_bool(ctx, id, *on, motion::VMotionPreset::Sweet);
+    let ht = motion::spring_bool(ctx, id.with("tg_hov"), resp.hovered(), motion::VMotionPreset::Snappy);
+    let pressed = resp.is_pointer_button_down_on();
+    let off_track = if p.is_dark() {
+        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 42)
+    } else {
+        egui::Color32::from_rgba_unmultiplied(15, 23, 42, 42)
+    };
+    let track_base = lerp_color(off_track, p.accent, t);
+    let track_col = if ht > 0.01 {
+        lerp_color(track_base, egui::Color32::WHITE, ht * (if p.is_dark() { 0.10 } else { 0.06 }))
+    } else {
+        track_base
+    };
+    ui.painter().rect_filled(rect, 999.0, track_col);
+    ui.painter().rect_stroke(
+        rect,
+        999.0,
+        egui::Stroke::new(
+            1.0_f32,
+            lerp_color(p.hairline, p.accent.gamma_multiply(0.4), t),
+        ),
+        egui::StrokeKind::Inside,
     );
+    let knob_w = if pressed { 21.0_f32 } else { 17.5_f32 };
+    let knob_h = 17.5_f32;
+    let travel = (rect.width() - 4.5 - knob_w).max(0.0);
+    let knob_x = rect.min.x + 2.25 + t * travel;
+    let knob_y = rect.center().y - knob_h * 0.5;
+    let knob_r = egui::Rect::from_min_size(egui::pos2(knob_x, knob_y), egui::vec2(knob_w, knob_h));
+    ui.painter().rect_filled(
+        knob_r.translate(egui::vec2(0.0, 1.0)),
+        999.0,
+        egui::Color32::from_rgba_unmultiplied(0, 0, 0, 44),
+    );
+    ui.painter().rect_filled(knob_r, 999.0, egui::Color32::WHITE);
     changed
 }
 
