@@ -82,6 +82,8 @@ struct PopupBackdropCache {
     glass_tex: egui::TextureHandle,
     origin_px: (i32, i32),
     size_px: (i32, i32),
+    req_origin_px: (i32, i32),
+    req_size_px: (i32, i32),
     style: WindowSurfaceStyle,
     material: ButtonMaterialStyle,
     dark: bool,
@@ -97,7 +99,12 @@ fn capture_popup_backdrop_cache(
     dark: bool,
     p: theme::Palette,
 ) -> Option<PopupBackdropCache> {
-    let frame = capture_screen_rect_physical(origin_px.0, origin_px.1, size_px.0, size_px.1).ok()?;
+    const OVERSCAN_PX: i32 = 32;
+    let cap_x = origin_px.0 - OVERSCAN_PX;
+    let cap_y = origin_px.1 - OVERSCAN_PX;
+    let cap_w = size_px.0 + OVERSCAN_PX * 2;
+    let cap_h = size_px.1 + OVERSCAN_PX * 2;
+    let frame = capture_screen_rect_physical(cap_x, cap_y, cap_w, cap_h).ok()?;
     let raw_img = egui::ColorImage::from_rgba_unmultiplied(
         [frame.width as usize, frame.height as usize],
         &frame.rgba,
@@ -117,8 +124,10 @@ fn capture_popup_backdrop_cache(
     Some(PopupBackdropCache {
         raw_tex,
         glass_tex,
-        origin_px,
+        origin_px: (cap_x, cap_y),
         size_px: (frame.width as i32, frame.height as i32),
+        req_origin_px: origin_px,
+        req_size_px: size_px,
         style,
         material,
         dark,
@@ -136,8 +145,7 @@ fn paint_optical_capsule_sheet(
     focused_ring: bool,
     backdrop: Option<&PopupBackdropCache>,
     noise_tex: Option<egui::TextureId>,
-    popup_origin_px: (i32, i32),
-    ppp: f32,
+    popup_client_px: (i32, i32, i32, i32),
     style: WindowSurfaceStyle,
     p: theme::Palette,
     capsule_alpha: f32,
@@ -145,10 +153,12 @@ fn paint_optical_capsule_sheet(
 ) {
     let dark = p.is_dark();
     let compute_uv = |rect: egui::Rect, bd: &PopupBackdropCache| -> egui::Rect {
-        let px0 = popup_origin_px.0 as f32 + (rect.min.x - screen_rect.min.x) * ppp;
-        let py0 = popup_origin_px.1 as f32 + (rect.min.y - screen_rect.min.y) * ppp;
-        let px1 = px0 + rect.width() * ppp;
-        let py1 = py0 + rect.height() * ppp;
+        let scale_x = popup_client_px.2.max(1) as f32 / screen_rect.width().max(1.0);
+        let scale_y = popup_client_px.3.max(1) as f32 / screen_rect.height().max(1.0);
+        let px0 = popup_client_px.0 as f32 + (rect.min.x - screen_rect.min.x) * scale_x;
+        let py0 = popup_client_px.1 as f32 + (rect.min.y - screen_rect.min.y) * scale_y;
+        let px1 = px0 + rect.width() * scale_x;
+        let py1 = py0 + rect.height() * scale_y;
         let w = bd.size_px.0.max(1) as f32;
         let h = bd.size_px.1.max(1) as f32;
         egui::Rect::from_min_max(
@@ -12188,7 +12198,9 @@ impl VaneApp {
         let row_h = 34.0_f32;
         let bar_h = 38.0_f32;
         let gap_h = 6.0_f32;
-        let pad = 10.0_f32;
+        let top_pad = 16.0_f32;
+        let side_pad = 10.0_f32;
+        let bottom_pad = 10.0_f32;
         let target_suggest_h = if suggestions.is_empty() {
             0.0
         } else {
@@ -12206,6 +12218,7 @@ impl VaneApp {
         }
         let anim_t = self.top_search_anim.capsule_t();
         let c_alpha = self.top_search_anim.capsule_alpha();
+        let is_priming = self.top_search_anim.is_priming();
         let sh_t = self.top_search_anim.sheet_t(false);
         let sh_h = self.top_search_anim.sheet_height();
         let sheet_active = !suggestions.is_empty() || sh_t > 0.005;
@@ -12216,24 +12229,24 @@ impl VaneApp {
         } else {
             bar_h.round()
         };
-        let popup_w = pill_w + pad * 2.0;
-        let popup_h = pill_h + pad * 2.0;
+        let popup_w = pill_w + side_pad * 2.0;
+        let popup_h = (top_pad + pill_h + bottom_pad).round();
         let popup_x =
-            (root_origin.x + (content_left + content_right) * 0.5 - pill_w * 0.5 - pad).round();
-        let popup_y = (root_origin.y + 12.0 - pad).max(2.0).round();
+            (root_origin.x + (content_left + content_right) * 0.5 - pill_w * 0.5 - side_pad).round();
+        let popup_y = (root_origin.y + 12.0 - top_pad).max(0.0).round();
 
         let dark = self.dark_mode();
         let ppp = ctx.pixels_per_point().max(1.0);
         let cap_origin_px = ((popup_x * ppp).round() as i32, (popup_y * ppp).round() as i32);
-        let cap_max_h_px = ((bar_h + max_sheet_h + pad * 2.0) * ppp).round() as i32;
+        let cap_max_h_px = ((top_pad + bar_h + max_sheet_h + bottom_pad) * ppp).round() as i32;
         let cap_w_px = (popup_w * ppp).round() as i32;
         let need_top_cap = self.top_search_backdrop.as_ref().is_none_or(|b| {
             b.style != self.state.window_surface_style
                 || b.material != self.state.button_material_style
                 || b.dark != dark
-                || (b.origin_px.0 - cap_origin_px.0).abs() > 2
-                || (b.origin_px.1 - cap_origin_px.1).abs() > 2
-                || (b.size_px.0 - cap_w_px).abs() > 2
+                || (b.req_origin_px.0 - cap_origin_px.0).abs() > 2
+                || (b.req_origin_px.1 - cap_origin_px.1).abs() > 2
+                || (b.req_size_px.0 - cap_w_px).abs() > 2
         });
         if need_top_cap {
             self.top_search_backdrop = capture_popup_backdrop_cache(
@@ -12291,15 +12304,21 @@ impl VaneApp {
         let top_is_open = self.top_bar_open;
 
         ctx.show_viewport_immediate(popup_id, popup_builder, |popup_ctx, _class| {
-            if still_moving {
+            if is_priming {
                 ctx.request_repaint();
                 popup_ctx.request_repaint();
+            } else if still_moving {
+                ctx.request_repaint_after(Duration::from_millis(8));
+                popup_ctx.request_repaint_after(Duration::from_millis(8));
             }
             let pop_ppp = popup_ctx.pixels_per_point().max(1.0);
             configure_borderless_seamless_popup(frame, "Vane Search", dark);
-            let live_origin = query_window_screen_rect(frame, "Vane Search")
-                .map(|(x, y, _, _)| (x, y))
-                .unwrap_or(cap_origin_px);
+            let live_client = query_window_screen_rect(frame, "Vane Search").unwrap_or((
+                cap_origin_px.0,
+                cap_origin_px.1,
+                (popup_w * pop_ppp).round() as i32,
+                (popup_h * pop_ppp).round() as i32,
+            ));
             let (hov_pos, primary_pressed, foc, esc, enter, down, up) = popup_ctx.input(|i| {
                 (
                     i.pointer.hover_pos(),
@@ -12337,14 +12356,17 @@ impl VaneApp {
                 .frame(egui::Frame::new().fill(egui::Color32::TRANSPARENT))
                 .show(popup_ctx, |ui| {
                     let sr = popup_ctx.screen_rect();
-                    let pill_rect = sr.shrink(pad);
+                    let pill_rect = egui::Rect::from_min_max(
+                        egui::pos2(sr.min.x + side_pad, sr.min.y + top_pad),
+                        egui::pos2(sr.max.x - side_pad, sr.max.y - bottom_pad),
+                    );
                     let base_capsule_r = egui::Rect::from_min_size(
                         pill_rect.min,
                         egui::vec2(pill_rect.width(), bar_h),
                     );
-                    let y_off = -(1.0 - anim_t) * 9.0;
-                    let sx = 0.95 + 0.05 * anim_t;
-                    let sy = 0.92 + 0.08 * anim_t;
+                    let y_off = -(1.0 - anim_t) * 14.0;
+                    let sx = 0.94 + 0.06 * anim_t;
+                    let sy = 0.90 + 0.10 * anim_t;
                     let anim_capsule_r = egui::Rect::from_center_size(
                         egui::pos2(base_capsule_r.center().x, base_capsule_r.center().y + y_off),
                         egui::vec2(base_capsule_r.width() * sx, base_capsule_r.height() * sy),
@@ -12385,8 +12407,7 @@ impl VaneApp {
                         self.top_bar_focused,
                         top_bd_ref,
                         noise_id,
-                        live_origin,
-                        pop_ppp,
+                        live_client,
                         style_now,
                         p,
                         c_alpha,
@@ -21176,7 +21197,7 @@ impl VaneApp {
         let row_h = 34.0_f32;
         let top_h = 42.0_f32;
         let gap_h = 6.0_f32;
-        let top_pad = 16.0_f32;
+        let top_pad = 22.0_f32;
         let side_pad = 10.0_f32;
         let bottom_pad = 12.0_f32;
         let cmd_answer = evaluate_command(q_trim, &self.fx_rates_usd);
@@ -21203,6 +21224,7 @@ impl VaneApp {
         }
         let anim_t = self.quick_search_anim.capsule_t();
         let c_alpha = self.quick_search_anim.capsule_alpha();
+        let is_priming = self.quick_search_anim.is_priming();
         let sh_t = self.quick_search_anim.sheet_t(true);
         let sh_h = self.quick_search_anim.sheet_height();
         let max_sheet_h = 64.0 + 8.0 + 6.0 * row_h + 6.0 + 2.0;
@@ -21223,9 +21245,9 @@ impl VaneApp {
             b.style != self.state.window_surface_style
                 || b.material != self.state.button_material_style
                 || b.dark != dark
-                || (b.origin_px.0 - cap_origin_px.0).abs() > 2
-                || (b.origin_px.1 - cap_origin_px.1).abs() > 2
-                || (b.size_px.0 - cap_w_px).abs() > 2
+                || (b.req_origin_px.0 - cap_origin_px.0).abs() > 2
+                || (b.req_origin_px.1 - cap_origin_px.1).abs() > 2
+                || (b.req_size_px.0 - cap_w_px).abs() > 2
         });
         if need_qs_cap {
             self.quick_search_backdrop = capture_popup_backdrop_cache(
@@ -21277,15 +21299,21 @@ impl VaneApp {
         let qs_is_open = self.quick_search_open;
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
-            if still_moving {
+            if is_priming {
                 ctx.request_repaint();
                 pop_ctx.request_repaint();
+            } else if still_moving {
+                ctx.request_repaint_after(Duration::from_millis(8));
+                pop_ctx.request_repaint_after(Duration::from_millis(8));
             }
             let pop_ppp = pop_ctx.pixels_per_point().max(1.0);
             configure_borderless_seamless_popup(frame, "Vane Quick Search", dark);
-            let live_origin = query_window_screen_rect(frame, "Vane Quick Search")
-                .map(|(x, y, _, _)| (x, y))
-                .unwrap_or(cap_origin_px);
+            let live_client = query_window_screen_rect(frame, "Vane Quick Search").unwrap_or((
+                cap_origin_px.0,
+                cap_origin_px.1,
+                (pop_w * pop_ppp).round() as i32,
+                (pop_h * pop_ppp).round() as i32,
+            ));
             let (hov_pos, primary_pressed, esc, enter, tab_key, down, up, mod_new_tab, shift_del, focused) = pop_ctx.input(|i| {
                 (
                     i.pointer.hover_pos(),
@@ -21352,8 +21380,8 @@ impl VaneApp {
                         card_rect.min,
                         egui::vec2(card_rect.width(), top_h),
                     );
-                    let y_off = -(1.0 - anim_t) * 12.0;
-                    let scale = 0.96 + 0.04 * anim_t;
+                    let y_off = -(1.0 - anim_t) * 18.0;
+                    let scale = 0.94 + 0.06 * anim_t;
                     let anim_pill_bar = egui::Rect::from_center_size(
                         egui::pos2(base_pill_bar.center().x, base_pill_bar.center().y + y_off),
                         egui::vec2(base_pill_bar.width() * scale, base_pill_bar.height() * scale),
@@ -21390,8 +21418,7 @@ impl VaneApp {
                         qs_is_open,
                         qs_bd_ref,
                         noise_id,
-                        live_origin,
-                        pop_ppp,
+                        live_client,
                         style_now,
                         p,
                         c_alpha,
@@ -25986,6 +26013,7 @@ fn main() -> eframe::Result<()> {
     let startup_args: Vec<String> = std::env::args().skip(1).collect();
     #[allow(unused_mut)]
     let mut options = eframe::NativeOptions {
+        vsync: false,
         viewport: egui::ViewportBuilder::default()
             .with_title("Vane")
             .with_icon(Arc::new(theme::build_vane_icon()))

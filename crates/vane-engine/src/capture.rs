@@ -109,11 +109,29 @@ pub fn query_window_screen_rect<W: HasWindowHandle>(
     {
         use std::collections::HashMap;
         use std::sync::{Mutex, OnceLock};
-        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, RECT};
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM, POINT, RECT};
+        use windows_sys::Win32::Graphics::Gdi::ClientToScreen;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, FindWindowW, GetWindowRect, GetWindowTextW, GetWindowThreadProcessId,
+            EnumWindows, FindWindowW, GetClientRect, GetWindowTextW, GetWindowThreadProcessId,
             IsWindow,
         };
+
+        unsafe fn client_screen_rect(hwnd: HWND) -> Option<(i32, i32, i32, i32)> {
+            let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
+            if GetClientRect(hwnd, &mut rc) == 0 {
+                return None;
+            }
+            let mut pt = POINT { x: 0, y: 0 };
+            if ClientToScreen(hwnd, &mut pt) == 0 {
+                return None;
+            }
+            Some((
+                pt.x,
+                pt.y,
+                (rc.right - rc.left).max(1),
+                (rc.bottom - rc.top).max(1),
+            ))
+        }
 
         static RECT_HWND_CACHE: OnceLock<Mutex<HashMap<String, isize>>> = OnceLock::new();
         let cache = RECT_HWND_CACHE.get_or_init(|| Mutex::new(HashMap::new()));
@@ -121,16 +139,7 @@ pub fn query_window_screen_rect<W: HasWindowHandle>(
             if let Some(&hwnd_raw) = guard.get(title) {
                 let cand = hwnd_raw as HWND;
                 if !cand.is_null() && unsafe { IsWindow(cand) } != 0 {
-                    let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-                    if unsafe { GetWindowRect(cand, &mut rc) } != 0 {
-                        return Some((
-                            rc.left,
-                            rc.top,
-                            (rc.right - rc.left).max(1),
-                            (rc.bottom - rc.top).max(1),
-                        ));
-                    }
-                    return None;
+                    return unsafe { client_screen_rect(cand) };
                 }
                 guard.remove(title);
             }
@@ -198,11 +207,7 @@ pub fn query_window_screen_rect<W: HasWindowHandle>(
         if let Ok(mut guard) = cache.lock() {
             guard.insert(title.to_string(), hwnd as isize);
         }
-        let mut rc = RECT { left: 0, top: 0, right: 0, bottom: 0 };
-        if unsafe { GetWindowRect(hwnd, &mut rc) } == 0 {
-            return None;
-        }
-        Some((rc.left, rc.top, (rc.right - rc.left).max(1), (rc.bottom - rc.top).max(1)))
+        unsafe { client_screen_rect(hwnd) }
     }
     #[cfg(not(windows))]
     {

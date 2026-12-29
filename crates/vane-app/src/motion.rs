@@ -29,22 +29,22 @@ pub enum VMotionPreset {
     Sweet,
     /// Silky damped inertia for meters, visualizers, and progress bars.
     Silky,
-    /// Critically damped (~190–210 ms) silky entrance for floating search capsules.
+    /// Critically damped (~235 ms) silky entrance for floating search capsules.
     Glide,
-    /// Crisp critically damped (~135–150 ms) exit for floating search capsules.
+    /// Crisp critically damped (~165 ms) exit for floating search capsules.
     Dismiss,
 }
 
 impl VMotionPreset {
     pub fn params(self) -> (f32, f32) {
-        // Tightly critically damped springs (zero bounce, crisp settle).
+        // Tightly critically damped springs (zero bounce, silky settle).
         match self {
             VMotionPreset::Snappy => (1600.0, 80.0),
             VMotionPreset::Fluid => (1225.0, 70.0),
             VMotionPreset::Sweet => (1024.0, 64.0),
             VMotionPreset::Silky => (784.0, 56.0),
-            VMotionPreset::Glide => (625.0, 50.0),
-            VMotionPreset::Dismiss => (900.0, 60.0),
+            VMotionPreset::Glide => (360.0, 38.0),
+            VMotionPreset::Dismiss => (625.0, 50.0),
         }
     }
 }
@@ -105,7 +105,7 @@ pub fn spring_float(ctx: &egui::Context, id: egui::Id, target: f32, preset: VMot
         (s.pos, active)
     });
     if moving {
-        ctx.request_repaint();
+        ctx.request_repaint_after(std::time::Duration::from_millis(8));
     }
     val
 }
@@ -260,6 +260,10 @@ impl PopupRevealMotion {
         self.mounted
     }
 
+    pub fn is_priming(&self) -> bool {
+        self.mounted && self.present_frames <= 1
+    }
+
     pub fn step_open(
         &mut self,
         open: bool,
@@ -365,7 +369,7 @@ impl PopupRevealMotion {
     }
 
     pub fn capsule_alpha(&self) -> f32 {
-        (self.capsule_t() * 1.35).clamp(0.0, 1.0)
+        ease_out_cubic(self.capsule_t())
     }
 
     pub fn sheet_t(&self, stagger: bool) -> f32 {
@@ -453,9 +457,9 @@ mod tests {
         // Frame 1 starts moving smoothly with clamped small dt
         assert!(m.step_open(true, true, 160.0, t0 + std::time::Duration::from_millis(96)));
         assert!(m.capsule_t() > 0.0 && m.capsule_t() < 0.25);
-        // Settle over ~40 frames
+        // Settle over ~60 frames for silky Glide spring
         let mut t = t0 + std::time::Duration::from_millis(96);
-        for _ in 0..45 {
+        for _ in 0..60 {
             t += std::time::Duration::from_millis(16);
             m.step_open(true, true, 160.0, t);
         }

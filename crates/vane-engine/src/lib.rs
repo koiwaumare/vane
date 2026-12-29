@@ -730,7 +730,10 @@ pub fn configure_borderless_seamless_popup<W: HasWindowHandle>(
         };
         use windows_sys::Win32::Graphics::Gdi::SetWindowRgn;
         use windows_sys::Win32::UI::WindowsAndMessaging::{
-            EnumWindows, FindWindowW, GetWindowTextW, GetWindowThreadProcessId, IsWindow,
+            EnumWindows, FindWindowW, GetWindowLongPtrW, GetWindowTextW, GetWindowThreadProcessId,
+            IsWindow, SetWindowLongPtrW, SetWindowPos, GWL_STYLE, SWP_FRAMECHANGED,
+            SWP_NOACTIVATE, SWP_NOMOVE, SWP_NOSIZE, SWP_NOZORDER, WS_BORDER, WS_CAPTION,
+            WS_DLGFRAME, WS_POPUP, WS_SYSMENU, WS_THICKFRAME, WS_VISIBLE,
         };
 
         #[repr(C)]
@@ -842,6 +845,29 @@ pub fn configure_borderless_seamless_popup<W: HasWindowHandle>(
                 &no_anim as *const i32 as *const c_void,
                 size_of::<i32>() as u32,
             );
+            let ncrp_disabled: i32 = 1; // DWMNCRP_DISABLED
+            let _ = DwmSetWindowAttribute(
+                hwnd,
+                2 /* DWMWA_NCRENDERING_POLICY */,
+                &ncrp_disabled as *const i32 as *const c_void,
+                size_of::<i32>() as u32,
+            );
+            let style = GetWindowLongPtrW(hwnd, GWL_STYLE);
+            let clean_style = (style
+                & !((WS_CAPTION | WS_THICKFRAME | WS_BORDER | WS_DLGFRAME | WS_SYSMENU) as isize))
+                | ((WS_POPUP | WS_VISIBLE) as isize);
+            if clean_style != style {
+                SetWindowLongPtrW(hwnd, GWL_STYLE, clean_style);
+                let _ = SetWindowPos(
+                    hwnd,
+                    core::ptr::null_mut(),
+                    0,
+                    0,
+                    0,
+                    0,
+                    SWP_NOMOVE | SWP_NOSIZE | SWP_NOZORDER | SWP_NOACTIVATE | SWP_FRAMECHANGED,
+                );
+            }
             // Explicitly clear any 1-bit GDI pixel clipping region so GPU AA curves render smoothly.
             let _ = SetWindowRgn(hwnd, core::ptr::null_mut(), 1);
         }
