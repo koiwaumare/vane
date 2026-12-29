@@ -146,6 +146,28 @@ pub fn decode_image_rgba(url: &str, bytes: &[u8], max_dim: u32) -> Option<VDecod
     })
 }
 
+/// Decodes a local OS desktop wallpaper (PNG, JPEG, BMP, WebP, GIF up to 32 MB) for external-layer Liquid Glass.
+pub fn decode_desktop_wallpaper_rgba(bytes: &[u8], max_dim: u32) -> Option<VDecodedImage> {
+    const MAX_WALLPAPER_BYTES: usize = 32 * 1024 * 1024;
+    if bytes.is_empty() || bytes.len() > MAX_WALLPAPER_BYTES {
+        return None;
+    }
+    let is_jpeg = bytes.len() >= 2 && bytes[0] == 0xFF && bytes[1] == 0xD8;
+    let img = if is_jpeg {
+        decode_jpeg_bytes(bytes)?
+    } else {
+        image::load_from_memory(bytes).ok()?.into_rgba8()
+    };
+    let fitted = downscale_rgba(img, max_dim.max(64));
+    let (width, height) = fitted.dimensions();
+    Some(VDecodedImage {
+        url: "desktop://wallpaper".to_string(),
+        width,
+        height,
+        rgba: fitted.into_raw(),
+    })
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;

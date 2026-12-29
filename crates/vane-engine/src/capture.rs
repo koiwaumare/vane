@@ -1106,6 +1106,119 @@ pub fn build_capture_thumbnail_data_uri(path: &std::path::Path, max_w: u32) -> O
     Some(uri)
 }
 
+/// Reads the active Windows desktop wallpaper image bytes (outside the browser window).
+/// Falls back to `%APPDATA%\Microsoft\Windows\Themes\TranscodedWallpaper` when Spotlight/Slideshow
+/// leaves `SPI_GETDESKWALLPAPER` empty or pointing to an unreadable cache path.
+pub fn read_windows_desktop_wallpaper_bytes() -> Option<(String, Vec<u8>)> {
+    #[cfg(windows)]
+    {
+        use std::ffi::OsString;
+        use std::os::windows::ffi::OsStringExt;
+        use std::path::PathBuf;
+        use std::time::UNIX_EPOCH;
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            SystemParametersInfoW, SPI_GETDESKWALLPAPER,
+        };
+
+        let mut candidates: Vec<PathBuf> = Vec::with_capacity(2);
+        let mut buf = [0u16; 520];
+        let ok = unsafe {
+            SystemParametersInfoW(
+                SPI_GETDESKWALLPAPER,
+                buf.len() as u32,
+                buf.as_mut_ptr() as *mut core::ffi::c_void,
+                0,
+            )
+        };
+        if ok != 0 {
+            let end = buf.iter().position(|&c| c == 0).unwrap_or(buf.len());
+            if end > 0 {
+                candidates.push(PathBuf::from(OsString::from_wide(&buf[..end])));
+            }
+        }
+        if let Some(appdata) = std::env::var_os("APPDATA") {
+            candidates.push(
+                PathBuf::from(appdata)
+                    .join("Microsoft")
+                    .join("Windows")
+                    .join("Themes")
+                    .join("TranscodedWallpaper"),
+            );
+        }
+
+        const MAX_WALLPAPER_BYTES: u64 = 32 * 1024 * 1024;
+        for path in candidates {
+            let Ok(meta) = std::fs::metadata(&path) else {
+                continue;
+            };
+            if !meta.is_file() || meta.len() == 0 || meta.len() > MAX_WALLPAPER_BYTES {
+                continue;
+            }
+            let Ok(bytes) = std::fs::read(&path) else {
+                continue;
+            };
+            let mtime = meta
+                .modified()
+                .ok()
+                .and_then(|t| t.duration_since(UNIX_EPOCH).ok())
+                .map(|d| d.as_secs())
+                .unwrap_or(0);
+            let key = format!("{}|{}|{mtime}", path.to_string_lossy(), meta.len());
+            return Some((key, bytes));
+        }
+        None
+    }
+    #[cfg(not(windows))]
+    {
+        None
+    }
+}
+
+/// Returns the virtual desktop bounding rectangle `(origin_x, origin_y, width, height)` in physical pixels.
+pub fn desktop_primary_screen_bounds() -> (f32, f32, f32, f32) {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            GetSystemMetrics, SM_CXSCREEN, SM_CXVIRTUALSCREEN, SM_CYSCREEN, SM_CYVIRTUALSCREEN,
+            SM_XVIRTUALSCREEN, SM_YVIRTUALSCREEN,
+        };
+        unsafe {
+            let vx = GetSystemMetrics(SM_XVIRTUALSCREEN);
+            let vy = GetSystemMetrics(SM_YVIRTUALSCREEN);
+            let vw = GetSystemMetrics(SM_CXVIRTUALSCREEN);
+            let vh = GetSystemMetrics(SM_CYVIRTUALSCREEN);
+            if vw > 0 && vh > 0 {
+                return (vx as f32, vy as f32, vw as f32, vh as f32);
+            }
+            let pw = GetSystemMetrics(SM_CXSCREEN).max(1920);
+            let ph = GetSystemMetrics(SM_CYSCREEN).max(1080);
+            (0.0, 0.0, pw as f32, ph as f32)
+        }
+    }
+    #[cfg(not(windows))]
+    {
+        (0.0, 0.0, 1920.0, 1080.0)
+    }
+}
+
+/// Reads the OS solid desktop background RGB color for fallback when no wallpaper image exists.
+pub fn desktop_fallback_rgb() -> [u8; 3] {
+    #[cfg(windows)]
+    {
+        use windows_sys::Win32::Graphics::Gdi::{GetSysColor, COLOR_DESKTOP};
+        let colorref = unsafe { GetSysColor(COLOR_DESKTOP) };
+        [
+            (colorref & 0xFF) as u8,
+            ((colorref >> 8) & 0xFF) as u8,
+            ((colorref >> 16) & 0xFF) as u8,
+        ]
+    }
+    #[cfg(not(windows))]
+    {
+        [0x1E, 0x3A, 0x5F]
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1158,5 +1271,11 @@ mod tests {
         assert_eq!(&bytes[bytes.len() - 2..], &[0xFF, 0xD9]);
         assert_eq!(read_image_dims_from_bytes(&bytes), (w, h));
         let _ = std::fs::remove_dir_all(&tmp);
+    }
+
+    #[test]
+    fn desktop_screen_bounds_are_positive() {
+        let (_x, _y, w, h) = desktop_primary_screen_bounds();
+        assert!(w > 0.0 && h > 0.0, "expected positive desktop bounds, got {w}x{h}");
     }
 }

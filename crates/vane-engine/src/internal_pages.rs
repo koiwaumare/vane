@@ -3582,6 +3582,27 @@ html[data-theme="light"][data-material="liquid_glass"] .fav-squircle {{
   backdrop-filter: blur(26px) saturate(190%) brightness(1.04) !important;
   box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 4px 12px -2px rgba(0, 0, 0, 0.10), 0 18px 36px -10px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.90) !important;
 }}
+/* Crisp contrast on white / no-wallpaper internal pages so Light Liquid Glass never blends into white */
+html[data-theme="light"][data-material="liquid_glass"] .newtab-wrap:not(.has-wp) .privacy-card,
+html[data-theme="light"][data-material="liquid_glass"] .newtab-wrap:not(.has-wp) .mg-brief-card,
+html[data-theme="light"][data-material="liquid_glass"] .newtab-wrap:not(.has-wp) .recent-list,
+html[data-theme="light"][data-material="liquid_glass"] .newtab-wrap:not(.has-wp) .fav-squircle,
+html[data-theme="light"][data-material="liquid_glass"] body:not(:has(.has-wp)) .group,
+html[data-theme="light"][data-material="liquid_glass"] body:not(:has(.has-wp)) .cap-card {{
+  background-color: rgba(241, 245, 252, 0.90) !important;
+  color: #0F172A !important;
+  border: 1px solid rgba(15, 23, 42, 0.12) !important;
+  box-shadow: 0 1px 3px rgba(15, 23, 42, 0.06), inset 0 1px 0 rgba(255, 255, 255, 0.92) !important;
+}}
+html[data-theme="light"][data-material="liquid_glass"] .newtab-wrap:not(.has-wp) .nt-glance-chip,
+html[data-theme="light"][data-material="liquid_glass"] .newtab-wrap:not(.has-wp) .customize-btn,
+html[data-theme="light"][data-material="liquid_glass"] body:not(:has(.has-wp)) .btn-ghost,
+html[data-theme="light"][data-material="liquid_glass"] body:not(:has(.has-wp)) .chip,
+html[data-theme="light"][data-material="liquid_glass"] body:not(:has(.has-wp)) .seg-btn {{
+  background-color: rgba(238, 243, 250, 0.92) !important;
+  color: #0F172A !important;
+  border: 1px solid rgba(15, 23, 42, 0.14) !important;
+}}
 html[data-theme="dark"][data-material="liquid_glass"] .group,
 html[data-theme="dark"][data-material="liquid_glass"] .privacy-card,
 html[data-theme="dark"][data-material="liquid_glass"] .cap-card,

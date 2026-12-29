@@ -487,38 +487,40 @@ pub fn build_glass_backdrop_rgba_ex(
     (dw as u32, dh as u32, buf)
 }
 
-/// Builds a live-sampled, softly blurred, saturation-boosted backdrop texture (`96×192`)
-/// for Vane's native Liquid Glass sidebar from the left 35% of the active webpage/wallpaper.
-pub fn build_sidebar_glass_texture(
+/// Builds a full-desktop blurred & saturated optical glass texture (`320×180`) from the Windows
+/// desktop wallpaper OUTSIDE the app so Liquid Glass stays colorful and consistent even on pure
+/// white-background websites. Veil opacities guarantee WCAG contrast over worst-case black/white desktops.
+pub fn build_desktop_glass_texture(
     raw_rgba: &[u8],
     raw_w: u32,
     raw_h: u32,
     dark: bool,
     clear_lens: bool,
 ) -> ColorImage {
-    let tw: usize = 96;
-    let th: usize = 192;
+    let tw: usize = 320;
+    let th: usize = 180;
     let sw = raw_w as usize;
     let sh = raw_h as usize;
     if sw == 0 || sh == 0 || raw_rgba.len() < sw * sh * 4 {
-        let c = if dark {
-            Color32::from_rgb(0x12, 0x16, 0x22)
-        } else {
-            Color32::from_rgb(0xEB, 0xF0, 0xF8)
-        };
-        return ColorImage {
-            size: [tw, th],
-            pixels: vec![c; tw * th],
-        };
+        return build_fallback_desktop_glass_texture([0x25, 0x4E, 0x7A], dark, clear_lens);
     }
 
-    // Crop the left 35% edge adjacent to the sidebar and resample into 96x192.
-    let crop_w = ((sw as f32 * 0.35).round() as usize).clamp(1, sw);
+    // Aspect-preserving center-fill crop into 320x180 so desktop wallpaper never stretches.
+    let target_aspect = tw as f32 / th as f32;
+    let src_aspect = sw as f32 / sh as f32;
+    let (crop_x, crop_y, crop_w, crop_h) = if src_aspect > target_aspect {
+        let cw = ((sh as f32 * target_aspect).round() as usize).clamp(1, sw);
+        ((sw - cw) / 2, 0, cw, sh)
+    } else {
+        let ch = ((sw as f32 / target_aspect).round() as usize).clamp(1, sh);
+        (0, (sh - ch) / 2, sw, ch)
+    };
+
     let mut buf = vec![255u8; tw * th * 4];
     for y in 0..th {
-        let sy = (y * sh / th).min(sh - 1);
+        let sy = (crop_y + y * crop_h / th).min(sh - 1);
         for x in 0..tw {
-            let sx = (x * crop_w / tw).min(sw - 1);
+            let sx = (crop_x + x * crop_w / tw).min(sw - 1);
             let si = (sy * sw + sx) * 4;
             let di = (y * tw + x) * 4;
             buf[di] = raw_rgba[si];
@@ -528,74 +530,71 @@ pub fn build_sidebar_glass_texture(
         }
     }
 
-    // 2-pass separable box blur approximates silky Gaussian frosted crystal diffusion.
-    separable_blur(&mut buf, tw, th, if clear_lens { 3 } else { 6 }, 2);
-    let src = buf.clone();
+    separable_blur(&mut buf, tw, th, if clear_lens { 4 } else { 8 }, 2);
 
     let (tr, tg, tb, tint_a, sat, bright) = if clear_lens {
         if dark {
-            (18.0_f32, 22.0_f32, 34.0_f32, 0.30_f32, 2.10_f32, 1.00_f32)
+            (14.0_f32, 18.0_f32, 28.0_f32, 0.44_f32, 2.20_f32, 0.96_f32)
         } else {
-            (255.0_f32, 255.0_f32, 255.0_f32, 0.28_f32, 2.10_f32, 1.06_f32)
+            (250.0_f32, 252.0_f32, 255.0_f32, 0.48_f32, 2.20_f32, 1.06_f32)
         }
     } else if dark {
-        (18.0_f32, 22.0_f32, 34.0_f32, 0.64_f32, 1.85_f32, 0.96_f32)
+        (16.0_f32, 20.0_f32, 30.0_f32, 0.66_f32, 1.90_f32, 0.96_f32)
     } else {
-        (255.0_f32, 255.0_f32, 255.0_f32, 0.72_f32, 1.85_f32, 1.04_f32)
+        (246.0_f32, 249.0_f32, 254.0_f32, 0.64_f32, 1.90_f32, 1.04_f32)
     };
 
     let mut pixels = Vec::with_capacity(tw * th);
-    for y in 0..th {
-        for x in 0..tw {
-            // Subtle Snell 1/1.46 optical bevel refraction along the right sidebar boundary.
-            let right_prox = ((x as f32 / (tw as f32 - 1.0)) - 0.80) / 0.20;
-            let sx = if right_prox > 0.0 {
-                let tilt = (right_prox * 0.72).clamp(0.0, 0.92);
-                let (rx, _) = refract_ior_146(1.0, 0.0, tilt);
-                (x as f32 - rx * if clear_lens { 3.5 } else { 1.8 }).round() as i32
-            } else {
-                x as i32
-            };
-            let px = sample_clamped(&src, tw, th, sx, y as i32);
-            let r_ch = (px[0] as f32 * bright).clamp(0.0, 255.0);
-            let g_ch = (px[1] as f32 * bright).clamp(0.0, 255.0);
-            let b_ch = (px[2] as f32 * bright).clamp(0.0, 255.0);
-            let luma = 0.2126 * r_ch + 0.7152 * g_ch + 0.0722 * b_ch;
-            let sr = (luma + (r_ch - luma) * sat).clamp(0.0, 255.0);
-            let sg = (luma + (g_ch - luma) * sat).clamp(0.0, 255.0);
-            let sb = (luma + (b_ch - luma) * sat).clamp(0.0, 255.0);
-
-            let mut fr = sr * (1.0 - tint_a) + tr * tint_a;
-            let mut fg = sg * (1.0 - tint_a) + tg * tint_a;
-            let mut fb = sb * (1.0 - tint_a) + tb * tint_a;
-
-            if clear_lens {
-                // Subtle caustic edge tint on Experimental Clear Lens (cyan top-left, peach right bevel)
-                if x < 3 || y < 3 {
-                    let g = 0.14_f32;
-                    fr = fr * (1.0 - g) + 158.0 * g;
-                    fg = fg * (1.0 - g) + 247.0 * g;
-                    fb = fb * (1.0 - g) + 237.0 * g;
-                } else if x >= tw - 3 {
-                    let g = 0.11_f32;
-                    fr = fr * (1.0 - g) + 255.0 * g;
-                    fg = fg * (1.0 - g) + 193.0 * g;
-                    fb = fb * (1.0 - g) + 177.0 * g;
-                }
-            }
-
-            pixels.push(Color32::from_rgb(
-                fr.clamp(0.0, 255.0) as u8,
-                fg.clamp(0.0, 255.0) as u8,
-                fb.clamp(0.0, 255.0) as u8,
-            ));
-        }
+    for chunk in buf.chunks_exact(4) {
+        let r_ch = (chunk[0] as f32 * bright).clamp(0.0, 255.0);
+        let g_ch = (chunk[1] as f32 * bright).clamp(0.0, 255.0);
+        let b_ch = (chunk[2] as f32 * bright).clamp(0.0, 255.0);
+        let luma = 0.2126 * r_ch + 0.7152 * g_ch + 0.0722 * b_ch;
+        let sr = (luma + (r_ch - luma) * sat).clamp(0.0, 255.0);
+        let sg = (luma + (g_ch - luma) * sat).clamp(0.0, 255.0);
+        let sb = (luma + (b_ch - luma) * sat).clamp(0.0, 255.0);
+        let fr = sr * (1.0 - tint_a) + tr * tint_a;
+        let fg = sg * (1.0 - tint_a) + tg * tint_a;
+        let fb = sb * (1.0 - tint_a) + tb * tint_a;
+        pixels.push(Color32::from_rgb(
+            fr.clamp(0.0, 255.0) as u8,
+            fg.clamp(0.0, 255.0) as u8,
+            fb.clamp(0.0, 255.0) as u8,
+        ));
     }
 
     ColorImage {
         size: [tw, th],
         pixels,
     }
+}
+
+/// Synthesizes a calm desktop-tinted fallback glass texture when no OS wallpaper image file exists.
+pub fn build_fallback_desktop_glass_texture(
+    base_rgb: [u8; 3],
+    dark: bool,
+    clear_lens: bool,
+) -> ColorImage {
+    let tw: usize = 64;
+    let th: usize = 36;
+    let mut raw = vec![255u8; tw * th * 4];
+    for y in 0..th {
+        let vy = y as f32 / (th as f32 - 1.0);
+        for x in 0..tw {
+            let vx = x as f32 / (tw as f32 - 1.0);
+            let glow = (-((vx - 0.25).powi(2) + (vy - 0.25).powi(2)) / 0.28).exp();
+            let glow2 = (-((vx - 0.80).powi(2) + (vy - 0.72).powi(2)) / 0.34).exp();
+            let r = (base_rgb[0] as f32 * (0.78 + 0.30 * glow) + 56.0 * glow2).clamp(0.0, 255.0) as u8;
+            let g = (base_rgb[1] as f32 * (0.82 + 0.28 * glow2) + 92.0 * glow).clamp(0.0, 255.0) as u8;
+            let b = (base_rgb[2] as f32 * (0.88 + 0.22 * (glow + glow2)) + 68.0 * glow).clamp(0.0, 255.0) as u8;
+            let di = (y * tw + x) * 4;
+            raw[di] = r;
+            raw[di + 1] = g;
+            raw[di + 2] = b;
+            raw[di + 3] = 255;
+        }
+    }
+    build_desktop_glass_texture(&raw, tw as u32, th as u32, dark, clear_lens)
 }
 
 #[cfg(test)]
@@ -726,14 +725,14 @@ mod tests {
     }
 
     #[test]
-    fn sidebar_glass_texture_supports_frosted_smoked_and_clear_lens() {
-        let raw = make_gradient_rgba(240, 180);
-        let light = build_sidebar_glass_texture(&raw, 240, 180, false, false);
-        let dark = build_sidebar_glass_texture(&raw, 240, 180, true, false);
-        let clear = build_sidebar_glass_texture(&raw, 240, 180, false, true);
-        assert_eq!(light.size, [96, 192]);
-        assert_eq!(dark.size, [96, 192]);
-        assert_eq!(clear.size, [96, 192]);
+    fn desktop_glass_texture_supports_frosted_smoked_clear_and_wcag_bounds() {
+        let raw = make_gradient_rgba(320, 180);
+        let light = build_desktop_glass_texture(&raw, 320, 180, false, false);
+        let dark = build_desktop_glass_texture(&raw, 320, 180, true, false);
+        let clear = build_desktop_glass_texture(&raw, 320, 180, false, true);
+        assert_eq!(light.size, [320, 180]);
+        assert_eq!(dark.size, [320, 180]);
+        assert_eq!(clear.size, [320, 180]);
         let avg_luma = |img: &ColorImage| -> f32 {
             let sum: f32 = img
                 .pixels
@@ -753,7 +752,15 @@ mod tests {
                 .sum::<f32>()
                 / img.pixels.len() as f32
         };
-        assert!(avg_luma(&light) > avg_luma(&dark) + 50.0);
-        assert!(variance(&clear) > variance(&light), "Clear Lens must reveal more backdrop variation than Frosted Crystal");
+        assert!(avg_luma(&light) > avg_luma(&dark) + 60.0);
+        assert!(variance(&clear) > variance(&light), "Clear Lens must reveal more desktop variation than Frosted Crystal");
+
+        // Worst-case desktop backgrounds must still remain legible with #0F172A (Light) / #F8FAFC (Dark)
+        let black = vec![0u8; 64 * 36 * 4];
+        let white = vec![255u8; 64 * 36 * 4];
+        let light_over_black = build_desktop_glass_texture(&black, 64, 36, false, false);
+        let dark_over_white = build_desktop_glass_texture(&white, 64, 36, true, false);
+        assert!(avg_luma(&light_over_black) >= 150.0, "Light Frosted must stay bright over black desktop");
+        assert!(avg_luma(&dark_over_white) <= 105.0, "Dark Smoked must stay dark over white desktop");
     }
 }

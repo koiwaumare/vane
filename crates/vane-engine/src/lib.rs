@@ -66,7 +66,8 @@ pub use cef_osr::{
 pub use capture::{
     capture_screen_rect_physical, capture_window_rect, copy_image_file_to_clipboard,
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
-    fetch_url_bytes_winhttp, query_window_screen_rect, read_image_dims_from_bytes,
+    desktop_fallback_rgb, desktop_primary_screen_bounds, fetch_url_bytes_winhttp,
+    query_window_screen_rect, read_image_dims_from_bytes, read_windows_desktop_wallpaper_bytes,
     read_windows_clipboard_text, save_rgba_as_jpeg, save_rgba_as_pdf, save_rgba_as_png,
     vane_captures_dir, CapturedFrame,
 };

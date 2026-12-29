@@ -47,8 +47,10 @@ use vane_engine::{
     configure_child_popup_frame,
     configure_fullscreen_window_frame, configure_native_window_frame,
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
-    decode_icon_png_rgba, fetch_url_bytes_winhttp,
-    read_windows_clipboard_text, save_rgba_as_jpeg, save_rgba_as_pdf, save_rgba_as_png,
+    decode_icon_png_rgba, desktop_fallback_rgb, desktop_primary_screen_bounds,
+    fetch_url_bytes_winhttp,
+    read_windows_clipboard_text, read_windows_desktop_wallpaper_bytes,
+    save_rgba_as_jpeg, save_rgba_as_pdf, save_rgba_as_png,
     vane_captures_dir, SitePolicyConfig,
     copy_image_file_to_clipboard,
     default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
@@ -492,9 +494,10 @@ struct VaneApp {
     surface_style_applied: Option<(WindowSurfaceStyle, bool)>,
     ram_stats_rx: Option<std::sync::mpsc::Receiver<vane_engine::RuntimeProcessStats>>,
     acrylic_noise_tex: Option<egui::TextureHandle>,
-    sidebar_backdrop_tex: Option<egui::TextureHandle>,
-    sidebar_backdrop_captured_at: Option<Instant>,
-    sidebar_backdrop_key: Option<(u64, bool, bool, String)>,
+    desktop_wp_decoded: Option<(String, u32, u32, Vec<u8>)>,
+    desktop_glass_tex: Option<egui::TextureHandle>,
+    desktop_glass_tex_key: Option<(String, bool, bool)>,
+    desktop_wp_checked_at: Option<Instant>,
     settings_ext_search: String,
     tab_last_used: HashMap<u64, Instant>,
     ext_progress_state: String,
@@ -1149,9 +1152,10 @@ impl VaneApp {
             surface_style_applied: None,
             ram_stats_rx: None,
             acrylic_noise_tex: None,
-            sidebar_backdrop_tex: None,
-            sidebar_backdrop_captured_at: None,
-            sidebar_backdrop_key: None,
+            desktop_wp_decoded: None,
+            desktop_glass_tex: None,
+            desktop_glass_tex_key: None,
+            desktop_wp_checked_at: None,
             settings_ext_search: String::new(),
             tab_last_used: HashMap::new(),
             ext_progress_state: String::new(),
@@ -1370,6 +1374,80 @@ impl VaneApp {
             }
             Err(e) => self.set_notice(e, true),
         }
+    }
+
+    fn ensure_desktop_glass_texture(&mut self, ctx: &egui::Context) {
+        let should_poll = self
+            .desktop_wp_checked_at
+            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30));
+        if should_poll {
+            self.desktop_wp_checked_at = Some(Instant::now());
+            if let Some((key, bytes)) = read_windows_desktop_wallpaper_bytes() {
+                let changed = self
+                    .desktop_wp_decoded
+                    .as_ref()
+                    .is_none_or(|(k, _, _, _)| k != &key);
+                if changed {
+                    if let Some(decoded) = vane_sdk::media::decode_desktop_wallpaper_rgba(&bytes, 640) {
+                        self.desktop_wp_decoded = Some((key, decoded.width, decoded.height, decoded.rgba));
+                    }
+                }
+            }
+        }
+        let wp_key = self
+            .desktop_wp_decoded
+            .as_ref()
+            .map(|(k, _, _, _)| k.clone())
+            .unwrap_or_else(|| "solid:fallback".to_string());
+        let dark = self.dark_mode();
+        let clear = self.state.liquid_glass_clear_lens;
+        let tex_key = (wp_key, dark, clear);
+        if self.desktop_glass_tex_key.as_ref() != Some(&tex_key) || self.desktop_glass_tex.is_none() {
+            let img = if let Some((_, w, h, ref rgba)) = self.desktop_wp_decoded {
+                glass_fx::build_desktop_glass_texture(rgba, w, h, dark, clear)
+            } else {
+                glass_fx::build_fallback_desktop_glass_texture(desktop_fallback_rgb(), dark, clear)
+            };
+            self.desktop_glass_tex = Some(ctx.load_texture(
+                "vane_desktop_glass",
+                img,
+                egui::TextureOptions::LINEAR,
+            ));
+            self.desktop_glass_tex_key = Some(tex_key);
+        }
+    }
+
+    fn paint_desktop_glass_rect(
+        painter: &egui::Painter,
+        tex_id: egui::TextureId,
+        rect: egui::Rect,
+        win_origin_logical: egui::Pos2,
+        ppp: f32,
+        dark: bool,
+        clear_lens: bool,
+    ) {
+        let (sx, sy, sw, sh) = desktop_primary_screen_bounds();
+        let sw = sw.max(1.0);
+        let sh = sh.max(1.0);
+        let u0 = (((win_origin_logical.x + rect.min.x) * ppp - sx) / sw).clamp(0.0, 0.99);
+        let v0 = (((win_origin_logical.y + rect.min.y) * ppp - sy) / sh).clamp(0.0, 0.99);
+        let u1 = (((win_origin_logical.x + rect.max.x) * ppp - sx) / sw).clamp(u0 + 0.01, 1.0);
+        let v1 = (((win_origin_logical.y + rect.max.y) * ppp - sy) / sh).clamp(v0 + 0.01, 1.0);
+        painter.image(
+            tex_id,
+            rect,
+            egui::Rect::from_min_max(egui::pos2(u0, v0), egui::pos2(u1, v1)),
+            egui::Color32::WHITE,
+        );
+        let top_lip_a = if dark {
+            if clear_lens { 96u8 } else { 56u8 }
+        } else {
+            235u8
+        };
+        painter.line_segment(
+            [rect.left_top() + egui::vec2(0.0, 0.5), rect.right_top() + egui::vec2(0.0, 0.5)],
+            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, top_lip_a)),
+        );
     }
 
     fn set_settings_feedback(&mut self, msg: impl Into<String>) {
@@ -7111,89 +7189,43 @@ impl eframe::App for VaneApp {
         bg_painter.rect_filled(screen, 0.0, p.frame_bg);
         theme::paint_window_ambient_backdrop(&bg_painter, screen, p, self.state.window_surface_style);
         if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-            let focused_private = self
-                .tab_index(focused_id)
-                .is_some_and(|i| self.state.tabs[i].is_private);
-            if focused_private {
-                self.sidebar_backdrop_tex = None;
-                self.sidebar_backdrop_key = None;
-            } else if !self.resizing_sidebar
-                && !self.resizing_split
-                && self.dragging_tab.is_none()
-                && self.last_pane_rect.width >= 200
-                && self.last_pane_rect.height >= 120
-            {
-                let cur_sb_key = (
-                    focused_id,
-                    self.dark_mode(),
-                    self.state.liquid_glass_clear_lens,
-                    format!("{}|{}", current_url, self.state.newtab_wallpaper),
-                );
-                let stale = self.sidebar_backdrop_key.as_ref() != Some(&cur_sb_key)
-                    || self
-                        .sidebar_backdrop_captured_at
-                        .is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
-                if stale {
-                    if let Ok(cap) = capture_window_rect(frame, self.last_pane_rect) {
-                        let non_black = cap
-                            .rgba
-                            .chunks_exact(4)
-                            .step_by(37)
-                            .take(64)
-                            .any(|px| px[0] > 4 || px[1] > 4 || px[2] > 4);
-                        if non_black {
-                            let img = glass_fx::build_sidebar_glass_texture(
-                                &cap.rgba,
-                                cap.width,
-                                cap.height,
-                                self.dark_mode(),
-                                self.state.liquid_glass_clear_lens,
-                            );
-                            self.sidebar_backdrop_tex = Some(ctx.load_texture(
-                                "vane_sidebar_glass",
-                                img,
-                                egui::TextureOptions::LINEAR,
-                            ));
-                            self.sidebar_backdrop_captured_at = Some(Instant::now());
-                            self.sidebar_backdrop_key = Some(cur_sb_key);
-                        }
-                    }
-                }
-            }
-            if let Some(ref sb_tex) = self.sidebar_backdrop_tex {
+            self.ensure_desktop_glass_texture(ctx);
+            if let Some(ref dg_tex) = self.desktop_glass_tex {
+                let win_origin = ctx
+                    .input(|i| i.viewport().inner_rect)
+                    .map(|r| r.min)
+                    .unwrap_or(egui::Pos2::ZERO);
+                let ppp = ctx.pixels_per_point().max(1.0);
                 let sb_rect = egui::Rect::from_min_max(
                     screen.min,
                     egui::pos2(screen.min.x + current_rail_w, screen.max.y),
                 );
-                bg_painter.image(
-                    sb_tex.id(),
+                Self::paint_desktop_glass_rect(
+                    &bg_painter,
+                    dg_tex.id(),
                     sb_rect,
-                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
-                    egui::Color32::WHITE,
+                    win_origin,
+                    ppp,
+                    self.dark_mode(),
+                    self.state.liquid_glass_clear_lens,
                 );
-                let dark = self.dark_mode();
-                let top_lip_a = if dark {
-                    if self.state.liquid_glass_clear_lens { 96u8 } else { 52u8 }
+                // Dual right-edge separator keeps Frosted Crystal crisp even against 100% white websites.
+                if !self.dark_mode() {
+                    bg_painter.line_segment(
+                        [egui::pos2(sb_rect.max.x - 1.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 1.5, sb_rect.max.y)],
+                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
+                    );
+                    bg_painter.line_segment(
+                        [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
+                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 32)),
+                    );
                 } else {
-                    236u8
-                };
-                bg_painter.line_segment(
-                    [sb_rect.left_top() + egui::vec2(0.0, 0.5), sb_rect.right_top() + egui::vec2(0.0, 0.5)],
-                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, top_lip_a)),
-                );
-                let edge_col = if dark {
-                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34)
-                } else {
-                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 168)
-                };
-                bg_painter.line_segment(
-                    [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
-                    egui::Stroke::new(1.0_f32, edge_col),
-                );
+                    bg_painter.line_segment(
+                        [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
+                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
+                    );
+                }
             }
-        } else if self.sidebar_backdrop_tex.is_some() {
-            self.sidebar_backdrop_tex = None;
-            self.sidebar_backdrop_key = None;
         }
         if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
             if self.acrylic_noise_tex.is_none() {
@@ -9283,7 +9315,8 @@ impl VaneApp {
                     egui::TextEdit::singleline(&mut self.url_input)
                         .frame(false)
                         .clip_text(true)
-                        .hint_text("Search or enter URL"),
+                        .text_color(p.ink)
+                        .hint_text(egui::RichText::new("Search or enter URL").color(p.ink_muted)),
                 );
                 if resp.gained_focus() || self.select_omnibox_all {
                     select_all_text(ctx, resp.id, &self.url_input);
@@ -12342,6 +12375,16 @@ impl VaneApp {
         );
 
         ctx.show_viewport_immediate(popup_id, popup_builder, |popup_ctx, _class| {
+            theme::apply_with_style(
+                popup_ctx,
+                self.state.theme,
+                self.state.accent,
+                &self.state.custom_accent_hex,
+                &self.state.custom_sidebar_hex,
+                &self.state.custom_tab_hex,
+                &self.state.custom_handle_hex,
+                self.state.window_surface_style,
+            );
             let pop_ppp = popup_ctx.pixels_per_point().max(1.0);
             configure_capsule_popup_region(
                 frame,
@@ -12414,11 +12457,24 @@ impl VaneApp {
                             }
                         }
                     }
-                    ui.painter().rect_filled(capsule_r, bar_h * 0.5, p.surface_elevated);
+                    let search_fill = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                        if dark {
+                            egui::Color32::from_rgb(0x18, 0x1D, 0x2B)
+                        } else {
+                            egui::Color32::from_rgb(0xF5, 0xF8, 0xFD)
+                        }
+                    } else {
+                        p.surface_elevated
+                    };
+                    ui.painter().rect_filled(capsule_r, bar_h * 0.5, search_fill);
                     let cap_border = if self.top_bar_focused {
                         p.accent
                     } else if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 110)
+                        if dark {
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 90)
+                        } else {
+                            egui::Color32::from_rgba_unmultiplied(15, 23, 42, 38)
+                        }
                     } else {
                         p.border
                     };
@@ -12428,10 +12484,20 @@ impl VaneApp {
                         egui::Stroke::new(1.0_f32, cap_border),
                         egui::StrokeKind::Inside,
                     );
+                    if !dark && self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                        ui.painter().line_segment(
+                            [egui::pos2(capsule_r.min.x + bar_h * 0.5, capsule_r.min.y + 1.0), egui::pos2(capsule_r.max.x - bar_h * 0.5, capsule_r.min.y + 1.0)],
+                            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 230)),
+                        );
+                    }
                     if let Some(drop_card) = sheet_opt {
-                        ui.painter().rect_filled(drop_card, sheet_rad, p.surface_elevated);
+                        ui.painter().rect_filled(drop_card, sheet_rad, search_fill);
                         let sh_border = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 76)
+                            if dark {
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 76)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(15, 23, 42, 34)
+                            }
                         } else {
                             p.border
                         };
@@ -12491,7 +12557,8 @@ impl VaneApp {
                                 egui::TextEdit::singleline(&mut self.url_input)
                                     .frame(false)
                                     .clip_text(true)
-                                    .hint_text("Search or enter website"),
+                                    .text_color(p.ink)
+                                    .hint_text(egui::RichText::new("Search or enter website").color(p.ink_muted)),
                             );
                             if resp.gained_focus() || self.select_top_bar_all {
                                 select_all_text(popup_ctx, resp.id, &self.url_input);
@@ -13668,7 +13735,8 @@ impl VaneApp {
                                     [ui.available_width() - 8.0, 22.0],
                                     egui::TextEdit::singleline(&mut self.history_query)
                                         .frame(false)
-                                        .hint_text("Filter history..."),
+                                        .text_color(p.ink)
+                                        .hint_text(egui::RichText::new("Filter history...").color(p.ink_muted)),
                                 );
                                 if self.focus_history_search {
                                     qresp.request_focus();
@@ -14824,7 +14892,8 @@ impl VaneApp {
                                     .frame(false)
                                     .font(egui::FontId::proportional(ts.label))
                                     .vertical_align(egui::Align::Center)
-                                    .hint_text("Search settings..."),
+                                    .text_color(p.ink)
+                                    .hint_text(egui::RichText::new("Search settings...").color(p.ink_muted)),
                             );
                         },
                     );
@@ -15024,6 +15093,23 @@ impl VaneApp {
                         p,
                         self.state.window_surface_style,
                     );
+                    if is_lg {
+                        if let Some(ref dg_tex) = self.desktop_glass_tex {
+                            let s_origin = win_ctx
+                                .input(|i| i.viewport().inner_rect)
+                                .map(|r| r.min)
+                                .unwrap_or(egui::pos2(pos_x, pos_y));
+                            Self::paint_desktop_glass_rect(
+                                ui.painter(),
+                                dg_tex.id(),
+                                bg_r,
+                                s_origin,
+                                win_ctx.pixels_per_point().max(1.0),
+                                dark,
+                                self.state.liquid_glass_clear_lens,
+                            );
+                        }
+                    }
                     if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
                         if self.acrylic_noise_tex.is_none() {
                             let tile = glass_fx::build_acrylic_noise_tile();
@@ -15412,8 +15498,7 @@ impl VaneApp {
                                                     self.state.button_material_style = st.matching_button_material();
                                                 }
                                                 self.surface_style_applied = None;
-                                                self.sidebar_backdrop_tex = None;
-                                                self.sidebar_backdrop_key = None;
+                                                self.desktop_glass_tex_key = None;
                                                 theme::apply_with_style(
                                                     ctx,
                                                     self.state.theme,
@@ -15441,8 +15526,7 @@ impl VaneApp {
                                             &mut clear_lens,
                                         ) {
                                             self.state.liquid_glass_clear_lens = clear_lens;
-                                            self.sidebar_backdrop_tex = None;
-                                            self.sidebar_backdrop_key = None;
+                                            self.desktop_glass_tex_key = None;
                                             self.surface_style_applied = None;
                                             self.refresh_open_internal_tabs();
                                             self.persist();
@@ -21513,6 +21597,16 @@ impl VaneApp {
         );
 
         ctx.show_viewport_immediate(vp_id, builder, |pop_ctx, _class| {
+            theme::apply_with_style(
+                pop_ctx,
+                self.state.theme,
+                self.state.accent,
+                &self.state.custom_accent_hex,
+                &self.state.custom_sidebar_hex,
+                &self.state.custom_tab_hex,
+                &self.state.custom_handle_hex,
+                self.state.window_surface_style,
+            );
             let pop_ppp = pop_ctx.pixels_per_point().max(1.0);
             configure_capsule_popup_region(
                 frame,
@@ -21602,12 +21696,21 @@ impl VaneApp {
                             }
                         }
                     }
-                    ui.painter().rect_filled(pill_bar, top_h * 0.5, p.surface_elevated);
+                    let qs_fill = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                        if dark {
+                            egui::Color32::from_rgb(0x18, 0x1D, 0x2B)
+                        } else {
+                            egui::Color32::from_rgb(0xF5, 0xF8, 0xFD)
+                        }
+                    } else {
+                        p.surface_elevated
+                    };
+                    ui.painter().rect_filled(pill_bar, top_h * 0.5, qs_fill);
                     let qs_border = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-                        if self.dark_mode() {
+                        if dark {
                             egui::Color32::from_rgba_unmultiplied(224, 247, 255, 190)
                         } else {
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 232)
+                            egui::Color32::from_rgba_unmultiplied(15, 23, 42, 42)
                         }
                     } else {
                         p.accent
@@ -21618,10 +21721,20 @@ impl VaneApp {
                         egui::Stroke::new(1.0_f32, qs_border),
                         egui::StrokeKind::Inside,
                     );
+                    if !dark && self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                        ui.painter().line_segment(
+                            [egui::pos2(pill_bar.min.x + top_h * 0.5, pill_bar.min.y + 1.0), egui::pos2(pill_bar.max.x - top_h * 0.5, pill_bar.min.y + 1.0)],
+                            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 232)),
+                        );
+                    }
                     if let Some(drop_card) = sheet_opt {
-                        ui.painter().rect_filled(drop_card, sheet_rad, p.surface_elevated);
+                        ui.painter().rect_filled(drop_card, sheet_rad, qs_fill);
                         let sh_border = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 76)
+                            if dark {
+                                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 76)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(15, 23, 42, 34)
+                            }
                         } else {
                             p.border
                         };
@@ -21703,7 +21816,8 @@ impl VaneApp {
                                     .frame(false)
                                     .font(egui::FontId::proportional(15.0))
                                     .clip_text(true)
-                                    .hint_text(hint),
+                                    .text_color(p.ink)
+                                    .hint_text(egui::RichText::new(hint).color(p.ink_muted)),
                             );
                             if self.quick_search_focus {
                                 resp.request_focus();

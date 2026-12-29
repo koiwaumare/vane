@@ -1693,13 +1693,9 @@ pub fn apply_with_style(
     );
     ctx.set_visuals_of(egui::Theme::Dark, build_visuals_from_palette(ThemeMode::Ink, dark_p));
     ctx.set_visuals_of(egui::Theme::Light, build_visuals_from_palette(ThemeMode::Paper, light_p));
-    ctx.set_theme(if style == WindowSurfaceStyle::LiquidGlass {
-        egui::ThemePreference::Dark
-    } else {
-        match mode {
-            ThemeMode::Ink => egui::ThemePreference::Dark,
-            ThemeMode::Paper => egui::ThemePreference::Light,
-        }
+    ctx.set_theme(match mode {
+        ThemeMode::Ink => egui::ThemePreference::Dark,
+        ThemeMode::Paper => egui::ThemePreference::Light,
     });
     let active_p = match mode {
         ThemeMode::Ink => dark_p,
@@ -1949,5 +1945,22 @@ mod tests {
         assert!(mesh.vertices.len() >= 72);
         assert_eq!(mesh.indices.len() % 3, 0);
         assert!(mesh.vertices.iter().all(|v| v.pos.x.is_finite() && v.pos.y.is_finite()));
+    }
+
+    #[test]
+    fn light_liquid_glass_visuals_use_dark_readable_text() {
+        let light_lg = palette_with_style(
+            ThemeMode::Paper,
+            AccentTheme::Cloud,
+            "",
+            "",
+            "",
+            "",
+            WindowSurfaceStyle::LiquidGlass,
+        );
+        let vis = build_visuals_from_palette(ThemeMode::Paper, light_lg);
+        assert!(!vis.dark_mode);
+        assert_eq!(vis.override_text_color, Some(Color32::from_rgb(0x0F, 0x17, 0x2A)));
+        assert!(contrast_ratio(Color32::from_rgb(0x0F, 0x17, 0x2A), light_lg.surface_elevated) >= 12.0);
     }
 }
