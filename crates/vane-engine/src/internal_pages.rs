@@ -3522,6 +3522,8 @@ html[data-material="liquid_glass"] .news-region-btn,
 html[data-material="liquid_glass"] .nt-glance-chip,
 html[data-material="liquid_glass"] .customize-btn,
 html[data-material="liquid_glass"] .vane-go {{
+  position: relative;
+  overflow: hidden;
   border-radius: 999px !important;
   -webkit-backdrop-filter: blur(18px) saturate(185%) brightness(1.06) !important;
   backdrop-filter: blur(18px) saturate(185%) brightness(1.06) !important;
@@ -3533,12 +3535,39 @@ html[data-material="liquid_glass"] .vane-go {{
 html[data-material="liquid_glass"] .group,
 html[data-material="liquid_glass"] .privacy-card,
 html[data-material="liquid_glass"] .cap-card {{
+  position: relative;
+  overflow: hidden;
   background-color: rgba(16, 30, 48, 0.56) !important;
   color: #F2F6FC !important;
   border: 1px solid rgba(255, 255, 255, 0.22) !important;
   box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
   -webkit-backdrop-filter: blur(22px) saturate(175%) brightness(1.05) !important;
   backdrop-filter: blur(22px) saturate(175%) brightness(1.05) !important;
+}}
+html[data-material="liquid_glass"] .group::after,
+html[data-material="liquid_glass"] .privacy-card::after,
+html[data-material="liquid_glass"] .cap-card::after {{
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 2;
+  background-image: var(--vane-lg-spec, none);
+  background-size: 100% 100%;
+  opacity: 0.72;
+}}
+html[data-material="liquid_glass"] .lg-wave-active::before {{
+  content: "";
+  position: absolute;
+  inset: 0;
+  border-radius: inherit;
+  pointer-events: none;
+  z-index: 3;
+  opacity: var(--lg-fringe, 0);
+  background:
+    radial-gradient(ellipse var(--lg-rx, 1px) var(--lg-ry, 1px) at var(--lg-cx, 50%) var(--lg-cy, 50%),
+      transparent 72%, rgba(158, 247, 237, 0.55) 86%, rgba(255, 255, 255, 0.82) 93%, rgba(255, 193, 177, 0.45) 100%, transparent 112%);
 }}
 @media (prefers-reduced-motion: no-preference) {{
   html[data-material="liquid_glass"] .customize-btn,
@@ -3698,45 +3727,93 @@ html[data-material="material_you"] .nt-glance-chip {{
       window.ipc.postMessage(msg);
     }}
   }}
-  // Generate Snell's-law convex squircle RGB displacement map for authentic Liquid Glass refraction
+  // REA-verified rounded-box SDF + Snell's law (IOR 1.46) + concave counter-curve + directional Fresnel rim map
   function installSnellRefractionMap() {{
     try {{
       const feImg = document.getElementById('vane-lg-map');
       if (!feImg) return;
-      const sz = 128;
+      const probe = document.createElement('div');
+      probe.style.cssText = 'backdrop-filter: url(#vane-lg-refract)';
+      const supportsUrlFilter = probe.style.backdropFilter && probe.style.backdropFilter.indexOf('url(') >= 0;
+      const sz = 128, half = sz * 0.5, rCorner = 28, eta = 1 / 1.46;
+      function sdBox(px, py) {{
+        const qx = Math.abs(px) - half + rCorner;
+        const qy = Math.abs(py) - half + rCorner;
+        return Math.min(Math.max(qx, qy), 0) + Math.hypot(Math.max(qx, 0), Math.max(qy, 0)) - rCorner;
+      }}
+      function smoothstep(e0, e1, v) {{
+        const t = Math.max(0, Math.min(1, (v - e0) / (e1 - e0)));
+        return t * t * (3 - 2 * t);
+      }}
       const c = document.createElement('canvas');
       c.width = sz; c.height = sz;
       const ctx = c.getContext('2d');
-      if (!ctx) return;
+      const sc = document.createElement('canvas');
+      sc.width = sz; sc.height = sz;
+      const sctx = sc.getContext('2d');
+      if (!ctx || !sctx) return;
       const img = ctx.createImageData(sz, sz);
-      const data = img.data;
+      const spec = sctx.createImageData(sz, sz);
+      const data = img.data, sdata = spec.data;
       for (let y = 0; y < sz; y++) {{
-        const ny = (y / (sz - 1)) * 2 - 1;
+        const py = y - half + 0.5;
         for (let x = 0; x < sz; x++) {{
-          const nx = (x / (sz - 1)) * 2 - 1;
-          const ax = Math.abs(nx), ay = Math.abs(ny);
-          const edge = Math.max(ax, ay);
-          const rimT = Math.max(0, Math.min(1, (edge - 0.62) / 0.38));
-          // Convex squircle profile height derivative (n1=1.0, n2=1.50)
-          const slope = Math.pow(rimT, 2.6) * 0.92;
-          const dx = -nx * slope;
-          const dy = -ny * slope;
+          const px = x - half + 0.5;
+          const d = sdBox(px, py);
+          const depth = Math.max(0, -d);
+          const gx = sdBox(px + 0.5, py) - sdBox(px - 0.5, py);
+          const gy = sdBox(px, py + 0.5) - sdBox(px, py - 0.5);
+          const glen = Math.hypot(gx, gy) || 1e-5;
+          const nx = gx / glen, ny = gy / glen;
+          const lip = 1 - smoothstep(0, rCorner * 0.68, depth);
+          const counter = -0.13 * Math.exp(-Math.pow((depth / rCorner - 0.56) / 0.19, 2));
+          const tilt = Math.max(-0.95, Math.min(0.95, 0.91 * lip + counter));
+          const nz = Math.sqrt(Math.max(0, 1 - tilt * tilt));
+          const k = 1 - eta * eta * (1 - nz * nz);
+          let dx = 0, dy = 0;
+          if (k > 0) {{
+            const scFactor = eta * nz - Math.sqrt(k);
+            const rx = scFactor * nx * tilt;
+            const ry = scFactor * ny * tilt;
+            const rz = -eta + scFactor * nz;
+            const denom = Math.max(0.15, -rz);
+            dx = Math.max(-1, Math.min(1, rx / denom));
+            dy = Math.max(-1, Math.min(1, ry / denom));
+          }}
           const idx = (y * sz + x) * 4;
           data[idx] = Math.max(0, Math.min(255, Math.round(128 + dx * 127)));
           data[idx + 1] = Math.max(0, Math.min(255, Math.round(128 + dy * 127)));
           data[idx + 2] = 128;
           data[idx + 3] = 255;
+          // Directional Fresnel specular rim PNG (light vector -0.55, -0.83)
+          const rimMask = d <= 0 ? (1 - smoothstep(0.5, 4.5, depth)) : 0;
+          const dotL = -(-0.55 * nx + -0.83 * ny);
+          let sa = 0;
+          if (rimMask > 0.001) {{
+            sa = dotL > 0
+              ? Math.pow(dotL, 1.1) * 0.72 * rimMask
+              : Math.pow(-dotL, 1.2) * 0.24 * rimMask;
+          }}
+          sdata[idx] = 255;
+          sdata[idx + 1] = 255;
+          sdata[idx + 2] = 255;
+          sdata[idx + 3] = Math.max(0, Math.min(255, Math.round(sa * 255)));
         }}
       }}
-      ctx.putImageData(img, 0, 0);
-      feImg.setAttribute('href', c.toDataURL('image/png'));
+      if (supportsUrlFilter) {{
+        ctx.putImageData(img, 0, 0);
+        feImg.setAttribute('href', c.toDataURL('image/png'));
+      }}
+      sctx.putImageData(spec, 0, 0);
+      document.documentElement.style.setProperty('--vane-lg-spec', 'url(' + sc.toDataURL('image/png') + ')');
     }} catch (_) {{}}
   }}
   if (document.documentElement.getAttribute('data-material') === 'liquid_glass') {{
     installSnellRefractionMap();
   }}
-  // RAF-throttled pointer-tracking Fresnel caustic sheen for Liquid Glass controls
+  // RAF-throttled pointer-tracking Fresnel caustic sheen + REA elliptical release wave (820ms, aspect 1.22)
   if (window.matchMedia && !window.matchMedia('(prefers-reduced-motion: reduce)').matches) {{
+    const lgSel = '.btn-primary, .btn-ghost, .chip, .seg-btn, .news-ctrl-btn, .news-region-btn, .nt-glance-chip, .customize-btn, .vane-go';
     let pendingEv = null, rafQueued = false;
     document.addEventListener('pointermove', function(ev) {{
       if (document.documentElement.getAttribute('data-material') !== 'liquid_glass') return;
@@ -3747,13 +3824,40 @@ html[data-material="material_you"] .nt-glance-chip {{
         rafQueued = false;
         const e = pendingEv;
         if (!e) return;
-        const el = e.target && e.target.closest ? e.target.closest('.btn-primary, .btn-ghost, .chip, .seg-btn, .news-ctrl-btn, .news-region-btn, .nt-glance-chip, .customize-btn, .vane-go') : null;
+        const el = e.target && e.target.closest ? e.target.closest(lgSel) : null;
         if (!el) return;
         const r = el.getBoundingClientRect();
         if (r.width <= 0 || r.height <= 0) return;
         el.style.setProperty('--mx', (((e.clientX - r.left) / r.width) * 100).toFixed(1) + '%');
         el.style.setProperty('--my', (((e.clientY - r.top) / r.height) * 100).toFixed(1) + '%');
       }});
+    }}, {{ passive: true }});
+    document.addEventListener('pointerup', function(ev) {{
+      if (document.documentElement.getAttribute('data-material') !== 'liquid_glass') return;
+      const el = ev.target && ev.target.closest ? ev.target.closest(lgSel) : null;
+      if (!el) return;
+      const r = el.getBoundingClientRect();
+      if (r.width <= 0 || r.height <= 0) return;
+      const cx = ev.clientX - r.left, cy = ev.clientY - r.top;
+      const reach = Math.hypot(Math.max(cx, r.width - cx), 1.22 * Math.max(cy, r.height - cy));
+      el.style.setProperty('--lg-cx', cx.toFixed(1) + 'px');
+      el.style.setProperty('--lg-cy', cy.toFixed(1) + 'px');
+      el.classList.add('lg-wave-active');
+      const start = performance.now();
+      function stepWave(now) {{
+        const t = Math.min(1, (now - start) / 820);
+        const front = (1 - Math.pow(1 - t, 1.65)) * (reach + 36);
+        el.style.setProperty('--lg-rx', Math.max(1, front).toFixed(1) + 'px');
+        el.style.setProperty('--lg-ry', Math.max(1, front / 1.22).toFixed(1) + 'px');
+        el.style.setProperty('--lg-fringe', (0.85 * (1 - t)).toFixed(3));
+        if (t < 1) {{
+          requestAnimationFrame(stepWave);
+        }} else {{
+          el.classList.remove('lg-wave-active');
+          el.style.setProperty('--lg-fringe', '0');
+        }}
+      }}
+      requestAnimationFrame(stepWave);
     }}, {{ passive: true }});
   }}
   window.vaneCmd = function(cmd) {{
@@ -4192,8 +4296,16 @@ html[data-material="material_you"] .nt-glance-chip {{
         if (e.key === "ArrowLeft") {{ e.preventDefault(); showSlide(idx - 1); }}
         else if (e.key === "ArrowRight") {{ e.preventDefault(); showSlide(idx + 1); }}
       }});
-      carousel.addEventListener("mouseenter", function() {{ paused = true; }});
-      carousel.addEventListener("mouseleave", function() {{ paused = false; }});
+      const setCarouselRate = function(rate) {{
+        if (window.matchMedia && window.matchMedia('(prefers-reduced-motion: reduce)').matches) return;
+        if (typeof carousel.getAnimations === 'function') {{
+          carousel.getAnimations({{ subtree: true }}).forEach(function(a) {{
+            try {{ a.updatePlaybackRate(rate); }} catch (_) {{}}
+          }});
+        }}
+      }};
+      carousel.addEventListener("mouseenter", function() {{ paused = true; setCarouselRate(0.25); }});
+      carousel.addEventListener("mouseleave", function() {{ paused = false; setCarouselRate(1.0); }});
       restartProgress();
       if (slides.length > 1) {{
         window.__vaneCarouselTimer = setInterval(function() {{
@@ -9149,5 +9261,16 @@ mod tests {
             !html.contains("Vane Shield (VaneSDK)"),
             "Privacy Report must not expose internal SDK jargon"
         );
+    }
+
+    #[test]
+    fn liquid_glass_uses_rea_snell_146_specular_rim_and_wave_physics() {
+        let mut d = sample_data();
+        d.button_material_id = "liquid_glass".to_string();
+        let (_t, html) = build_internal_page_html("vane://newtab", &d);
+        assert!(html.contains("1 / 1.46"), "expected exact REA Snell IOR 1.46");
+        assert!(html.contains("--vane-lg-spec"), "expected directional Fresnel specular rim overlay");
+        assert!(html.contains("--lg-fringe"), "expected elliptical press release wave fringe");
+        assert!(html.contains("updatePlaybackRate"), "expected Web Animations playback-rate hover hook");
     }
 }

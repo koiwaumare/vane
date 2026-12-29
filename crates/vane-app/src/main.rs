@@ -15452,181 +15452,194 @@ impl VaneApp {
                                     }
                                 });
                                 card(ui, &mut |ui| {
+                                    let colors_locked = self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
                                     ui.label(egui::RichText::new("Browser Colors & Themes").strong());
-                                    ui.label(
-                                        egui::RichText::new(
-                                            "Customize Accent, Sidebar, Tabs, and Handles independently or apply a curated theme.",
-                                        )
-                                        .size(12.0)
-                                        .color(p.ink_muted),
-                                    );
+                                    if colors_locked {
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "Liquid Glass uses its own pure calibrated optical palette and does not blend with custom colors. Switch Window Surface to Mica, Acrylic, Opaque, or Material You to customize Browser Colors & Themes.",
+                                            )
+                                            .size(12.0)
+                                            .color(p.ink_muted),
+                                        );
+                                    } else {
+                                        ui.label(
+                                            egui::RichText::new(
+                                                "Customize Accent, Sidebar, Tabs, and Handles independently or apply a curated theme.",
+                                            )
+                                            .size(12.0)
+                                            .color(p.ink_muted),
+                                        );
+                                    }
                                     ui.add_space(8.0);
-                                    ui.label(egui::RichText::new("Recommended Themes").size(12.0).color(p.ink_muted));
-                                    ui.add_space(4.0);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                                        for preset in color_wheel::RECOMMENDED_THEMES {
-                                            let sw_rgb = theme::parse_hex_rgb(preset.accent).unwrap_or([0x25, 0x63, 0xEB]);
-                                            let sw_col = egui::Color32::from_rgb(sw_rgb[0], sw_rgb[1], sw_rgb[2]);
-                                            let is_cur = self.state.custom_accent_hex.eq_ignore_ascii_case(preset.accent);
-                                            let (sr, sresp) = ui.allocate_exact_size(
-                                                egui::vec2(88.0, 28.0),
-                                                egui::Sense::click(),
-                                            );
-                                            if sresp.hovered() {
-                                                win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
-                                            }
-                                            ui.painter().rect_filled(
-                                                sr,
-                                                14.0,
-                                                if is_cur { p.accent_soft } else { p.surface },
-                                            );
-                                            ui.painter().rect_stroke(
-                                                sr,
-                                                14.0,
-                                                egui::Stroke::new(1.0_f32, if is_cur { p.accent } else { p.border }),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                            ui.painter().circle_filled(
-                                                egui::pos2(sr.min.x + 13.0, sr.center().y),
-                                                6.5,
-                                                sw_col,
-                                            );
-                                            ui.painter().text(
-                                                egui::pos2(sr.min.x + 25.0, sr.center().y),
-                                                egui::Align2::LEFT_CENTER,
-                                                preset.name,
-                                                egui::FontId::proportional(12.0),
-                                                p.ink,
-                                            );
-                                            if sresp.clicked() {
-                                                self.state.custom_accent_hex = preset.accent.to_string();
-                                                self.state.custom_sidebar_hex = preset.sidebar.to_string();
-                                                self.state.custom_tab_hex = preset.tab.to_string();
-                                                self.state.custom_handle_hex = preset.handle.to_string();
-                                                self.custom_color_rgb = sw_rgb;
-                                                theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
-                                                self.applied_theme = Some((self.state.theme, self.state.accent));
-                                                self.window_frame_theme = None;
-                                                self.refresh_open_internal_tabs();
-                                                self.persist();
-                                            }
-                                        }
-                                    });
-                                    ui.add_space(12.0);
-                                    ui.horizontal(|ui| {
-                                        if let Some(pick) = widgets::vane_segmented(
-                                            ui,
-                                            win_ctx,
-                                            egui::Id::new("seg_color_target"),
-                                            &["Accent", "Sidebar", "Tabs", "Handle"],
-                                            self.color_target_part,
-                                            p,
-                                        ) {
-                                            self.color_target_part = pick;
-                                        }
-                                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
-                                            if widgets::vane_chip_button(ui, win_ctx, "Reset All", false, p).clicked() {
-                                                self.state.custom_accent_hex.clear();
-                                                self.state.custom_sidebar_hex.clear();
-                                                self.state.custom_tab_hex.clear();
-                                                self.state.custom_handle_hex.clear();
-                                                theme::apply_with_custom(ctx, self.state.theme, self.state.accent, "");
-                                                self.applied_theme = Some((self.state.theme, self.state.accent));
-                                                self.window_frame_theme = None;
-                                                self.refresh_open_internal_tabs();
-                                                self.persist();
+                                    ui.add_enabled_ui(!colors_locked, |ui| {
+                                        ui.label(egui::RichText::new("Recommended Themes").size(12.0).color(p.ink_muted));
+                                        ui.add_space(4.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                            for preset in color_wheel::RECOMMENDED_THEMES {
+                                                let sw_rgb = theme::parse_hex_rgb(preset.accent).unwrap_or([0x25, 0x63, 0xEB]);
+                                                let sw_col = egui::Color32::from_rgb(sw_rgb[0], sw_rgb[1], sw_rgb[2]);
+                                                let is_cur = !colors_locked && self.state.custom_accent_hex.eq_ignore_ascii_case(preset.accent);
+                                                let (sr, sresp) = ui.allocate_exact_size(
+                                                    egui::vec2(88.0, 28.0),
+                                                    egui::Sense::click(),
+                                                );
+                                                if sresp.hovered() && !colors_locked {
+                                                    win_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                                                }
+                                                ui.painter().rect_filled(
+                                                    sr,
+                                                    14.0,
+                                                    if is_cur { p.accent_soft } else { p.surface },
+                                                );
+                                                ui.painter().rect_stroke(
+                                                    sr,
+                                                    14.0,
+                                                    egui::Stroke::new(1.0_f32, if is_cur { p.accent } else { p.border }),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                                ui.painter().circle_filled(
+                                                    egui::pos2(sr.min.x + 13.0, sr.center().y),
+                                                    6.5,
+                                                    sw_col,
+                                                );
+                                                ui.painter().text(
+                                                    egui::pos2(sr.min.x + 25.0, sr.center().y),
+                                                    egui::Align2::LEFT_CENTER,
+                                                    preset.name,
+                                                    egui::FontId::proportional(12.0),
+                                                    p.ink,
+                                                );
+                                                if sresp.clicked() && !colors_locked {
+                                                    self.state.custom_accent_hex = preset.accent.to_string();
+                                                    self.state.custom_sidebar_hex = preset.sidebar.to_string();
+                                                    self.state.custom_tab_hex = preset.tab.to_string();
+                                                    self.state.custom_handle_hex = preset.handle.to_string();
+                                                    self.custom_color_rgb = sw_rgb;
+                                                    theme::apply_with_custom(ctx, self.state.theme, self.state.accent, &self.state.custom_accent_hex);
+                                                    self.applied_theme = Some((self.state.theme, self.state.accent));
+                                                    self.window_frame_theme = None;
+                                                    self.refresh_open_internal_tabs();
+                                                    self.persist();
+                                                }
                                             }
                                         });
-                                    });
-                                    ui.add_space(8.0);
-                                    let (part_key, cur_col) = match self.color_target_part {
-                                        1 => ("sidebar", p.frame_bg),
-                                        2 => ("tab", p.tab_active_bg),
-                                        3 => ("handle", p.handle_col),
-                                        _ => ("accent", p.accent),
-                                    };
-                                    ui.horizontal(|ui| {
-                                        if let Some(hex) = color_wheel::show_hsv_color_wheel(
-                                            ui,
-                                            part_key,
-                                            cur_col,
-                                            p.border,
-                                        ) {
-                                            self.set_custom_part_color(ctx, part_key, &hex);
-                                        }
-                                        ui.add_space(16.0);
-                                        ui.vertical(|ui| {
-                                            ui.label(
-                                                egui::RichText::new(format!(
-                                                    "Active target: {}",
-                                                    match self.color_target_part {
-                                                        1 => "Sidebar Frame",
-                                                        2 => "Active Tab Pill",
-                                                        3 => "Drag Handles",
-                                                        _ => "Primary Accent",
-                                                    }
-                                                ))
-                                                .size(13.0)
-                                                .strong()
-                                                .color(p.ink),
-                                            );
-                                            ui.label(
-                                                egui::RichText::new(color_wheel::color_to_hex(cur_col))
-                                                    .monospace()
-                                                    .size(12.0)
-                                                    .color(p.ink_muted),
-                                            );
-                                            ui.add_space(8.0);
-                                            if let Some(hex) = color_wheel::show_rgb_hex_editor(ui, part_key, cur_col, p) {
+                                        ui.add_space(12.0);
+                                        ui.horizontal(|ui| {
+                                            if let Some(pick) = widgets::vane_segmented(
+                                                ui,
+                                                win_ctx,
+                                                egui::Id::new("seg_color_target"),
+                                                &["Accent", "Sidebar", "Tabs", "Handle"],
+                                                self.color_target_part,
+                                                p,
+                                            ) {
+                                                self.color_target_part = pick;
+                                            }
+                                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                                if widgets::vane_chip_button(ui, win_ctx, "Reset All", false, p).clicked() {
+                                                    self.state.custom_accent_hex.clear();
+                                                    self.state.custom_sidebar_hex.clear();
+                                                    self.state.custom_tab_hex.clear();
+                                                    self.state.custom_handle_hex.clear();
+                                                    theme::apply_with_custom(ctx, self.state.theme, self.state.accent, "");
+                                                    self.applied_theme = Some((self.state.theme, self.state.accent));
+                                                    self.window_frame_theme = None;
+                                                    self.refresh_open_internal_tabs();
+                                                    self.persist();
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        let (part_key, cur_col) = match self.color_target_part {
+                                            1 => ("sidebar", p.frame_bg),
+                                            2 => ("tab", p.tab_active_bg),
+                                            3 => ("handle", p.handle_col),
+                                            _ => ("accent", p.accent),
+                                        };
+                                        ui.horizontal(|ui| {
+                                            if let Some(hex) = color_wheel::show_hsv_color_wheel(
+                                                ui,
+                                                part_key,
+                                                cur_col,
+                                                p.border,
+                                            ) {
                                                 self.set_custom_part_color(ctx, part_key, &hex);
                                             }
-                                            ui.add_space(4.0);
-                                            if widgets::vane_button(ui, win_ctx, "Reset This Target", p).clicked() {
-                                                self.set_custom_part_color(ctx, part_key, "reset");
+                                            ui.add_space(16.0);
+                                            ui.vertical(|ui| {
+                                                ui.label(
+                                                    egui::RichText::new(format!(
+                                                        "Active target: {}",
+                                                        match self.color_target_part {
+                                                            1 => "Sidebar Frame",
+                                                            2 => "Active Tab Pill",
+                                                            3 => "Drag Handles",
+                                                            _ => "Primary Accent",
+                                                        }
+                                                    ))
+                                                    .size(13.0)
+                                                    .strong()
+                                                    .color(p.ink),
+                                                );
+                                                ui.label(
+                                                    egui::RichText::new(color_wheel::color_to_hex(cur_col))
+                                                        .monospace()
+                                                        .size(12.0)
+                                                        .color(p.ink_muted),
+                                                );
+                                                ui.add_space(8.0);
+                                                if let Some(hex) = color_wheel::show_rgb_hex_editor(ui, part_key, cur_col, p) {
+                                                    self.set_custom_part_color(ctx, part_key, &hex);
+                                                }
+                                                ui.add_space(4.0);
+                                                if widgets::vane_button(ui, win_ctx, "Reset This Target", p).clicked() {
+                                                    self.set_custom_part_color(ctx, part_key, "reset");
+                                                }
+                                            });
+                                        });
+                                        ui.add_space(8.0);
+                                        ui.horizontal_wrapped(|ui| {
+                                            ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
+                                            for accent in AccentTheme::ALL {
+                                                let selected = !colors_locked && self.state.accent == accent && self.state.custom_accent_hex.is_empty();
+                                                let (sr, sresp) = ui.allocate_exact_size(
+                                                    egui::vec2(82.0, 28.0),
+                                                    egui::Sense::click(),
+                                                );
+                                                ui.painter().rect_filled(
+                                                    sr,
+                                                    14.0,
+                                                    if selected { p.surface_active } else { p.surface },
+                                                );
+                                                ui.painter().rect_stroke(
+                                                    sr,
+                                                    14.0,
+                                                    egui::Stroke::new(1.0_f32, if selected { p.accent } else { p.border }),
+                                                    egui::StrokeKind::Inside,
+                                                );
+                                                ui.painter().circle_filled(
+                                                    egui::pos2(sr.min.x + 13.0, sr.center().y),
+                                                    6.0,
+                                                    swatch_color(accent, self.dark_mode()),
+                                                );
+                                                ui.painter().text(
+                                                    egui::pos2(sr.min.x + 24.0, sr.center().y),
+                                                    egui::Align2::LEFT_CENTER,
+                                                    accent.label(),
+                                                    egui::FontId::proportional(12.0),
+                                                    p.ink,
+                                                );
+                                                if sresp.clicked() && !colors_locked {
+                                                    self.state.custom_accent_hex.clear();
+                                                    self.state.custom_sidebar_hex.clear();
+                                                    self.state.custom_tab_hex.clear();
+                                                    self.state.custom_handle_hex.clear();
+                                                    set_accent = Some(accent);
+                                                }
                                             }
                                         });
-                                    });
-                                    ui.add_space(8.0);
-                                    ui.horizontal_wrapped(|ui| {
-                                        ui.spacing_mut().item_spacing = egui::vec2(6.0, 6.0);
-                                        for accent in AccentTheme::ALL {
-                                            let selected = self.state.accent == accent && self.state.custom_accent_hex.is_empty();
-                                            let (sr, sresp) = ui.allocate_exact_size(
-                                                egui::vec2(82.0, 28.0),
-                                                egui::Sense::click(),
-                                            );
-                                            ui.painter().rect_filled(
-                                                sr,
-                                                14.0,
-                                                if selected { p.surface_active } else { p.surface },
-                                            );
-                                            ui.painter().rect_stroke(
-                                                sr,
-                                                14.0,
-                                                egui::Stroke::new(1.0_f32, if selected { p.accent } else { p.border }),
-                                                egui::StrokeKind::Inside,
-                                            );
-                                            ui.painter().circle_filled(
-                                                egui::pos2(sr.min.x + 13.0, sr.center().y),
-                                                6.0,
-                                                swatch_color(accent, self.dark_mode()),
-                                            );
-                                            ui.painter().text(
-                                                egui::pos2(sr.min.x + 24.0, sr.center().y),
-                                                egui::Align2::LEFT_CENTER,
-                                                accent.label(),
-                                                egui::FontId::proportional(12.0),
-                                                p.ink,
-                                            );
-                                            if sresp.clicked() {
-                                                self.state.custom_accent_hex.clear();
-                                                self.state.custom_sidebar_hex.clear();
-                                                self.state.custom_tab_hex.clear();
-                                                self.state.custom_handle_hex.clear();
-                                                set_accent = Some(accent);
-                                            }
-                                        }
                                     });
                                 });
                                 card(ui, &mut |ui| {

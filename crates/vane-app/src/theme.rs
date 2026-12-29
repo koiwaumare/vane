@@ -737,6 +737,141 @@ pub fn paint_window_ambient_backdrop(
     }
 }
 
+/// Builds a GPU-interpolated closed perimeter strip mesh for Liquid Glass directional Fresnel
+/// specular rim lighting (`L = (-0.6, -0.8)`) and subtle inner concave bevel shoulder.
+fn build_liquid_glass_fresnel_rim_mesh(
+    rect: Rect,
+    radius: f32,
+    primary: bool,
+    hover_t: f32,
+    dark: bool,
+) -> egui::Mesh {
+    let mut mesh = egui::Mesh::default();
+    if rect.width() <= 4.0 || rect.height() <= 4.0 {
+        return mesh;
+    }
+    let r = radius.clamp(1.0, rect.width().min(rect.height()) * 0.5);
+    let segs: usize = 8;
+    let corners = [
+        (egui::pos2(rect.max.x - r, rect.min.y + r), -std::f32::consts::FRAC_PI_2, 0.0_f32),
+        (egui::pos2(rect.max.x - r, rect.max.y - r), 0.0_f32, std::f32::consts::FRAC_PI_2),
+        (egui::pos2(rect.min.x + r, rect.max.y - r), std::f32::consts::FRAC_PI_2, std::f32::consts::PI),
+        (
+            egui::pos2(rect.min.x + r, rect.min.y + r),
+            std::f32::consts::PI,
+            std::f32::consts::PI + std::f32::consts::FRAC_PI_2,
+        ),
+    ];
+
+    let mut pts: Vec<(egui::Pos2, egui::Vec2)> = Vec::with_capacity(corners.len() * (segs + 1));
+    for (center, a0, a1) in corners {
+        for s in 0..=segs {
+            let t = s as f32 / segs as f32;
+            let a = a0 + (a1 - a0) * t;
+            let n = egui::vec2(a.cos(), a.sin());
+            pts.push((center + n * r, n));
+        }
+    }
+    let n_pts = pts.len();
+    if n_pts < 4 {
+        return mesh;
+    }
+
+    let rim_w = 1.45_f32.min(rect.height() * 0.16);
+    let base_gain = if primary {
+        0.92_f32
+    } else if dark {
+        0.74_f32
+    } else {
+        0.62_f32
+    };
+    let (cr, cg, cb) = if primary {
+        (236u8, 246u8, 255u8)
+    } else {
+        (255u8, 255u8, 255u8)
+    };
+
+    // Pass 1: 1.45px directional Fresnel rim along perimeter
+    let rim_base = mesh.vertices.len() as u32;
+    for &(pos, n) in &pts {
+        let dot_l = n.x * -0.6 + n.y * -0.8;
+        let key = dot_l.max(0.0);
+        let bounce = (-dot_l).max(0.0);
+        let lum = (0.24 + 0.56 * key * key + 0.16 * bounce.powf(1.5) + hover_t * 0.14).clamp(0.0, 1.0);
+        let a = (lum * base_gain * 255.0).round().clamp(0.0, 255.0) as u8;
+        mesh.colored_vertex(pos, Color32::from_rgba_unmultiplied(cr, cg, cb, a));
+        mesh.colored_vertex(pos - n * rim_w, Color32::from_rgba_unmultiplied(cr, cg, cb, 0));
+    }
+    for i in 0..n_pts {
+        let j = (i + 1) % n_pts;
+        let o0 = rim_base + (i * 2) as u32;
+        let i0 = o0 + 1;
+        let o1 = rim_base + (j * 2) as u32;
+        let i1 = o1 + 1;
+        mesh.add_triangle(o0, o1, i0);
+        mesh.add_triangle(o1, i1, i0);
+    }
+
+    // Pass 2: Subtle inner concave bevel counter-curve shoulder (inset 2.4..5.4px)
+    if rect.height() >= 18.0 && rect.width() >= 18.0 {
+        let sh_out = 2.4_f32.min(rect.height() * 0.18);
+        let sh_in = (sh_out + 3.0).min(rect.height() * 0.34);
+        let sh_base = mesh.vertices.len() as u32;
+        for &(pos, n) in &pts {
+            let dot_l = n.x * -0.6 + n.y * -0.8;
+            let key = dot_l.max(0.0);
+            let sa = (key * key * (if primary { 38.0 } else { 24.0 } + hover_t * 14.0))
+                .round()
+                .clamp(0.0, 255.0) as u8;
+            mesh.colored_vertex(pos - n * sh_out, Color32::from_rgba_unmultiplied(cr, cg, cb, sa));
+            mesh.colored_vertex(pos - n * sh_in, Color32::from_rgba_unmultiplied(cr, cg, cb, 0));
+        }
+        for i in 0..n_pts {
+            let j = (i + 1) % n_pts;
+            let o0 = sh_base + (i * 2) as u32;
+            let i0 = o0 + 1;
+            let o1 = sh_base + (j * 2) as u32;
+            let i1 = o1 + 1;
+            mesh.add_triangle(o0, o1, i0);
+            mesh.add_triangle(o1, i1, i0);
+        }
+    }
+    mesh
+}
+
+fn paint_liquid_glass_fresnel_rim(
+    painter: &egui::Painter,
+    rect: Rect,
+    radius: f32,
+    primary: bool,
+    hover_t: f32,
+    dark: bool,
+) {
+    let mesh = build_liquid_glass_fresnel_rim_mesh(rect, radius, primary, hover_t, dark);
+    if !mesh.indices.is_empty() {
+        painter.add(egui::Shape::mesh(mesh));
+    }
+}
+
+fn paint_ellipse_stroke(
+    painter: &egui::Painter,
+    center: egui::Pos2,
+    rx: f32,
+    ry: f32,
+    stroke: Stroke,
+) {
+    if rx <= 0.5 || ry <= 0.5 || stroke.color.a() == 0 {
+        return;
+    }
+    let segs = 32usize;
+    let mut pts = Vec::with_capacity(segs);
+    for i in 0..segs {
+        let a = (i as f32 / segs as f32) * std::f32::consts::TAU;
+        pts.push(egui::pos2(center.x + a.cos() * rx, center.y + a.sin() * ry));
+    }
+    painter.add(egui::Shape::closed_line(pts, stroke));
+}
+
 /// Optional subtle tiled physical noise pass for Windows Acrylic surfaces.
 pub fn paint_acrylic_noise_overlay(
     painter: &egui::Painter,
@@ -787,15 +922,15 @@ pub fn paint_material_surface(
 
     match p.button_material {
         ButtonMaterialStyle::LiquidGlass => {
-            // Approved Mockup 1: clear fluid optical water-lens glass (zero muddy shadows, zero plastic split gradients)
+            // Pure calibrated Apple Liquid Glass (zero custom color-theme blending + directional Fresnel rim)
             let r_lg = if is_capsule { max_r } else { radius.max(10.0).min(max_r) };
             let cp = painter.with_clip_rect(rect);
             if primary {
-                let tint_rgb = lerp_color(p.accent, Color32::from_rgb(0x38, 0xBD, 0xF8), 0.38);
+                let tint_rgb = p.accent;
                 let fill_a = if pressed {
-                    172u8
+                    188u8
                 } else {
-                    (132.0 + ht * 32.0).round().min(196.0) as u8
+                    (148.0 + ht * 32.0).round().min(208.0) as u8
                 };
                 painter.rect_filled(
                     rect,
@@ -809,16 +944,11 @@ pub fn paint_material_surface(
                 paint_vertical_gradient_mesh(
                     &cp,
                     sheen_r,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 52),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 56),
                     Color32::from_rgba_unmultiplied(255, 255, 255, 14),
                     Color32::TRANSPARENT,
                 );
-                painter.rect_stroke(
-                    rect,
-                    r_lg,
-                    Stroke::new(1.25_f32, Color32::from_rgba_unmultiplied(224, 247, 255, 214)),
-                    egui::StrokeKind::Inside,
-                );
+                paint_liquid_glass_fresnel_rim(painter, rect, r_lg, true, ht, dark);
             } else {
                 let base_a = if pressed {
                     52u8
@@ -845,20 +975,7 @@ pub fn paint_material_surface(
                     Color32::from_rgba_unmultiplied(255, 255, 255, 6),
                     Color32::TRANSPARENT,
                 );
-                let rim_a = (86.0 + ht * 78.0).round().min(200.0) as u8;
-                painter.rect_stroke(
-                    rect,
-                    r_lg,
-                    Stroke::new(
-                        1.0_f32,
-                        if dark {
-                            Color32::from_rgba_unmultiplied(255, 255, 255, rim_a)
-                        } else {
-                            Color32::from_rgba_unmultiplied(15, 23, 42, (36.0 + ht * 32.0) as u8)
-                        },
-                    ),
-                    egui::StrokeKind::Inside,
-                );
+                paint_liquid_glass_fresnel_rim(painter, rect, r_lg, false, ht, dark);
             }
         }
         ButtonMaterialStyle::WindowsMica => {
@@ -988,12 +1105,7 @@ pub fn paint_material_card(
             let fill = Color32::from_rgba_unmultiplied(20, 34, 52, 182);
             painter.rect_filled(rect, r, fill);
             painter.rect_filled(rect, r, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
-            painter.rect_stroke(
-                rect,
-                r,
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 52)),
-                egui::StrokeKind::Inside,
-            );
+            paint_liquid_glass_fresnel_rim(painter, rect, r, false, 0.12, true);
         }
         ButtonMaterialStyle::WindowsMica => {
             let fill = if dark {
@@ -1060,7 +1172,7 @@ pub fn paint_press_wave(
     let active: Option<(egui::Pos2, std::time::Instant)> = ctx.data(|d| d.get_temp(state_id));
     if let Some((origin, started)) = active {
         let elapsed = started.elapsed().as_secs_f32();
-        let dur = 0.56_f32;
+        let dur = 0.82_f32;
         if elapsed >= dur {
             ctx.data_mut(|d| {
                 d.remove::<(egui::Pos2, std::time::Instant)>(state_id);
@@ -1068,39 +1180,51 @@ pub fn paint_press_wave(
             return;
         }
         let t = (elapsed / dur).clamp(0.0, 1.0);
-        // Crest + wake physics from shade-glass-button-press
-        let reach = (origin.x - rect.min.x).max(rect.max.x - origin.x).hypot((origin.y - rect.min.y).max(rect.max.y - origin.y));
-        let band_w = (rect.height() * 0.45).clamp(12.0, 28.0);
-        let travel = (1.0 - (1.0 - t).powf(1.7)) * (reach + band_w);
-        let fade = (1.0 - t).powf(1.45);
-        let crest_a = (fade * 108.0).round() as u8;
-        let wake_r = (travel - band_w * 0.85).max(2.0);
-        let wake_a = (fade * 52.0).round() as u8;
+        // REA shade-glass-button-press elliptical dual crest + trailing wake physics (aspect = 1.22)
+        let aspect = 1.22_f32;
+        let reach_x = (origin.x - rect.min.x).max(rect.max.x - origin.x);
+        let reach_y = (origin.y - rect.min.y).max(rect.max.y - origin.y) * aspect;
+        let reach = reach_x.hypot(reach_y);
+        let front = (1.0 - (1.0 - t).powf(1.65)) * (reach + 36.0);
+        let crest_fade = 1.0 - ((t - 0.70) / 0.30).clamp(0.0, 1.0);
+        let crest_smooth = crest_fade * crest_fade * (3.0 - 2.0 * crest_fade);
+        let wake_fade = (1.0 - t).clamp(0.0, 1.0);
+        let crest_a = (crest_smooth * (1.0 - t * 0.45) * 116.0).round() as u8;
+        let wake_rx = (front - 22.0).max(2.0);
+        let wake_a = (wake_fade * 46.0).round() as u8;
         let cp = painter.with_clip_rect(rect.shrink(0.8));
-        // Soft wake interior wash
-        cp.circle_filled(
+        // Trailing wake ring
+        paint_ellipse_stroke(
+            &cp,
             origin,
-            wake_r,
-            Color32::from_rgba_unmultiplied(255, 255, 255, wake_a / 2),
+            wake_rx,
+            wake_rx / aspect,
+            Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, wake_a)),
         );
-        // Brief spectral RGB fringe along expanding crest
-        cp.circle_stroke(
+        // Outer cyan (#9EF7ED) + center white crest + inner coral (#FFC1B1) chromatic fringes
+        paint_ellipse_stroke(
+            &cp,
             origin,
-            (travel + 1.8).max(3.0),
-            Stroke::new(1.6_f32, Color32::from_rgba_unmultiplied(125, 211, 252, crest_a / 2)),
+            (front + 1.5).max(3.0),
+            (front + 1.5).max(3.0) / aspect,
+            Stroke::new(1.5_f32, Color32::from_rgba_unmultiplied(0x9E, 0xF7, 0xED, (crest_a as f32 * 0.62) as u8)),
         );
-        cp.circle_stroke(
+        paint_ellipse_stroke(
+            &cp,
             origin,
-            travel.max(3.0),
-            Stroke::new(2.2_f32, Color32::from_rgba_unmultiplied(255, 255, 255, crest_a)),
+            front.max(3.0),
+            front.max(3.0) / aspect,
+            Stroke::new(2.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, crest_a)),
         );
-        cp.circle_stroke(
+        paint_ellipse_stroke(
+            &cp,
             origin,
-            (travel - 1.8).max(2.0),
-            Stroke::new(1.2_f32, Color32::from_rgba_unmultiplied(253, 224, 71, crest_a / 3)),
+            (front - 1.5).max(2.0),
+            (front - 1.5).max(2.0) / aspect,
+            Stroke::new(1.3_f32, Color32::from_rgba_unmultiplied(0xFF, 0xC1, 0xB1, (crest_a as f32 * 0.52) as u8)),
         );
-        // Rim-arrival highlight shimmer as wave reaches button edge
-        let rim_a = ((1.0 - (t - 0.55).abs() * 2.4).clamp(0.0, 1.0) * 90.0).round() as u8;
+        // Rim-arrival highlight shimmer as wave crosses the rounded border
+        let rim_a = ((1.0 - (t - 0.52).abs() * 2.5).clamp(0.0, 1.0) * 86.0).round() as u8;
         if rim_a > 6 {
             painter.rect_stroke(
                 rect,
@@ -1230,7 +1354,7 @@ pub fn palette_with_style(
             p.handle_col = argb_to_color32(s.outline);
         }
         WindowSurfaceStyle::LiquidGlass => {
-            // Approved Mockup 1: ALWAYS dark translucent aurora-glass in both Light and Dark modes
+            // Pure calibrated Apple Liquid Glass palette (always dark aurora; never blends Browser Colors & Themes)
             p.frame_bg = Color32::from_rgb(0x0E, 0x19, 0x29);
             p.canvas = Color32::from_rgb(0x09, 0x12, 0x1F);
             p.surface = Color32::from_rgb(0x1A, 0x2B, 0x3E);
@@ -1241,6 +1365,9 @@ pub fn palette_with_style(
             p.hairline = Color32::from_rgb(0x28, 0x3E, 0x56);
             p.ink = Color32::from_rgb(0xF2, 0xF6, 0xFC);
             p.ink_muted = Color32::from_rgb(0x9C, 0xB4, 0xCC);
+            p.accent = Color32::from_rgb(0x0A, 0x84, 0xFF);
+            p.accent_soft = Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 56);
+            p.accent_on = Color32::WHITE;
             p.tab_active_bg = Color32::from_rgb(0x1F, 0x39, 0x52);
             p.handle_col = Color32::from_rgb(0x7E, 0xA5, 0xC4);
         }
@@ -1611,5 +1738,34 @@ mod tests {
                 "LiquidGlass ink/surface_elevated contrast too low in {mode:?}"
             );
         }
+    }
+
+    #[test]
+    fn liquid_glass_ignores_custom_browser_colors_for_pure_palette() {
+        for mode in [ThemeMode::Paper, ThemeMode::Ink] {
+            let p = palette_with_style(
+                mode,
+                AccentTheme::Blossom,
+                "#C96442",
+                "#F9EFEA",
+                "#FF00FF",
+                "#00FF00",
+                WindowSurfaceStyle::LiquidGlass,
+            );
+            assert_eq!(p.accent, Color32::from_rgb(0x0A, 0x84, 0xFF));
+            assert_eq!(p.accent_on, Color32::WHITE);
+            assert_eq!(p.frame_bg, Color32::from_rgb(0x0E, 0x19, 0x29));
+            assert_eq!(p.tab_active_bg, Color32::from_rgb(0x1F, 0x39, 0x52));
+            assert_eq!(p.handle_col, Color32::from_rgb(0x7E, 0xA5, 0xC4));
+        }
+    }
+
+    #[test]
+    fn fresnel_rim_mesh_has_valid_closed_perimeter() {
+        let rect = Rect::from_min_size(egui::pos2(10.0, 20.0), egui::vec2(140.0, 36.0));
+        let mesh = build_liquid_glass_fresnel_rim_mesh(rect, 12.0, true, 0.5, true);
+        assert!(mesh.vertices.len() >= 72);
+        assert_eq!(mesh.indices.len() % 3, 0);
+        assert!(mesh.vertices.iter().all(|v| v.pos.x.is_finite() && v.pos.y.is_finite()));
     }
 }

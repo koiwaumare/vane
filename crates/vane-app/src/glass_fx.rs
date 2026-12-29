@@ -245,6 +245,42 @@ fn sample_clamped(buf: &[u8], w: usize, h: usize, x: i32, y: i32) -> [u8; 3] {
     [buf[i], buf[i + 1], buf[i + 2]]
 }
 
+#[allow(dead_code)]
+fn sd_rounded_box(px: f32, py: f32, hx: f32, hy: f32, r: f32) -> f32 {
+    let qx = px.abs() - hx + r;
+    let qy = py.abs() - hy + r;
+    qx.max(qy).min(0.0) + qx.max(0.0).hypot(qy.max(0.0)) - r
+}
+
+#[allow(dead_code)]
+fn smoothstep(e0: f32, e1: f32, x: f32) -> f32 {
+    let t = ((x - e0) / (e1 - e0).max(1e-5)).clamp(0.0, 1.0);
+    t * t * (3.0 - 2.0 * t)
+}
+
+/// Exact Snell's law refraction (`n1 = 1.0`, `n2 = 1.46`) for eye ray `(0, 0, -1)`
+/// against bevel normal `N = (nx * tilt, ny * tilt, sqrt(1 - tilt^2))`.
+/// Returns lateral slab displacement `(ray.x / max(0.15, -ray.z), ray.y / max(0.15, -ray.z))`.
+#[allow(dead_code)]
+fn refract_ior_146(nx: f32, ny: f32, tilt: f32) -> (f32, f32) {
+    let t = tilt.clamp(-0.95, 0.95);
+    let nz = (1.0 - t * t).max(0.0).sqrt();
+    let n_x = nx * t;
+    let n_y = ny * t;
+    let eta = 1.0_f32 / 1.46_f32;
+    let cos_i = nz; // -dot((0,0,-1), N) = nz
+    let k = 1.0 - eta * eta * (1.0 - cos_i * cos_i);
+    if k <= 0.0 {
+        return (0.0, 0.0);
+    }
+    let scale = eta * cos_i - k.sqrt();
+    let rx = scale * n_x;
+    let ry = scale * n_y;
+    let rz = -eta + scale * nz;
+    let denom = (-rz).max(0.15);
+    (rx / denom, ry / denom)
+}
+
 /// Processes a captured screen backdrop into a half-resolution optical glass texture
 /// matching the active `WindowSurfaceStyle` and `ButtonMaterialStyle`.
 ///
@@ -279,7 +315,7 @@ pub fn build_glass_backdrop_rgba(
         style == WindowSurfaceStyle::Glass || material == ButtonMaterialStyle::WindowsMica;
 
     if effective_liquid && style != WindowSurfaceStyle::Opaque && style != WindowSurfaceStyle::MaterialYou {
-        // Liquid Glass: crisp frosted blur + radial edge refraction + subtle R/G/B dispersion + saturation boost
+        // REA-verified Liquid Glass: exact rounded-box SDF + Snell (IOR 1.46) + concave counter-curve + Reinhard rim
         separable_blur(&mut buf, dw, dh, if quarter { 3 } else { 5 }, 2);
         let disp = if quarter { 0.5_f32 } else { 1.0_f32 };
         let src = buf.clone();
@@ -288,54 +324,75 @@ pub fn build_glass_backdrop_rgba(
         } else {
             (255.0_f32, 255.0_f32, 255.0_f32, 0.42_f32)
         };
-        let cx = dw as f32 * 0.5;
-        let cy = dh as f32 * 0.5;
+        let hx = (dw as f32 * 0.5).max(1.0);
+        let hy = (dh as f32 * 0.5).max(1.0);
+        let r_corner = (dw.min(dh) as f32 * 0.36).max(4.0);
         for y in 0..dh {
             let fy = y as f32;
-            let dy_n = (fy - cy) / cy.max(1.0);
+            let py = fy - hy;
             for x in 0..dw {
                 let fx = x as f32;
-                let dx_n = (fx - cx) / cx.max(1.0);
-                // Stronger displacement toward bevel shoulders (nikdelvin/liquid-glass lens curve)
-                let edge = dx_n.abs().max(dy_n.abs()).clamp(0.0, 1.0);
-                let t = ((edge - 0.58) / 0.42).clamp(0.0, 1.0);
-                let lens = t * t;
-                let dir_x = dx_n * lens;
-                let dir_y = dy_n * lens;
+                let px = fx - hx;
+                let d = sd_rounded_box(px, py, hx, hy, r_corner);
+                let depth = (-d).max(0.0);
+                // Finite-difference outward normal of rounded-box SDF
+                let gx = sd_rounded_box(px + 0.5, py, hx, hy, r_corner)
+                    - sd_rounded_box(px - 0.5, py, hx, hy, r_corner);
+                let gy = sd_rounded_box(px, py + 0.5, hx, hy, r_corner)
+                    - sd_rounded_box(px, py - 0.5, hx, hy, r_corner);
+                let glen = gx.hypot(gy).max(1e-5);
+                let out_x = gx / glen;
+                let out_y = gy / glen;
+                // REA convex lip + concave counter-curve (refract-liquid-glass)
+                let lip = 1.0 - smoothstep(0.0, r_corner * 0.68, depth);
+                let counter = -0.13 * (-((depth / r_corner - 0.56) / 0.19).powi(2)).exp();
+                let tilt = (0.91 * lip + counter).clamp(-0.95, 0.95);
+                let (sx, sy) = refract_ior_146(out_x, out_y, tilt);
+                let bend_x = fx + sx * r_corner * 0.55 * disp;
+                let bend_y = fy + sy * r_corner * 0.55 * disp;
+                // Grazing-only chromatic dispersion (black-liquid-glass control-lens.glsl)
+                let fringe = 3.0 * lip * lip * disp;
                 let pr = sample_clamped(
                     &src,
                     dw,
                     dh,
-                    (fx - dir_x * (6.0 * disp)).round() as i32,
-                    (fy - dir_y * (4.5 * disp)).round() as i32,
+                    (bend_x + out_x * fringe).round() as i32,
+                    (bend_y + out_y * fringe).round() as i32,
                 );
-                let pg = sample_clamped(
-                    &src,
-                    dw,
-                    dh,
-                    (fx - dir_x * (4.0 * disp)).round() as i32,
-                    (fy - dir_y * (3.0 * disp)).round() as i32,
-                );
+                let pg = sample_clamped(&src, dw, dh, bend_x.round() as i32, bend_y.round() as i32);
                 let pb = sample_clamped(
                     &src,
                     dw,
                     dh,
-                    (fx - dir_x * (2.0 * disp)).round() as i32,
-                    (fy - dir_y * (1.5 * disp)).round() as i32,
+                    (bend_x - out_x * fringe).round() as i32,
+                    (bend_y - out_y * fringe).round() as i32,
                 );
-                let r = pr[0] as f32;
-                let g = pg[1] as f32;
-                let b = pb[2] as f32;
-                // Vibrancy/saturation boost (1.55x) so blurred colors glow through the glass
-                let luma = 0.2126 * r + 0.7152 * g + 0.0722 * b;
+                let r_ch = pr[0] as f32;
+                let g_ch = pg[1] as f32;
+                let b_ch = pb[2] as f32;
+                let luma = 0.2126 * r_ch + 0.7152 * g_ch + 0.0722 * b_ch;
                 let sat = 1.55_f32;
-                let sr = (luma + (r - luma) * sat).clamp(0.0, 255.0);
-                let sg = (luma + (g - luma) * sat).clamp(0.0, 255.0);
-                let sb = (luma + (b - luma) * sat).clamp(0.0, 255.0);
+                let sr = (luma + (r_ch - luma) * sat).clamp(0.0, 255.0);
+                let sg = (luma + (g_ch - luma) * sat).clamp(0.0, 255.0);
+                let sb = (luma + (b_ch - luma) * sat).clamp(0.0, 255.0);
+                let mut fr = sr * (1.0 - tint_a) + tr * tint_a;
+                let mut fg = sg * (1.0 - tint_a) + tg * tint_a;
+                let mut fb = sb * (1.0 - tint_a) + tb * tint_a;
+                // Reinhard-clamped directional 1px rim highlight (control-lens.glsl)
+                let pin = 1.0 - smoothstep(0.15, 1.5, (depth - 1.05).abs());
+                if pin > 0.01 {
+                    let peak = (r_ch.max(g_ch).max(b_ch) / 255.0).clamp(0.0, 1.0);
+                    let plen = px.hypot(py).max(1e-4);
+                    let sweep = ((px / plen) * -0.6 + (py / plen) * -0.8).max(0.0).powi(2);
+                    let rim_gain = pin * (0.24 + 0.14 * sweep + 0.29 * peak / (peak + 0.32));
+                    fr = fr * (1.0 - rim_gain) + 255.0 * rim_gain;
+                    fg = fg * (1.0 - rim_gain) + 255.0 * rim_gain;
+                    fb = fb * (1.0 - rim_gain) + 255.0 * rim_gain;
+                }
                 let oi = (y * dw + x) * 4;
-                buf[oi] = (sr * (1.0 - tint_a) + tr * tint_a).clamp(0.0, 255.0) as u8;
-                buf[oi + 1] = (sg * (1.0 - tint_a) + tg * tint_a).clamp(0.0, 255.0) as u8;
-                buf[oi + 2] = (sb * (1.0 - tint_a) + tb * tint_a).clamp(0.0, 255.0) as u8;
+                buf[oi] = fr.clamp(0.0, 255.0) as u8;
+                buf[oi + 1] = fg.clamp(0.0, 255.0) as u8;
+                buf[oi + 2] = fb.clamp(0.0, 255.0) as u8;
                 buf[oi + 3] = 255;
             }
         }
@@ -526,5 +583,16 @@ mod tests {
         assert_eq!((dw, dh), (200, 100));
         assert_eq!(out.len(), 200 * 100 * 4);
         assert!(out.chunks_exact(4).all(|px| px[3] == 255));
+    }
+
+    #[test]
+    fn rea_snell_ior_146_and_sdf_produce_bounded_physical_refraction() {
+        assert!(sd_rounded_box(0.0, 0.0, 50.0, 25.0, 12.0) < 0.0);
+        assert!(sd_rounded_box(60.0, 0.0, 50.0, 25.0, 12.0) > 0.0);
+        let (fx0, fy0) = refract_ior_146(1.0, 0.0, 0.0);
+        assert!(fx0.abs() < 1e-5 && fy0.abs() < 1e-5);
+        let (fx1, fy1) = refract_ior_146(1.0, 0.0, 0.85);
+        assert!(fx1.is_finite() && fy1.is_finite());
+        assert!(fx1.abs() > 0.1 && fx1.abs() < 3.0);
     }
 }
