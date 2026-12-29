@@ -219,12 +219,9 @@
      ===================================================================== */
   .stage {
     position: relative;
+    display: block;
+    width: 100vw;
     height: 100vh;
-    width: 100%;
-    display: flex;
-    flex-direction: column;
-    align-items: center;
-    justify-content: center;
     padding: 0;
     isolation: isolate;
     overflow: hidden;
@@ -331,17 +328,17 @@
     position: relative;
     width: 100vw;
     height: 100vh;
-    min-height: 100vh;
-    border-radius: 16px;
+    min-height: 0;
+    border-radius: 0;
     background: var(--win-bg);
     -webkit-backdrop-filter: blur(var(--win-blur)) saturate(var(--win-sat)) brightness(var(--win-bright));
     backdrop-filter: blur(var(--win-blur)) saturate(var(--win-sat)) brightness(var(--win-bright));
-    box-shadow: var(--win-shadow);
-    border: 1px solid var(--win-rim);
+    box-shadow: none;
+    border: none;
     display: flex;
     flex-direction: column;
     overflow: hidden;
-    transition: background 320ms var(--ease-out), box-shadow 320ms var(--ease-out), border-color 320ms var(--ease-out);
+    transition: background 320ms var(--ease-out);
   }
 
   /* Subtle top specular reflection lip */
@@ -435,13 +432,14 @@
   /* Viewport holding the 6 screens */
   .screens {
     position: relative;
-    flex: 1;
+    flex: 1 1 auto;
     display: grid;
-    min-height: 492px;
+    min-height: 0;
+    overflow-y: auto;
   }
   .screen {
     grid-area: 1 / 1;
-    padding: 30px 36px 26px;
+    padding: 20px 34px 18px;
     display: flex;
     flex-direction: column;
     justify-content: center;
@@ -1501,16 +1499,16 @@
     position: relative;
   }
   .ticket-card {
-    width: min(640px, 100%);
-    margin: 26px 0 28px;
+    width: min(620px, 100%);
+    margin: 16px 0 18px;
     background: var(--sticker-bg);
     color: var(--sticker-ink);
     border: 4px solid var(--sticker-border);
-    border-radius: 22px;
+    border-radius: 20px;
     box-shadow: var(--cutout-shadow);
     overflow: hidden;
     text-align: left;
-    transform: rotate(-0.8deg);
+    transform: rotate(-0.6deg);
     transition: transform 320ms var(--ease-spring);
   }
   .ticket-card:hover { transform: rotate(0deg) translateY(-2px); }
@@ -1706,7 +1704,7 @@
           <circle cx="178" cy="164" r="17.5" fill="#0A84FF"/>
         </svg>
         <span>Vane Setup</span>
-        <span class="win-brand-ver">1.0.0</span>
+        <span class="win-brand-ver">1.0.1</span>
       </div>
 
       <nav class="step-progress" aria-label="Setup steps">

@@ -1663,6 +1663,9 @@ pub struct AppStateSnapshot {
     pub paused_update_version: String,
     #[serde(default)]
     pub recognized_songs: Vec<RecognizedSongEntry>,
+    // First-run guided tour completion (legacy saved states default to true)
+    #[serde(default = "default_true")]
+    pub onboarding_tour_done: bool,
 }
 
 impl Default for AppStateSnapshot {
@@ -1741,20 +1744,20 @@ impl Default for AppStateSnapshot {
             next_tab_id: 2,
             bookmarks: vec![
                 Bookmark {
-                    title: "Google".to_string(),
-                    url: "https://www.google.com/".to_string(),
-                },
-                Bookmark {
-                    title: "Example".to_string(),
-                    url: "https://example.com/".to_string(),
-                },
-                Bookmark {
                     title: "Rust".to_string(),
                     url: "https://www.rust-lang.org/".to_string(),
                 },
                 Bookmark {
-                    title: "Extensions".to_string(),
-                    url: "vane://extensions".to_string(),
+                    title: "Google".to_string(),
+                    url: "https://www.google.com/".to_string(),
+                },
+                Bookmark {
+                    title: "YouTube".to_string(),
+                    url: "https://www.youtube.com/".to_string(),
+                },
+                Bookmark {
+                    title: "GitHub".to_string(),
+                    url: "https://github.com/".to_string(),
                 },
             ],
             folders: Vec::new(),
@@ -1765,7 +1768,7 @@ impl Default for AppStateSnapshot {
             blocked_log: Vec::new(),
             total_blocked: 0,
             disabled_extensions: BTreeSet::new(),
-            ext_developer_mode: true,
+            ext_developer_mode: false,
             ext_pin_new_to_toolbar: true,
             pinned_extension_ids: Vec::new(),
             window_surface_style: WindowSurfaceStyle::Opaque,
@@ -1828,6 +1831,7 @@ impl Default for AppStateSnapshot {
             site_allow_images: true,
             paused_update_version: String::new(),
             recognized_songs: Vec::new(),
+            onboarding_tour_done: false,
         }
     }
 }
@@ -2194,5 +2198,30 @@ mod tests {
         let json = serde_json::to_string(&st).unwrap();
         let decoded: AppStateSnapshot = serde_json::from_str(&json).unwrap();
         assert!(decoded.liquid_glass_clear_lens);
+    }
+
+    #[test]
+    fn fresh_default_state_enforces_hardened_security_and_clean_favorites() {
+        let st = AppStateSnapshot::default();
+        assert_eq!(st.window_surface_style, WindowSurfaceStyle::Opaque);
+        assert_eq!(st.button_material_style, ButtonMaterialStyle::OpaqueMatte);
+        assert!(!st.onboarding_tour_done);
+        assert!(!st.ext_developer_mode);
+        assert!(st.always_use_https);
+        assert!(st.enforce_transient_activation);
+        assert!(st.neutralize_invisible_overlays);
+        assert!(st.enforce_noopener);
+        assert!(st.block_cross_origin_iframe_redirects);
+        assert!(st.abusive_experience_enforcement);
+        assert!(st.block_third_party_cookies);
+        assert!(st.block_ad_popups);
+        assert!(st.shield.enabled);
+        assert!(st.bookmarks.iter().any(|b| b.title == "Rust" && b.url == "https://www.rust-lang.org/"));
+
+        // Legacy saved state missing onboarding_tour_done defaults to true so existing users aren't interrupted
+        let mut val = serde_json::to_value(&st).unwrap();
+        val.as_object_mut().unwrap().remove("onboarding_tour_done");
+        let legacy: AppStateSnapshot = serde_json::from_value(val).unwrap();
+        assert!(legacy.onboarding_tour_done);
     }
 }

@@ -283,6 +283,8 @@ struct VaneApp {
     downloads_popover_open: bool,
     plugins_popover_open: bool,
     settings_window_open: bool,
+    onboarding_tour_open: bool,
+    onboarding_tour_step: usize,
     settings_section: SettingsSection,
     settings_search: String,
     download_dir_input: String,
@@ -870,6 +872,7 @@ impl VaneApp {
         let applied_theme = Some((state.theme, state.accent));
         let download_dir_input = state.download_dir.clone();
 
+        let onboarding_tour_open = !state.onboarding_tour_done;
         Self {
             app_root: workspace_root,
             state_path,
@@ -922,6 +925,8 @@ impl VaneApp {
             downloads_popover_open: false,
             plugins_popover_open: false,
             settings_window_open: false,
+            onboarding_tour_open,
+            onboarding_tour_step: 0,
             settings_section: SettingsSection::General,
             settings_search: String::new(),
             download_dir_input,
@@ -8807,6 +8812,11 @@ impl eframe::App for VaneApp {
 
         // Floating sleek pill Notice Toast (top-right of webpage viewport)
         self.render_notice_toast_viewport(ctx, p, frame);
+
+        // First-run animated guided tour with directional arrows
+        if self.onboarding_tour_open && !self.settings_window_open {
+            self.render_onboarding_tour_viewport(ctx, p, frame);
+        }
 
         self.refresh_tab_ram_estimates();
 
@@ -18505,6 +18515,11 @@ impl VaneApp {
                                                 }
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 6.0;
+                                                    if widgets::vane_button(ui, win_ctx, "Tour", p).clicked() {
+                                                        self.onboarding_tour_step = 0;
+                                                        self.onboarding_tour_open = true;
+                                                        close_win = true;
+                                                    }
                                                     if widgets::vane_button(ui, win_ctx, "Inspector", p).clicked() {
                                                         let id = self.open_new_tab("vane://inspector", true);
                                                         self.ensure_tab_loaded(id, frame, self.last_pane_rect);
@@ -22982,6 +22997,289 @@ fn vane_toggle(
 }
 
 impl VaneApp {
+    /// First-run animated guided tour card with bouncing directional arrows pointing at real Vane controls.
+    fn render_onboarding_tour_viewport(
+        &mut self,
+        ctx: &egui::Context,
+        p: theme::Palette,
+        frame: &eframe::Frame,
+    ) {
+        if !is_vane_process_foreground()
+            || ctx.input(|i| i.viewport().minimized.unwrap_or(false))
+        {
+            return;
+        }
+        let step = self.onboarding_tour_step.min(5);
+        let root_origin = ctx
+            .input(|i| i.viewport().inner_rect)
+            .map(|r| r.min)
+            .unwrap_or(egui::pos2(120.0, 80.0));
+        let vp_rect = self.last_viewport_logical_rect;
+        let sb_w = if self.state.sidebar_open {
+            self.state.sidebar_width
+        } else {
+            48.0
+        };
+        let card_w = 348.0_f32;
+        let card_h = 198.0_f32;
+
+        // Anchor each step directly beside the real feature + pick arrow direction
+        #[derive(Clone, Copy)]
+        enum TourArrow {
+            None,
+            Up,
+            LeftUp,
+            LeftDown,
+        }
+        let (title, shortcut, body, arrow, raw_x, raw_y, badge_col) = match step {
+            0 => (
+                "Welcome to Vane 1.0",
+                "",
+                "A fast, calm browser built in Rust by KOI. Take a quick 30-second tour of the essentials.",
+                TourArrow::None,
+                root_origin.x + vp_rect.center().x - card_w * 0.5,
+                root_origin.y + vp_rect.center().y - card_h * 0.5,
+                egui::Color32::from_rgb(0x0A, 0x84, 0xFF),
+            ),
+            1 => (
+                "Hidden Floating Search Bar",
+                "Ctrl+K",
+                "Hover near the top edge (or press Ctrl+K) to reveal the sleek floating pill address bar anytime.",
+                TourArrow::Up,
+                root_origin.x + sb_w + ((vp_rect.width() - sb_w) - card_w) * 0.5,
+                root_origin.y + vp_rect.min.y + 42.0,
+                egui::Color32::from_rgb(0x0A, 0x84, 0xFF),
+            ),
+            2 => (
+                "Universal Search & Commands",
+                "Ctrl+Space",
+                "Jump to open tabs, search the active site, calculate math, or convert currency without leaving your page.",
+                TourArrow::None,
+                root_origin.x + vp_rect.center().x - card_w * 0.5,
+                root_origin.y + vp_rect.min.y + 92.0,
+                egui::Color32::from_rgb(0x7C, 0x3A, 0xED),
+            ),
+            3 => (
+                "Vane Acoustics & Auto-PiP",
+                "Audio DSP",
+                "Shape any tab with a 10-band studio EQ, zero-lag stereo width, boost up to 400%, and automatic Picture-in-Picture.",
+                TourArrow::LeftDown,
+                root_origin.x + sb_w + 18.0,
+                root_origin.y + vp_rect.max.y - card_h - 46.0,
+                egui::Color32::from_rgb(0xE1, 0x1D, 0x48),
+            ),
+            4 => (
+                "Vane Shield & Vane Veil",
+                "Ctrl+Shift+N",
+                "Block ads, trackers, and abusive pop-unders automatically. Open ephemeral Veil tabs with zero saved history.",
+                TourArrow::LeftUp,
+                root_origin.x + sb_w + 18.0,
+                root_origin.y + vp_rect.min.y + 38.0,
+                egui::Color32::from_rgb(0x10, 0xB9, 0x81),
+            ),
+            _ => (
+                "Vane Studio & Capture",
+                "Ctrl+Shift+S",
+                "Use the bottom dock to launch built-in PDF Studio, local Notes, or capture full-page screenshots in one click.",
+                TourArrow::LeftDown,
+                root_origin.x + sb_w + 18.0,
+                root_origin.y + vp_rect.max.y - card_h - 24.0,
+                egui::Color32::from_rgb(0xEA, 0x58, 0x0C),
+            ),
+        };
+
+        let tx = motion::spring_float(ctx, egui::Id::new("tour_pos_x"), raw_x, motion::VMotionPreset::Fluid);
+        let ty = motion::spring_float(ctx, egui::Id::new("tour_pos_y"), raw_y, motion::VMotionPreset::Fluid);
+
+        // Draw subtle pulsing highlight cue inside main window (behind floating tour popup)
+        if !motion::is_reduce_motion() && step > 0 {
+            let pulse = (ctx.input(|i| i.time) as f32 * 3.8).sin() * 0.5 + 0.5;
+            let ring_col = badge_col.gamma_multiply(0.32 + pulse * 0.42);
+            let ring_r = match step {
+                1 => egui::Rect::from_center_size(
+                    egui::pos2(sb_w + (vp_rect.width() - sb_w) * 0.5, vp_rect.min.y + 6.0),
+                    egui::vec2(180.0 + pulse * 14.0, 12.0),
+                ),
+                3 => egui::Rect::from_min_size(
+                    egui::pos2(8.0, vp_rect.max.y - 126.0),
+                    egui::vec2((sb_w - 16.0).max(28.0), 68.0),
+                ),
+                4 => egui::Rect::from_min_size(
+                    egui::pos2(8.0, vp_rect.min.y + 42.0),
+                    egui::vec2((sb_w - 16.0).max(28.0), 38.0),
+                ),
+                5 => egui::Rect::from_min_size(
+                    egui::pos2(8.0, vp_rect.max.y - 46.0),
+                    egui::vec2((sb_w - 16.0).max(28.0), 38.0),
+                ),
+                _ => egui::Rect::NOTHING,
+            };
+            if ring_r != egui::Rect::NOTHING {
+                ctx.layer_painter(egui::LayerId::new(egui::Order::Foreground, egui::Id::new("tour_hl_ring")))
+                    .rect_stroke(ring_r, 10.0, egui::Stroke::new(2.5_f32, ring_col), egui::StrokeKind::Outside);
+            }
+            ctx.request_repaint_after(Duration::from_millis(33));
+        }
+
+        let dark = self.dark_mode();
+        let border_rgb = theme::border_rgb_with_custom(
+            self.state.theme,
+            self.state.accent,
+            &self.state.custom_accent_hex,
+        );
+        let mut go_next = false;
+        let mut go_back = false;
+        let mut close_tour = false;
+
+        let vp_id = egui::ViewportId::from_hash_of("vane_onboarding_tour");
+        let builder = popups::make_popup_viewport_builder(
+            "Vane Guide",
+            egui::pos2(tx.round(), ty.round()),
+            egui::vec2(card_w, card_h),
+            false,
+        );
+        ctx.show_viewport_immediate(vp_id, builder, |t_ctx, _class| {
+            configure_child_popup_frame(frame, "Vane Guide", dark, border_rgb);
+            if t_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
+                close_tour = true;
+            }
+            if !motion::is_reduce_motion() {
+                t_ctx.request_repaint_after(Duration::from_millis(33));
+            }
+            let bounce = if motion::is_reduce_motion() {
+                0.0_f32
+            } else {
+                (t_ctx.input(|i| i.time) as f32 * 4.6).sin() * 3.5
+            };
+            let bg = if dark {
+                egui::Color32::from_rgb(0x1E, 0x23, 0x2E)
+            } else {
+                egui::Color32::WHITE
+            };
+            egui::CentralPanel::default()
+                .frame(egui::Frame::new().fill(bg).inner_margin(egui::Margin::same(18)))
+                .show(t_ctx, |ui| {
+                    let full_r = ui.max_rect().expand(18.0);
+                    ui.painter().rect_stroke(
+                        full_r,
+                        0.0,
+                        egui::Stroke::new(1.5_f32, badge_col.gamma_multiply(0.55)),
+                        egui::StrokeKind::Inside,
+                    );
+
+                    // Top bar: animated directional arrow badge / V. logo + step label + close X
+                    ui.horizontal(|ui| {
+                        let (ir, _) = ui.allocate_exact_size(egui::vec2(30.0, 30.0), egui::Sense::hover());
+                        if step == 0 {
+                            icons::paint_vane_logo(ui.painter(), ir.center(), 30.0, p);
+                        } else {
+                            ui.painter().rect_filled(ir, 9.0, badge_col.gamma_multiply(0.15));
+                            let c = ir.center();
+                            let st = egui::Stroke::new(2.2_f32, badge_col);
+                            match arrow {
+                                TourArrow::Up => {
+                                    let dy = -bounce;
+                                    ui.painter().line_segment([c + egui::vec2(0.0, 7.0 + dy), c + egui::vec2(0.0, -7.0 + dy)], st);
+                                    ui.painter().line_segment([c + egui::vec2(-5.5, -1.5 + dy), c + egui::vec2(0.0, -7.0 + dy)], st);
+                                    ui.painter().line_segment([c + egui::vec2(5.5, -1.5 + dy), c + egui::vec2(0.0, -7.0 + dy)], st);
+                                }
+                                TourArrow::LeftUp => {
+                                    let d = bounce * 0.7;
+                                    ui.painter().line_segment([c + egui::vec2(6.0 - d, 6.0 - d), c + egui::vec2(-6.0 - d, -6.0 - d)], st);
+                                    ui.painter().line_segment([c + egui::vec2(-6.0 - d, -6.0 - d), c + egui::vec2(2.0 - d, -6.0 - d)], st);
+                                    ui.painter().line_segment([c + egui::vec2(-6.0 - d, -6.0 - d), c + egui::vec2(-6.0 - d, 2.0 - d)], st);
+                                }
+                                TourArrow::LeftDown => {
+                                    let d = bounce * 0.7;
+                                    ui.painter().line_segment([c + egui::vec2(6.0 - d, -6.0 + d), c + egui::vec2(-6.0 - d, 6.0 + d)], st);
+                                    ui.painter().line_segment([c + egui::vec2(-6.0 - d, 6.0 + d), c + egui::vec2(2.0 - d, 6.0 + d)], st);
+                                    ui.painter().line_segment([c + egui::vec2(-6.0 - d, 6.0 + d), c + egui::vec2(-6.0 - d, -2.0 + d)], st);
+                                }
+                                TourArrow::None => {
+                                    ui.painter().circle_stroke(c, 7.0, st);
+                                    ui.painter().circle_filled(c, 2.8, badge_col);
+                                }
+                            }
+                        }
+                        ui.add_space(6.0);
+                        ui.label(
+                            egui::RichText::new(format!("{} / 6", step + 1))
+                                .size(11.0)
+                                .monospace()
+                                .color(p.ink_muted),
+                        );
+                        if !shortcut.is_empty() {
+                            widgets::vane_semantic_badge(ui, shortcut, widgets::SemanticTone::Accent, p);
+                        }
+                        ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                            let (xr, xresp) = ui.allocate_exact_size(egui::vec2(24.0, 24.0), egui::Sense::click());
+                            if xresp.hovered() {
+                                ui.painter().circle_filled(xr.center(), 10.0, p.surface_hover);
+                                t_ctx.set_cursor_icon(egui::CursorIcon::PointingHand);
+                            }
+                            draw_close_x(ui.painter(), xr.center(), 4.0, p.ink_muted);
+                            if xresp.clicked() {
+                                close_tour = true;
+                            }
+                        });
+                    });
+
+                    ui.add_space(10.0);
+                    ui.label(egui::RichText::new(title).size(15.5).strong().color(p.ink));
+                    ui.add_space(4.0);
+                    ui.label(egui::RichText::new(body).size(12.5).color(p.ink_muted));
+
+                    ui.add_space(14.0);
+                    // Bottom progress dots + navigation controls
+                    ui.with_layout(egui::Layout::bottom_up(egui::Align::Min), |ui| {
+                        ui.horizontal(|ui| {
+                            for i in 0..6usize {
+                                let w = if i == step { 16.0 } else { 6.0 };
+                                let (dr, _) = ui.allocate_exact_size(egui::vec2(w, 6.0), egui::Sense::hover());
+                                let col = if i == step {
+                                    badge_col
+                                } else if i < step {
+                                    badge_col.gamma_multiply(0.45)
+                                } else {
+                                    p.border
+                                };
+                                ui.painter().rect_filled(dr, 999.0, col);
+                            }
+                            ui.with_layout(egui::Layout::right_to_left(egui::Align::Center), |ui| {
+                                let next_lbl = if step == 5 { "Start Browsing" } else { "Next" };
+                                if widgets::vane_primary_button(ui, t_ctx, next_lbl, p).clicked() {
+                                    go_next = true;
+                                }
+                                if step > 0 {
+                                    if widgets::vane_button(ui, t_ctx, "Back", p).clicked() {
+                                        go_back = true;
+                                    }
+                                } else if widgets::vane_button(ui, t_ctx, "Skip", p).clicked() {
+                                    close_tour = true;
+                                }
+                            });
+                        });
+                    });
+                });
+        });
+
+        if close_tour {
+            self.onboarding_tour_open = false;
+            self.state.onboarding_tour_done = true;
+            self.persist();
+        } else if go_back && self.onboarding_tour_step > 0 {
+            self.onboarding_tour_step -= 1;
+        } else if go_next {
+            if self.onboarding_tour_step >= 5 {
+                self.onboarding_tour_open = false;
+                self.state.onboarding_tour_done = true;
+                self.persist();
+            } else {
+                self.onboarding_tour_step += 1;
+            }
+        }
+    }
+
     /// Sleek floating rounded pill notice toast (replaces ugly full-width top banner).
     fn render_notice_toast_viewport(
         &mut self,

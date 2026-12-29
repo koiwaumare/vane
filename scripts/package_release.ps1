@@ -1,39 +1,29 @@
 # Vane release packaging script (Windows x64)
-# Usage: powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1
+# Usage:
+#   powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1
+#     -> Builds clean fresh dist\Vane-Fresh\ + dist\VaneSetup-<ver>.exe + dist\SHA256SUMS.txt
+#        while leaving your existing personal dist\Vane\ completely untouched.
+#   powershell -ExecutionPolicy Bypass -File scripts/package_release.ps1 -UpdatePersonal
+#     -> Also refreshes dist\Vane\ binaries (preserving dist\Vane\vane_state.json).
+
+param(
+    [switch]$UpdatePersonal
+)
 
 $ErrorActionPreference = "Stop"
 $RepoRoot = Split-Path -Parent $PSScriptRoot
 $DistRoot = Join-Path $RepoRoot "dist"
-$DistDir = Join-Path $DistRoot "Vane"
+$FreshDir = Join-Path $DistRoot "Vane-Fresh"
+$PersonalDir = Join-Path $DistRoot "Vane"
 $BinSrc = Join-Path $RepoRoot "target\release\vane-app.exe"
 $WorkerSrc = Join-Path $RepoRoot "target\release\vEngineWorker.exe"
 $SetupStubSrc = Join-Path $RepoRoot "target\release\VaneSetup.exe"
-$ExeDst = Join-Path $DistDir "Vane.exe"
-$WorkerDst = Join-Path $DistDir "vEngineWorker.exe"
-$CefDst = Join-Path $DistDir "runtime\cef"
+$IcoSrc = Join-Path $RepoRoot "crates\vane-app\assets\vane.ico"
 
 if (-not (Test-Path $BinSrc)) {
     throw "Release binary not found at $BinSrc. Run cargo build --release -p vane-app -p vane-worker -p vane-setup first."
 }
 
-New-Item -ItemType Directory -Force -Path $DistDir | Out-Null
-New-Item -ItemType Directory -Force -Path (Join-Path $DistDir "extensions") | Out-Null
-New-Item -ItemType Directory -Force -Path $CefDst | Out-Null
-
-# Preserve user data (vane_state.json, profile, extensions) while refreshing binaries
-Copy-Item -Path $BinSrc -Destination $ExeDst -Force
-if (Test-Path $WorkerSrc) {
-    Copy-Item -Path $WorkerSrc -Destination $WorkerDst -Force
-}
-
-# Sync bundled icon
-$IcoSrc = Join-Path $RepoRoot "crates\vane-app\assets\vane.ico"
-$IcoDst = Join-Path $DistDir "vane.ico"
-if (Test-Path $IcoSrc) {
-    Copy-Item -Path $IcoSrc -Destination $IcoDst -Force
-}
-
-# Sync CEF 158 runtime files (excluding dev libs/headers/bootstrap)
 $LocalSdk = Join-Path $RepoRoot "runtime\cef_sdk"
 $CefSrc = if ($env:CEF_PATH -and (Test-Path (Join-Path $env:CEF_PATH "libcef.dll"))) {
     $env:CEF_PATH
@@ -43,54 +33,94 @@ $CefSrc = if ($env:CEF_PATH -and (Test-Path (Join-Path $env:CEF_PATH "libcef.dll
     Join-Path $env:USERPROFILE ".local\share\cef"
 }
 
-if (Test-Path (Join-Path $CefSrc "libcef.dll")) {
-    $RuntimeFiles = @(
-        "libcef.dll",
-        "chrome_elf.dll",
-        "d3dcompiler_47.dll",
-        "dxcompiler.dll",
-        "dxil.dll",
-        "libEGL.dll",
-        "libGLESv2.dll",
-        "vk_swiftshader.dll",
-        "vk_swiftshader_icd.json",
-        "vulkan-1.dll",
-        "icudtl.dat",
-        "v8_context_snapshot.bin",
-        "resources.pak",
-        "chrome_100_percent.pak",
-        "chrome_200_percent.pak"
+function Sync-VaneBundle {
+    param(
+        [string]$TargetDir,
+        [switch]$CleanProfile
     )
-    foreach ($f in $RuntimeFiles) {
-        $src = Join-Path $CefSrc $f
-        if (Test-Path $src) {
-            Copy-Item -Path $src -Destination (Join-Path $CefDst $f) -Force
+    New-Item -ItemType Directory -Force -Path $TargetDir | Out-Null
+    New-Item -ItemType Directory -Force -Path (Join-Path $TargetDir "extensions") | Out-Null
+    $CefDst = Join-Path $TargetDir "runtime\cef"
+    New-Item -ItemType Directory -Force -Path $CefDst | Out-Null
+
+    if ($CleanProfile) {
+        $StateFile = Join-Path $TargetDir "vane_state.json"
+        if (Test-Path $StateFile) { Remove-Item -Force $StateFile }
+        $ProfileDir = Join-Path $TargetDir "profiles"
+        if (Test-Path $ProfileDir) { Remove-Item -Recurse -Force $ProfileDir }
+    }
+
+    $ExeDst = Join-Path $TargetDir "Vane.exe"
+    $WorkerDst = Join-Path $TargetDir "vEngineWorker.exe"
+    $IcoDst = Join-Path $TargetDir "vane.ico"
+
+    Copy-Item -Path $BinSrc -Destination $ExeDst -Force
+    if (Test-Path $WorkerSrc) {
+        Copy-Item -Path $WorkerSrc -Destination $WorkerDst -Force
+    }
+    if (Test-Path $IcoSrc) {
+        Copy-Item -Path $IcoSrc -Destination $IcoDst -Force
+    }
+
+    if (Test-Path (Join-Path $CefSrc "libcef.dll")) {
+        $RuntimeFiles = @(
+            "libcef.dll",
+            "chrome_elf.dll",
+            "d3dcompiler_47.dll",
+            "dxcompiler.dll",
+            "dxil.dll",
+            "libEGL.dll",
+            "libGLESv2.dll",
+            "vk_swiftshader.dll",
+            "vk_swiftshader_icd.json",
+            "vulkan-1.dll",
+            "icudtl.dat",
+            "v8_context_snapshot.bin",
+            "resources.pak",
+            "chrome_100_percent.pak",
+            "chrome_200_percent.pak"
+        )
+        foreach ($f in $RuntimeFiles) {
+            $src = Join-Path $CefSrc $f
+            if (Test-Path $src) {
+                Copy-Item -Path $src -Destination (Join-Path $CefDst $f) -Force
+            }
         }
+        $LocalesDst = Join-Path $CefDst "locales"
+        New-Item -ItemType Directory -Force -Path $LocalesDst | Out-Null
+        $EnUsSrc = Join-Path $CefSrc "locales\en-US.pak"
+        if (Test-Path $EnUsSrc) {
+            Copy-Item -Path $EnUsSrc -Destination (Join-Path $LocalesDst "en-US.pak") -Force
+        }
+        Write-Host "  CEF Runtime: synced from $CefSrc -> $CefDst"
     }
-    $LocalesDst = Join-Path $CefDst "locales"
-    New-Item -ItemType Directory -Force -Path $LocalesDst | Out-Null
-    $EnUsSrc = Join-Path $CefSrc "locales\en-US.pak"
-    if (Test-Path $EnUsSrc) {
-        Copy-Item -Path $EnUsSrc -Destination (Join-Path $LocalesDst "en-US.pak") -Force
-    }
-    Write-Host "  CEF Runtime: synced from $CefSrc -> $CefDst"
-} else {
-    Write-Warning "CEF runtime not found at $CefSrc (skipping runtime/cef copy)."
 }
 
-$VerInfo = (Get-Item $ExeDst).VersionInfo
+# Always build clean fresh bundle (never touches dist\Vane\ unless -UpdatePersonal is set)
+Sync-VaneBundle -TargetDir $FreshDir -CleanProfile
+$FreshExe = Join-Path $FreshDir "Vane.exe"
+$FreshWorker = Join-Path $FreshDir "vEngineWorker.exe"
+$FreshIco = Join-Path $FreshDir "vane.ico"
+$VerInfo = (Get-Item $FreshExe).VersionInfo
 $ProdVer = $VerInfo.ProductVersion
-Write-Host "Packaged: $ExeDst"
+Write-Host "Packaged Clean Fresh: $FreshExe"
 Write-Host "  Product:     $($VerInfo.ProductName)"
 Write-Host "  FileVersion: $($VerInfo.FileVersion)"
 Write-Host "  ProdVersion: $ProdVer"
-Write-Host "  Size:        $([math]::Round((Get-Item $ExeDst).Length / 1MB, 2)) MB"
-if (Test-Path $WorkerDst) {
-    $WVer = (Get-Item $WorkerDst).VersionInfo
-    Write-Host "Packaged: $WorkerDst (v$($WVer.FileVersion), $([math]::Round((Get-Item $WorkerDst).Length / 1MB, 2)) MB)"
+Write-Host "  Size:        $([math]::Round((Get-Item $FreshExe).Length / 1MB, 2)) MB"
+if (Test-Path $FreshWorker) {
+    $WVer = (Get-Item $FreshWorker).VersionInfo
+    Write-Host "Packaged Clean Fresh: $FreshWorker (v$($WVer.FileVersion), $([math]::Round((Get-Item $FreshWorker).Length / 1MB, 2)) MB)"
 }
 
-# Build standalone self-extracting VaneSetup-<ver>.exe
+if ($UpdatePersonal) {
+    Sync-VaneBundle -TargetDir $PersonalDir
+    Write-Host "Refreshed Personal Bundle: $(Join-Path $PersonalDir 'Vane.exe') (state preserved)"
+} else {
+    Write-Host "Preserved Personal Bundle: $PersonalDir (untouched)"
+}
+
+# Build standalone self-extracting VaneSetup-<ver>.exe from clean fresh binaries
 if (Test-Path $SetupStubSrc) {
     $StageDir = Join-Path $DistRoot "_sfx_stage"
     $PayloadZip = Join-Path $DistRoot "_sfx_payload.zip"
@@ -100,12 +130,12 @@ if (Test-Path $SetupStubSrc) {
     if (Test-Path $SetupOut) { Remove-Item -Force $SetupOut }
     New-Item -ItemType Directory -Force -Path $StageDir | Out-Null
 
-    Copy-Item -Path $ExeDst -Destination (Join-Path $StageDir "Vane.exe") -Force
-    if (Test-Path $WorkerDst) {
-        Copy-Item -Path $WorkerDst -Destination (Join-Path $StageDir "vEngineWorker.exe") -Force
+    Copy-Item -Path $FreshExe -Destination (Join-Path $StageDir "Vane.exe") -Force
+    if (Test-Path $FreshWorker) {
+        Copy-Item -Path $FreshWorker -Destination (Join-Path $StageDir "vEngineWorker.exe") -Force
     }
-    if (Test-Path $IcoDst) {
-        Copy-Item -Path $IcoDst -Destination (Join-Path $StageDir "vane.ico") -Force
+    if (Test-Path $FreshIco) {
+        Copy-Item -Path $FreshIco -Destination (Join-Path $StageDir "vane.ico") -Force
     }
 
     Compress-Archive -Path (Join-Path $StageDir "*") -DestinationPath $PayloadZip -CompressionLevel Optimal -Force
@@ -127,7 +157,6 @@ if (Test-Path $SetupStubSrc) {
     Remove-Item -Recurse -Force $StageDir
     Remove-Item -Force $PayloadZip
 
-    # Verify SHA-256 checksum manifest
     $Hash = (Get-FileHash -Path $SetupOut -Algorithm SHA256).Hash.ToLowerInvariant()
     $SumLine = "$Hash  VaneSetup-$ProdVer.exe"
     $SumPath = Join-Path $DistRoot "SHA256SUMS.txt"

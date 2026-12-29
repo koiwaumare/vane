@@ -5141,19 +5141,12 @@ fn build_newtab(data: &InternalPageData) -> (String, String) {
     };
 
     let mut favs_html = String::new();
-    let mut fav_entries: Vec<(String, String)> = if data.show_newtab_pins {
+    let fav_entries: Vec<(String, String)> = if data.show_newtab_pins {
         data.bookmarks.iter().take(12).cloned().collect()
     } else {
         Vec::new()
     };
-    if data.is_private
-        && !fav_entries
-            .iter()
-            .any(|(_, u)| u.to_ascii_lowercase().contains("theporndudes.com"))
-    {
-        fav_entries.push(("ThePornDudes".to_string(), "https://theporndudes.com/".to_string()));
-    }
-    if !fav_entries.is_empty() && (data.show_newtab_pins || data.is_private) {
+    if !fav_entries.is_empty() && data.show_newtab_pins {
         favs_html.push_str(r#"<section class="vane-section" aria-label="Favorites"><h2 class="vane-section-title">Favorites</h2><div class="fav-grid">"#);
         for (title, url) in &fav_entries {
             let short = html_escape(title);
@@ -9182,7 +9175,6 @@ mod tests {
         assert!(html_new.contains("Sample Tech Story"));
         assert!(html_new.contains("prefers-reduced-motion"));
         assert!(!html_new.contains("metric-val"));
-        assert!(!html_new.contains("theporndudes.com"));
 
         let (t_insp, html_insp) = build_internal_page_html("vane://inspector", &data);
         assert_eq!(t_insp, "Runtime Inspector");
@@ -9257,8 +9249,6 @@ mod tests {
         assert!(!html_veil.contains("InPrivate"));
         assert!(!html_veil.contains("Private Browsing"));
         assert!(html_veil.contains(".newtab-wrap.is-private.card-glass"));
-        assert!(html_veil.contains("https://theporndudes.com/"));
-        assert!(html_veil.contains("ThePornDudes"));
     }
 
     #[test]

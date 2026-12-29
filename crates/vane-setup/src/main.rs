@@ -15,7 +15,7 @@ use vane_core::{
 };
 use windows_sys::Win32::Foundation::{HWND, LPARAM, LRESULT, RECT, WPARAM};
 use windows_sys::Win32::Graphics::Dwm::{DwmSetWindowAttribute, DWMWA_WINDOW_CORNER_PREFERENCE};
-use windows_sys::Win32::Graphics::Gdi::{UpdateWindow, COLOR_WINDOW};
+use windows_sys::Win32::Graphics::Gdi::{GetDC, GetDeviceCaps, ReleaseDC, UpdateWindow, COLOR_WINDOW};
 use windows_sys::Win32::System::LibraryLoader::GetModuleHandleW;
 use windows_sys::Win32::System::Registry::{
     RegCloseKey, RegCreateKeyExW, RegDeleteTreeW, RegSetValueExW, HKEY, HKEY_CURRENT_USER,
@@ -268,6 +268,7 @@ fn build_initial_state_from_setup(
     state.enable_vane_acoustics = opts.acoustics;
     state.pdf_studio_enabled = opts.studio;
     state.enable_smart_memory = opts.smart_memory;
+    state.onboarding_tour_done = false;
     state
 }
 
@@ -639,10 +640,19 @@ fn main() {
         };
         let _ = RegisterClassW(&wc);
 
-        let win_w = 920;
-        let win_h = 620;
-        let sx = GetSystemMetrics(SM_CXSCREEN);
-        let sy = GetSystemMetrics(SM_CYSCREEN);
+        let hdc = GetDC(std::ptr::null_mut());
+        let dpi = if !hdc.is_null() {
+            let d = GetDeviceCaps(hdc, 88); // LOGPIXELSX
+            let _ = ReleaseDC(std::ptr::null_mut(), hdc);
+            if d > 0 { d } else { 96 }
+        } else {
+            96
+        };
+        let scale = (dpi as f32 / 96.0).clamp(1.0, 2.5);
+        let sx = GetSystemMetrics(SM_CXSCREEN).max(640);
+        let sy = GetSystemMetrics(SM_CYSCREEN).max(480);
+        let win_w = ((940.0 * scale).round() as i32).min(sx - 32).max(640);
+        let win_h = ((660.0 * scale).round() as i32).min(sy - 64).max(480);
         let px = ((sx - win_w) / 2).max(0);
         let py = ((sy - win_h) / 2).max(0);
 
@@ -811,6 +821,35 @@ mod tests {
         let extracted = extract_embedded_zip(&fake_exe, &out_dir, &tx, 0).unwrap();
         assert!(extracted);
         assert_eq!(fs::read(out_dir.join("Vane.exe")).unwrap(), b"hello-vane");
+        let _ = fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn extract_embedded_zip_rejects_path_traversal_entries() {
+        let dir = std::env::temp_dir().join("vane_setup_zip_slip_test");
+        let _ = fs::remove_dir_all(&dir);
+        let nested = dir.join("nested");
+        fs::create_dir_all(&nested).unwrap();
+        let fake_exe = nested.join("fake_setup.exe");
+        let mut buf = b"MZ-FAKE-STUB".to_vec();
+        let cursor = std::io::Cursor::new(Vec::<u8>::new());
+        let mut zw = zip::ZipWriter::new(cursor);
+        let opts = zip::write::SimpleFileOptions::default();
+        zw.start_file("../evil.dll", opts).unwrap();
+        zw.write_all(b"bad").unwrap();
+        zw.start_file("Vane.exe", opts).unwrap();
+        zw.write_all(b"ok").unwrap();
+        let zip_bytes = zw.finish().unwrap().into_inner();
+        buf.extend_from_slice(&zip_bytes);
+        fs::write(&fake_exe, &buf).unwrap();
+
+        let out_dir = nested.join("out");
+        fs::create_dir_all(&out_dir).unwrap();
+        let (tx, _rx) = mpsc::channel();
+        let extracted = extract_embedded_zip(&fake_exe, &out_dir, &tx, 0).unwrap();
+        assert!(extracted);
+        assert_eq!(fs::read(out_dir.join("Vane.exe")).unwrap(), b"ok");
+        assert!(!nested.join("evil.dll").exists());
         let _ = fs::remove_dir_all(&dir);
     }
 }
