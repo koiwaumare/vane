@@ -1545,6 +1545,8 @@ pub struct AppStateSnapshot {
     #[serde(default)]
     pub custom_button_material: bool,
     #[serde(default)]
+    pub liquid_glass_clear_lens: bool,
+    #[serde(default)]
     pub captures: Vec<CaptureEntry>,
     #[serde(default = "default_true")]
     pub auto_group_on_open: bool,
@@ -1769,6 +1771,7 @@ impl Default for AppStateSnapshot {
             window_surface_style: WindowSurfaceStyle::Opaque,
             button_material_style: ButtonMaterialStyle::OpaqueMatte,
             custom_button_material: false,
+            liquid_glass_clear_lens: false,
             captures: Vec::new(),
             auto_group_on_open: true,
             auto_group_rules: default_auto_group_rules(),
@@ -2177,5 +2180,19 @@ mod tests {
         };
         let s = serde_json::to_string(&entry).unwrap();
         assert_eq!(serde_json::from_str::<CaptureEntry>(&s).unwrap(), entry);
+    }
+
+    #[test]
+    fn liquid_glass_clear_lens_defaults_false_and_round_trips() {
+        let mut st = AppStateSnapshot::default();
+        assert!(!st.liquid_glass_clear_lens);
+        let mut val = serde_json::to_value(&st).unwrap();
+        val.as_object_mut().unwrap().remove("liquid_glass_clear_lens");
+        let legacy: AppStateSnapshot = serde_json::from_value(val).unwrap();
+        assert!(!legacy.liquid_glass_clear_lens);
+        st.liquid_glass_clear_lens = true;
+        let json = serde_json::to_string(&st).unwrap();
+        let decoded: AppStateSnapshot = serde_json::from_str(&json).unwrap();
+        assert!(decoded.liquid_glass_clear_lens);
     }
 }

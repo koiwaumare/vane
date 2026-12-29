@@ -25,11 +25,17 @@ pub struct Palette {
     pub error: Color32,
     pub close_hover: Color32,
     pub button_material: ButtonMaterialStyle,
+    pub clear_lens: bool,
 }
 
 impl Palette {
     pub fn with_button_material(mut self, m: ButtonMaterialStyle) -> Self {
         self.button_material = m;
+        self
+    }
+
+    pub fn with_clear_lens(mut self, enabled: bool) -> Self {
+        self.clear_lens = enabled;
         self
     }
 
@@ -99,6 +105,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Paper, AccentTheme::Blossom) => Palette {
             frame_bg: Color32::from_rgb(0xFA, 0xE8, 0xEE),
@@ -121,6 +128,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Paper, AccentTheme::Sage) => Palette {
             frame_bg: Color32::from_rgb(0xE4, 0xF2, 0xEC),
@@ -143,6 +151,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Paper, AccentTheme::Lavender) => Palette {
             frame_bg: Color32::from_rgb(0xEE, 0xEA, 0xFA),
@@ -165,6 +174,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Paper, AccentTheme::Paper) => Palette {
             frame_bg: Color32::from_rgb(0xF1, 0xF2, 0xF5),
@@ -187,6 +197,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xC8, 0x28, 0x36),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         // Dark mode: Obsidian-Graphite Hybrid (neutral matte, focused accents)
         (ThemeMode::Ink, AccentTheme::Cloud) => Palette {
@@ -210,6 +221,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Ink, AccentTheme::Blossom) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -232,6 +244,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Ink, AccentTheme::Sage) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -254,6 +267,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Ink, AccentTheme::Lavender) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -276,6 +290,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
         (ThemeMode::Ink, AccentTheme::Paper) => Palette {
             frame_bg: Color32::from_rgb(0x12, 0x14, 0x18),
@@ -298,6 +313,7 @@ pub fn palette(mode: ThemeMode, accent: AccentTheme) -> Palette {
             error: Color32::from_rgb(0xF4, 0x6A, 0x72),
             close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
             button_material: bm,
+            clear_lens: false,
         },
     }
 }
@@ -444,6 +460,7 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
                 error: Color32::from_rgb(0xC8, 0x28, 0x36),
                 close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
                 button_material: ButtonMaterialStyle::LiquidGlass,
+                clear_lens: false,
             }
         }
         ThemeMode::Ink => {
@@ -479,6 +496,7 @@ pub fn palette_with_custom(mode: ThemeMode, accent: AccentTheme, custom_hex: &st
                 error: Color32::from_rgb(0xF4, 0x6A, 0x72),
                 close_hover: Color32::from_rgb(0xD9, 0x38, 0x2E),
                 button_material: ButtonMaterialStyle::LiquidGlass,
+                clear_lens: false,
             }
         }
     }
@@ -652,30 +670,63 @@ pub fn paint_window_ambient_backdrop(
     let cp = painter.with_clip_rect(rect);
     match style {
         WindowSurfaceStyle::LiquidGlass => {
-            // Approved Mockup 1: dark translucent teal-cobalt aurora glass (always dark in Light & Dark)
-            let top = Color32::from_rgb(0x0B, 0x16, 0x26);
-            let mid = Color32::from_rgb(0x10, 0x28, 0x3A);
-            let bot = Color32::from_rgb(0x09, 0x13, 0x22);
-            paint_vertical_gradient_mesh(&cp, rect, top, mid, bot);
-            cp.circle_filled(
-                egui::pos2(rect.min.x + rect.width() * 0.28, rect.min.y + rect.height() * 0.42),
-                rect.width().max(260.0) * 0.62,
-                Color32::from_rgba_unmultiplied(0x14, 0x94, 0xA6, 46),
-            );
-            cp.circle_filled(
-                egui::pos2(rect.max.x - rect.width() * 0.16, rect.min.y + rect.height() * 0.66),
-                rect.width().max(260.0) * 0.56,
-                Color32::from_rgba_unmultiplied(0x25, 0x63, 0xEB, 36),
-            );
-            cp.circle_filled(
-                egui::pos2(rect.min.x + rect.width() * 0.08, rect.min.y + rect.height() * 0.12),
-                rect.width().max(220.0) * 0.42,
-                Color32::from_rgba_unmultiplied(0x38, 0xBD, 0xF8, 22),
-            );
-            cp.line_segment(
-                [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
-                Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 62)),
-            );
+            if p.clear_lens {
+                // Experimental Clear Lens: ultra-clear crystal base with subtle optical caustic sheen
+                let (top, mid, bot, lip_a, c1, c2) = if dark {
+                    (
+                        Color32::from_rgb(0x0D, 0x11, 0x1C),
+                        Color32::from_rgb(0x14, 0x1A, 0x29),
+                        Color32::from_rgb(0x0B, 0x0F, 0x19),
+                        90u8,
+                        Color32::from_rgba_unmultiplied(0x9E, 0xF7, 0xED, 22),
+                        Color32::from_rgba_unmultiplied(0xFF, 0xC1, 0xB1, 16),
+                    )
+                } else {
+                    (
+                        Color32::from_rgb(0xE8, 0xF0, 0xFA),
+                        Color32::from_rgb(0xF3, 0xF7, 0xFD),
+                        Color32::from_rgb(0xE4, 0xED, 0xF8),
+                        235u8,
+                        Color32::from_rgba_unmultiplied(0x9E, 0xF7, 0xED, 32),
+                        Color32::from_rgba_unmultiplied(0xFF, 0xC1, 0xB1, 22),
+                    )
+                };
+                paint_vertical_gradient_mesh(&cp, rect, top, mid, bot);
+                cp.circle_filled(
+                    egui::pos2(rect.min.x + rect.width() * 0.16, rect.min.y + rect.height() * 0.14),
+                    rect.width().max(220.0) * 0.48,
+                    c1,
+                );
+                cp.circle_filled(
+                    egui::pos2(rect.max.x - rect.width() * 0.14, rect.max.y - rect.height() * 0.16),
+                    rect.width().max(220.0) * 0.44,
+                    c2,
+                );
+                cp.line_segment(
+                    [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, lip_a)),
+                );
+            } else if dark {
+                // Dark Smoked Crystal: calm obsidian-graphite smoked glass (zero cyan/teal wall)
+                let top = Color32::from_rgb(0x11, 0x15, 0x20);
+                let mid = Color32::from_rgb(0x16, 0x1B, 0x29);
+                let bot = Color32::from_rgb(0x0F, 0x13, 0x1D);
+                paint_vertical_gradient_mesh(&cp, rect, top, mid, bot);
+                cp.line_segment(
+                    [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 48)),
+                );
+            } else {
+                // Light Frosted Crystal: calm luminous daylight crystal mist matching briefing cards
+                let top = Color32::from_rgb(0xEB, 0xF0, 0xF8);
+                let mid = Color32::from_rgb(0xF4, 0xF7, 0xFC);
+                let bot = Color32::from_rgb(0xE8, 0xEE, 0xF7);
+                paint_vertical_gradient_mesh(&cp, rect, top, mid, bot);
+                cp.line_segment(
+                    [egui::pos2(rect.min.x, rect.min.y + 0.5), egui::pos2(rect.max.x, rect.min.y + 0.5)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 230)),
+                );
+            }
         }
         WindowSurfaceStyle::Glass => {
             // Approved Mockup 3 (Mica): calm single-tone ambient luminance drift (zero bokeh noise)
@@ -922,15 +973,17 @@ pub fn paint_material_surface(
 
     match p.button_material {
         ButtonMaterialStyle::LiquidGlass => {
-            // Pure calibrated Apple Liquid Glass (zero custom color-theme blending + directional Fresnel rim)
+            // Pure unblended Liquid Glass: Frosted Crystal (Light), Smoked Crystal (Dark), Clear Lens (Experimental)
             let r_lg = if is_capsule { max_r } else { radius.max(10.0).min(max_r) };
             let cp = painter.with_clip_rect(rect);
             if primary {
                 let tint_rgb = p.accent;
                 let fill_a = if pressed {
-                    188u8
+                    206u8
+                } else if p.clear_lens {
+                    (156.0 + ht * 32.0).round().min(212.0) as u8
                 } else {
-                    (148.0 + ht * 32.0).round().min(208.0) as u8
+                    (208.0 + ht * 24.0).round().min(242.0) as u8
                 };
                 painter.rect_filled(
                     rect,
@@ -944,25 +997,46 @@ pub fn paint_material_surface(
                 paint_vertical_gradient_mesh(
                     &cp,
                     sheen_r,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 56),
-                    Color32::from_rgba_unmultiplied(255, 255, 255, 14),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 64),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 16),
                     Color32::TRANSPARENT,
                 );
-                paint_liquid_glass_fresnel_rim(painter, rect, r_lg, true, ht, dark);
-            } else {
-                let base_a = if pressed {
-                    52u8
+                paint_liquid_glass_fresnel_rim(
+                    painter,
+                    rect,
+                    r_lg,
+                    true,
+                    if p.clear_lens { ht.max(0.45) } else { ht },
+                    dark,
+                );
+            } else if p.clear_lens {
+                // Experimental Clear Lens: ultra-clear glass with boosted specular Fresnel rim
+                let fill = if dark {
+                    let a = if pressed { 44u8 } else { (20.0 + ht * 18.0).round() as u8 };
+                    Color32::from_rgba_unmultiplied(255, 255, 255, a)
                 } else {
-                    (22.0 + ht * 20.0).round() as u8
+                    let a = if pressed { 118u8 } else { (72.0 + ht * 42.0).round() as u8 };
+                    Color32::from_rgba_unmultiplied(255, 255, 255, a)
+                };
+                painter.rect_filled(rect, r_lg, fill);
+                let outer_rim = if dark {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 48)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 190)
+                };
+                painter.rect_stroke(rect, r_lg, Stroke::new(1.0_f32, outer_rim), egui::StrokeKind::Inside);
+                paint_liquid_glass_fresnel_rim(painter, rect, r_lg, false, ht.max(0.45), dark);
+            } else if dark {
+                // Dark Smoked Crystal secondary control
+                let base_a = if pressed {
+                    58u8
+                } else {
+                    (24.0 + ht * 20.0).round() as u8
                 };
                 painter.rect_filled(
                     rect,
                     r_lg,
-                    if dark {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, base_a)
-                    } else {
-                        Color32::from_rgba_unmultiplied(255, 255, 255, (148.0 + ht * 44.0).min(220.0) as u8)
-                    },
+                    Color32::from_rgba_unmultiplied(255, 255, 255, base_a),
                 );
                 let sheen_r = Rect::from_min_max(
                     rect.min,
@@ -971,11 +1045,41 @@ pub fn paint_material_surface(
                 paint_vertical_gradient_mesh(
                     &cp,
                     sheen_r,
-                    Color32::from_rgba_unmultiplied(255, 255, 255, if dark { 32 } else { 88 }),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 30),
                     Color32::from_rgba_unmultiplied(255, 255, 255, 6),
                     Color32::TRANSPARENT,
                 );
-                paint_liquid_glass_fresnel_rim(painter, rect, r_lg, false, ht, dark);
+                paint_liquid_glass_fresnel_rim(painter, rect, r_lg, false, ht, true);
+            } else {
+                // Light Frosted Crystal secondary control (matches green-circled briefing cards)
+                let base_a = if pressed {
+                    236u8
+                } else {
+                    (168.0 + ht * 54.0).round().min(228.0) as u8
+                };
+                painter.rect_filled(
+                    rect,
+                    r_lg,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, base_a),
+                );
+                let sheen_r = Rect::from_min_max(
+                    rect.min,
+                    egui::pos2(rect.max.x, rect.min.y + rect.height() * 0.38),
+                );
+                paint_vertical_gradient_mesh(
+                    &cp,
+                    sheen_r,
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 110),
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 18),
+                    Color32::TRANSPARENT,
+                );
+                painter.rect_stroke(
+                    rect,
+                    r_lg,
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(15, 23, 42, 26)),
+                    egui::StrokeKind::Inside,
+                );
+                paint_liquid_glass_fresnel_rim(painter, rect, r_lg, false, ht, false);
             }
         }
         ButtonMaterialStyle::WindowsMica => {
@@ -1102,10 +1206,46 @@ pub fn paint_material_card(
 
     match p.button_material {
         ButtonMaterialStyle::LiquidGlass => {
-            let fill = Color32::from_rgba_unmultiplied(20, 34, 52, 182);
-            painter.rect_filled(rect, r, fill);
-            painter.rect_filled(rect, r, Color32::from_rgba_unmultiplied(255, 255, 255, 14));
-            paint_liquid_glass_fresnel_rim(painter, rect, r, false, 0.12, true);
+            if p.clear_lens {
+                let fill = if dark {
+                    Color32::from_rgba_unmultiplied(18, 22, 34, 96)
+                } else {
+                    Color32::from_rgba_unmultiplied(255, 255, 255, 92)
+                };
+                painter.rect_filled(rect, r, fill);
+                // Subtle caustic edge tint (cyan top-left, peach bottom-right)
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + r * 0.6, rect.min.y + 1.0), egui::pos2(rect.max.x - r * 0.6, rect.min.y + 1.0)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0x9E, 0xF7, 0xED, if dark { 64 } else { 96 })),
+                );
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + r * 0.6, rect.max.y - 1.0), egui::pos2(rect.max.x - r * 0.6, rect.max.y - 1.0)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(0xFF, 0xC1, 0xB1, if dark { 42 } else { 64 })),
+                );
+                paint_liquid_glass_fresnel_rim(painter, rect, r, false, 0.52, dark);
+            } else if dark {
+                let fill = Color32::from_rgba_unmultiplied(18, 22, 34, 192);
+                painter.rect_filled(rect, r, fill);
+                painter.rect_filled(rect, r, Color32::from_rgba_unmultiplied(255, 255, 255, 10));
+                paint_liquid_glass_fresnel_rim(painter, rect, r, false, 0.14, true);
+            } else {
+                // Light Frosted Crystal card matching the green-circled briefing cards (0.82 opacity)
+                let outer = rect.translate(egui::vec2(0.0, 4.0)).expand2(egui::vec2(1.0, 1.0));
+                painter.rect_filled(outer, r + 1.0, Color32::from_rgba_unmultiplied(0x0E, 0x15, 0x24, 16));
+                let fill = Color32::from_rgba_unmultiplied(255, 255, 255, 210);
+                painter.rect_filled(rect, r, fill);
+                painter.rect_stroke(
+                    rect,
+                    r,
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(15, 23, 42, 20)),
+                    egui::StrokeKind::Inside,
+                );
+                painter.line_segment(
+                    [egui::pos2(rect.min.x + r * 0.6, rect.min.y + 1.0), egui::pos2(rect.max.x - r * 0.6, rect.min.y + 1.0)],
+                    Stroke::new(1.0_f32, Color32::from_rgba_unmultiplied(255, 255, 255, 232)),
+                );
+                paint_liquid_glass_fresnel_rim(painter, rect, r, false, 0.12, false);
+            }
         }
         ButtonMaterialStyle::WindowsMica => {
             let fill = if dark {
@@ -1354,22 +1494,41 @@ pub fn palette_with_style(
             p.handle_col = argb_to_color32(s.outline);
         }
         WindowSurfaceStyle::LiquidGlass => {
-            // Pure calibrated Apple Liquid Glass palette (always dark aurora; never blends Browser Colors & Themes)
-            p.frame_bg = Color32::from_rgb(0x0E, 0x19, 0x29);
-            p.canvas = Color32::from_rgb(0x09, 0x12, 0x1F);
-            p.surface = Color32::from_rgb(0x1A, 0x2B, 0x3E);
-            p.surface_hover = Color32::from_rgb(0x24, 0x3A, 0x52);
-            p.surface_active = Color32::from_rgb(0x2C, 0x46, 0x63);
-            p.surface_elevated = Color32::from_rgb(0x15, 0x24, 0x36);
-            p.border = Color32::from_rgb(0x4A, 0x69, 0x84);
-            p.hairline = Color32::from_rgb(0x28, 0x3E, 0x56);
-            p.ink = Color32::from_rgb(0xF2, 0xF6, 0xFC);
-            p.ink_muted = Color32::from_rgb(0x9C, 0xB4, 0xCC);
-            p.accent = Color32::from_rgb(0x0A, 0x84, 0xFF);
-            p.accent_soft = Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 56);
-            p.accent_on = Color32::WHITE;
-            p.tab_active_bg = Color32::from_rgb(0x1F, 0x39, 0x52);
-            p.handle_col = Color32::from_rgb(0x7E, 0xA5, 0xC4);
+            // Pure calibrated unblended Liquid Glass palette (never blends Browser Colors & Themes):
+            // Light = Frosted Crystal (matches briefing cards), Dark = Smoked Crystal.
+            if dark {
+                p.frame_bg = Color32::from_rgb(0x12, 0x16, 0x22);
+                p.canvas = Color32::from_rgb(0x0B, 0x0E, 0x16);
+                p.surface = Color32::from_rgb(0x1B, 0x21, 0x30);
+                p.surface_hover = Color32::from_rgb(0x24, 0x2B, 0x3E);
+                p.surface_active = Color32::from_rgb(0x28, 0x30, 0x44);
+                p.surface_elevated = Color32::from_rgb(0x18, 0x1D, 0x2B);
+                p.border = Color32::from_rgb(0x32, 0x3B, 0x50);
+                p.hairline = Color32::from_rgb(0x23, 0x2A, 0x3B);
+                p.ink = Color32::from_rgb(0xF8, 0xFA, 0xFC);
+                p.ink_muted = Color32::from_rgb(0x94, 0xA3, 0xB8);
+                p.accent = Color32::from_rgb(0x0A, 0x84, 0xFF);
+                p.accent_soft = Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 52);
+                p.accent_on = Color32::WHITE;
+                p.tab_active_bg = Color32::from_rgb(0x28, 0x30, 0x44);
+                p.handle_col = Color32::from_rgb(0x94, 0xA3, 0xB8);
+            } else {
+                p.frame_bg = Color32::from_rgb(0xEB, 0xF0, 0xF8);
+                p.canvas = Color32::from_rgb(0xF4, 0xF7, 0xFC);
+                p.surface = Color32::from_rgb(0xF7, 0xFA, 0xFE);
+                p.surface_hover = Color32::WHITE;
+                p.surface_active = Color32::WHITE;
+                p.surface_elevated = Color32::from_rgb(0xFA, 0xFB, 0xFD);
+                p.border = Color32::from_rgb(0xD6, 0xDF, 0xEC);
+                p.hairline = Color32::from_rgb(0xE2, 0xE9, 0xF3);
+                p.ink = Color32::from_rgb(0x0F, 0x17, 0x2A);
+                p.ink_muted = Color32::from_rgb(0x47, 0x55, 0x69);
+                p.accent = Color32::from_rgb(0x0A, 0x84, 0xFF);
+                p.accent_soft = Color32::from_rgba_unmultiplied(0x0A, 0x84, 0xFF, 34);
+                p.accent_on = Color32::WHITE;
+                p.tab_active_bg = Color32::WHITE;
+                p.handle_col = Color32::from_rgb(0x64, 0x74, 0x8B);
+            }
         }
         WindowSurfaceStyle::Glass => {
             if dark {
@@ -1717,47 +1876,70 @@ mod tests {
     }
 
     #[test]
-    fn liquid_glass_stays_dark_aurora_in_light_and_dark_modes_with_high_contrast() {
-        for mode in [ThemeMode::Paper, ThemeMode::Ink] {
-            let p = palette_with_style(
-                mode,
-                AccentTheme::Cloud,
-                "",
-                "",
-                "",
-                "",
-                WindowSurfaceStyle::LiquidGlass,
-            );
-            assert!(p.is_dark(), "LiquidGlass must stay dark aurora in {mode:?}");
+    fn liquid_glass_uses_frosted_crystal_in_light_and_smoked_in_dark() {
+        let p_light = palette_with_style(
+            ThemeMode::Paper,
+            AccentTheme::Cloud,
+            "",
+            "",
+            "",
+            "",
+            WindowSurfaceStyle::LiquidGlass,
+        );
+        let p_dark = palette_with_style(
+            ThemeMode::Ink,
+            AccentTheme::Cloud,
+            "",
+            "",
+            "",
+            "",
+            WindowSurfaceStyle::LiquidGlass,
+        );
+        assert!(!p_light.is_dark(), "Light LiquidGlass must use Frosted Crystal");
+        assert!(p_dark.is_dark(), "Dark LiquidGlass must use Smoked Crystal");
+        for (label, p) in [("light", p_light), ("dark", p_dark)] {
             assert!(
                 contrast_ratio(p.ink, p.frame_bg) >= 10.0,
-                "LiquidGlass ink/frame_bg contrast too low in {mode:?}"
+                "LiquidGlass ink/frame_bg contrast too low in {label}"
             );
             assert!(
                 contrast_ratio(p.ink, p.surface_elevated) >= 9.0,
-                "LiquidGlass ink/surface_elevated contrast too low in {mode:?}"
+                "LiquidGlass ink/surface_elevated contrast too low in {label}"
             );
         }
     }
 
     #[test]
     fn liquid_glass_ignores_custom_browser_colors_for_pure_palette() {
-        for mode in [ThemeMode::Paper, ThemeMode::Ink] {
-            let p = palette_with_style(
-                mode,
-                AccentTheme::Blossom,
-                "#C96442",
-                "#F9EFEA",
-                "#FF00FF",
-                "#00FF00",
-                WindowSurfaceStyle::LiquidGlass,
-            );
-            assert_eq!(p.accent, Color32::from_rgb(0x0A, 0x84, 0xFF));
-            assert_eq!(p.accent_on, Color32::WHITE);
-            assert_eq!(p.frame_bg, Color32::from_rgb(0x0E, 0x19, 0x29));
-            assert_eq!(p.tab_active_bg, Color32::from_rgb(0x1F, 0x39, 0x52));
-            assert_eq!(p.handle_col, Color32::from_rgb(0x7E, 0xA5, 0xC4));
-        }
+        let p_light = palette_with_style(
+            ThemeMode::Paper,
+            AccentTheme::Blossom,
+            "#C96442",
+            "#F9EFEA",
+            "#FF00FF",
+            "#00FF00",
+            WindowSurfaceStyle::LiquidGlass,
+        );
+        assert_eq!(p_light.accent, Color32::from_rgb(0x0A, 0x84, 0xFF));
+        assert_eq!(p_light.accent_on, Color32::WHITE);
+        assert_eq!(p_light.frame_bg, Color32::from_rgb(0xEB, 0xF0, 0xF8));
+        assert_eq!(p_light.tab_active_bg, Color32::WHITE);
+        assert_eq!(p_light.handle_col, Color32::from_rgb(0x64, 0x74, 0x8B));
+
+        let p_dark = palette_with_style(
+            ThemeMode::Ink,
+            AccentTheme::Blossom,
+            "#C96442",
+            "#F9EFEA",
+            "#FF00FF",
+            "#00FF00",
+            WindowSurfaceStyle::LiquidGlass,
+        );
+        assert_eq!(p_dark.accent, Color32::from_rgb(0x0A, 0x84, 0xFF));
+        assert_eq!(p_dark.accent_on, Color32::WHITE);
+        assert_eq!(p_dark.frame_bg, Color32::from_rgb(0x12, 0x16, 0x22));
+        assert_eq!(p_dark.tab_active_bg, Color32::from_rgb(0x28, 0x30, 0x44));
+        assert_eq!(p_dark.handle_col, Color32::from_rgb(0x94, 0xA3, 0xB8));
     }
 
     #[test]

@@ -2895,7 +2895,7 @@ pub fn apply_window_surface_style<W: HasWindowHandle>(
             // Luminous top-lit frame border tuned per surface material
             let b_rgb = match style {
                 WindowSurfaceStyle::LiquidGlass => {
-                    if dark_mode { [138, 184, 248] } else { [214, 232, 255] }
+                    if dark_mode { [66, 78, 102] } else { [224, 232, 244] }
                 }
                 WindowSurfaceStyle::Glass => {
                     if dark_mode { [96, 108, 128] } else { [218, 226, 238] }

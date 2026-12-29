@@ -492,6 +492,9 @@ struct VaneApp {
     surface_style_applied: Option<(WindowSurfaceStyle, bool)>,
     ram_stats_rx: Option<std::sync::mpsc::Receiver<vane_engine::RuntimeProcessStats>>,
     acrylic_noise_tex: Option<egui::TextureHandle>,
+    sidebar_backdrop_tex: Option<egui::TextureHandle>,
+    sidebar_backdrop_captured_at: Option<Instant>,
+    sidebar_backdrop_key: Option<(u64, bool, bool, String)>,
     settings_ext_search: String,
     tab_last_used: HashMap<u64, Instant>,
     ext_progress_state: String,
@@ -1146,6 +1149,9 @@ impl VaneApp {
             surface_style_applied: None,
             ram_stats_rx: None,
             acrylic_noise_tex: None,
+            sidebar_backdrop_tex: None,
+            sidebar_backdrop_captured_at: None,
+            sidebar_backdrop_key: None,
             settings_ext_search: String::new(),
             tab_last_used: HashMap::new(),
             ext_progress_state: String::new(),
@@ -3030,7 +3036,8 @@ impl VaneApp {
             &self.state.custom_handle_hex,
             self.state.window_surface_style,
         )
-        .with_button_material(self.state.button_material_style);
+        .with_button_material(self.state.button_material_style)
+        .with_clear_lens(self.state.liquid_glass_clear_lens);
         let accent_soft_hex = format!(
             "rgba({},{},{},{:.2})",
             p.accent.r(),
@@ -3336,6 +3343,7 @@ impl VaneApp {
                 .collect(),
             cef_extensions_restart_needed: self.cef_extensions_restart_needed,
             button_material_id: self.state.button_material_style.id().to_string(),
+            liquid_glass_clear_lens: self.state.liquid_glass_clear_lens,
             captures: self.state.captures.clone(),
         }
     }
@@ -7043,7 +7051,8 @@ impl eframe::App for VaneApp {
             &self.state.custom_handle_hex,
             self.state.window_surface_style,
         )
-        .with_button_material(self.state.button_material_style);
+        .with_button_material(self.state.button_material_style)
+        .with_clear_lens(self.state.liquid_glass_clear_lens);
         let style_key = (self.state.window_surface_style, self.dark_mode());
         if self.surface_style_applied != Some(style_key) {
             theme::apply_with_style(
@@ -7101,6 +7110,91 @@ impl eframe::App for VaneApp {
         let bg_painter = ctx.layer_painter(egui::LayerId::background());
         bg_painter.rect_filled(screen, 0.0, p.frame_bg);
         theme::paint_window_ambient_backdrop(&bg_painter, screen, p, self.state.window_surface_style);
+        if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+            let focused_private = self
+                .tab_index(focused_id)
+                .is_some_and(|i| self.state.tabs[i].is_private);
+            if focused_private {
+                self.sidebar_backdrop_tex = None;
+                self.sidebar_backdrop_key = None;
+            } else if !self.resizing_sidebar
+                && !self.resizing_split
+                && self.dragging_tab.is_none()
+                && self.last_pane_rect.width >= 200
+                && self.last_pane_rect.height >= 120
+            {
+                let cur_sb_key = (
+                    focused_id,
+                    self.dark_mode(),
+                    self.state.liquid_glass_clear_lens,
+                    format!("{}|{}", current_url, self.state.newtab_wallpaper),
+                );
+                let stale = self.sidebar_backdrop_key.as_ref() != Some(&cur_sb_key)
+                    || self
+                        .sidebar_backdrop_captured_at
+                        .is_none_or(|t| t.elapsed() >= Duration::from_millis(1800));
+                if stale {
+                    if let Ok(cap) = capture_window_rect(frame, self.last_pane_rect) {
+                        let non_black = cap
+                            .rgba
+                            .chunks_exact(4)
+                            .step_by(37)
+                            .take(64)
+                            .any(|px| px[0] > 4 || px[1] > 4 || px[2] > 4);
+                        if non_black {
+                            let img = glass_fx::build_sidebar_glass_texture(
+                                &cap.rgba,
+                                cap.width,
+                                cap.height,
+                                self.dark_mode(),
+                                self.state.liquid_glass_clear_lens,
+                            );
+                            self.sidebar_backdrop_tex = Some(ctx.load_texture(
+                                "vane_sidebar_glass",
+                                img,
+                                egui::TextureOptions::LINEAR,
+                            ));
+                            self.sidebar_backdrop_captured_at = Some(Instant::now());
+                            self.sidebar_backdrop_key = Some(cur_sb_key);
+                        }
+                    }
+                }
+            }
+            if let Some(ref sb_tex) = self.sidebar_backdrop_tex {
+                let sb_rect = egui::Rect::from_min_max(
+                    screen.min,
+                    egui::pos2(screen.min.x + current_rail_w, screen.max.y),
+                );
+                bg_painter.image(
+                    sb_tex.id(),
+                    sb_rect,
+                    egui::Rect::from_min_max(egui::pos2(0.0, 0.0), egui::pos2(1.0, 1.0)),
+                    egui::Color32::WHITE,
+                );
+                let dark = self.dark_mode();
+                let top_lip_a = if dark {
+                    if self.state.liquid_glass_clear_lens { 96u8 } else { 52u8 }
+                } else {
+                    236u8
+                };
+                bg_painter.line_segment(
+                    [sb_rect.left_top() + egui::vec2(0.0, 0.5), sb_rect.right_top() + egui::vec2(0.0, 0.5)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, top_lip_a)),
+                );
+                let edge_col = if dark {
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34)
+                } else {
+                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 168)
+                };
+                bg_painter.line_segment(
+                    [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
+                    egui::Stroke::new(1.0_f32, edge_col),
+                );
+            }
+        } else if self.sidebar_backdrop_tex.is_some() {
+            self.sidebar_backdrop_tex = None;
+            self.sidebar_backdrop_key = None;
+        }
         if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
             if self.acrylic_noise_tex.is_none() {
                 let tile = glass_fx::build_acrylic_noise_tile();
@@ -11376,7 +11470,7 @@ impl VaneApp {
             .as_ref()
             .and_then(|d| d.split_drop_side);
         let mut overlay_released = false;
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -12651,7 +12745,7 @@ impl VaneApp {
         let pop_h = card_h;
         let pop_x = (root_origin.x + self.sidebar_addr_rect.min.x).round();
         let pop_y = (root_origin.y + self.sidebar_addr_rect.max.y + 6.0).round();
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -13144,7 +13238,7 @@ impl VaneApp {
         let mut nav_url: Option<String> = None;
         let mut new_tab_url: Option<String> = None;
         let mut remove_bm_url: Option<String> = None;
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -13486,7 +13580,7 @@ impl VaneApp {
         let mut nav_url: Option<String> = None;
         let mut new_tab_url: Option<String> = None;
         let mut remove_hist: Option<(String, u64)> = None;
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -13758,7 +13852,7 @@ impl VaneApp {
         let mut open_full = false;
         let mut open_folder = false;
         let mut clear_dl = false;
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -14625,7 +14719,7 @@ impl VaneApp {
             .with_position(egui::pos2(pos_x, pos_y))
             .with_inner_size(egui::vec2(win_w, win_h));
 
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -14657,7 +14751,11 @@ impl VaneApp {
             // Full-height frosted/tinted left category rail (harmonized with active surface style)
             let is_lg = self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
             let rail_bg = if is_lg {
-                egui::Color32::from_rgb(0x0D, 0x1A, 0x2B)
+                if dark {
+                    egui::Color32::from_rgb(0x12, 0x16, 0x22)
+                } else {
+                    egui::Color32::from_rgb(0xEB, 0xF0, 0xF8)
+                }
             } else if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
                 if dark { egui::Color32::from_rgb(0x16, 0x1D, 0x2A) } else { egui::Color32::from_rgb(0xE1, 0xEB, 0xF5) }
             } else if dark {
@@ -14831,7 +14929,11 @@ impl VaneApp {
                 .frame(
                     egui::Frame::new()
                         .fill(if is_lg {
-                            egui::Color32::from_rgb(0x0E, 0x1B, 0x2C)
+                            if dark {
+                                egui::Color32::from_rgb(0x14, 0x19, 0x26)
+                            } else {
+                                egui::Color32::from_rgba_unmultiplied(245, 248, 253, 226)
+                            }
                         } else if dark {
                             egui::Color32::from_rgb(0x15, 0x19, 0x23)
                         } else {
@@ -14886,7 +14988,11 @@ impl VaneApp {
 
             // Right content pane: Concept C subtle ambient canvas + frosted specular cards
             let sf_bg = if is_lg {
-                egui::Color32::from_rgb(0x0B, 0x16, 0x26)
+                if dark {
+                    egui::Color32::from_rgb(0x0E, 0x12, 0x1C)
+                } else {
+                    egui::Color32::from_rgb(0xF0, 0xF4, 0xFA)
+                }
             } else if dark {
                 egui::Color32::from_rgb(0x0E, 0x11, 0x17)
             } else {
@@ -14943,12 +15049,25 @@ impl VaneApp {
                     let card = |ui: &mut egui::Ui, body: &mut dyn FnMut(&mut egui::Ui)| {
                         let _ = (sf_card_bg, sf_card_border, spec_hi);
                         let (fill, stroke, corner_r, sh) = match p.button_material {
-                            ButtonMaterialStyle::LiquidGlass => (
-                                egui::Color32::from_rgba_unmultiplied(20, 34, 52, 186),
-                                egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 52)),
-                                14u8,
-                                egui::epaint::Shadow::NONE,
-                            ),
+                            ButtonMaterialStyle::LiquidGlass => {
+                                let lg_fill = if p.clear_lens {
+                                    if dark {
+                                        egui::Color32::from_rgba_unmultiplied(18, 22, 34, 96)
+                                    } else {
+                                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 108)
+                                    }
+                                } else if dark {
+                                    egui::Color32::from_rgba_unmultiplied(18, 22, 34, 200)
+                                } else {
+                                    egui::Color32::from_rgba_unmultiplied(255, 255, 255, 212)
+                                };
+                                let lg_stroke = if dark {
+                                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 42))
+                                } else {
+                                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 22))
+                                };
+                                (lg_fill, lg_stroke, 14u8, egui::epaint::Shadow::NONE)
+                            }
                             ButtonMaterialStyle::WindowsMica => (
                                 if dark { egui::Color32::from_rgb(0x20, 0x25, 0x30) } else { egui::Color32::WHITE },
                                 egui::Stroke::new(1.0_f32, p.hairline),
@@ -15274,7 +15393,7 @@ impl VaneApp {
                                             WindowSurfaceStyle::Opaque => "Crisp solid opaque frame (zero translucency overhead).",
                                             WindowSurfaceStyle::Glass => "Calm ambient-tinted Mica backdrop with crisp elevated cards.",
                                             WindowSurfaceStyle::Transparent => "Frosted translucent Acrylic glass with luminosity layer and subtle grain.",
-                                            WindowSurfaceStyle::LiquidGlass => "Clear fluid optical glass over dark aurora depth with continuous luminous rim.",
+                                            WindowSurfaceStyle::LiquidGlass => "Frosted Crystal in Light mode, Smoked Crystal in Dark mode, with real optical blur and specular rims.",
                                             WindowSurfaceStyle::MaterialYou => "Dynamic HCT tonal palette derived from your active accent.",
                                         }),
                                     );
@@ -15293,6 +15412,8 @@ impl VaneApp {
                                                     self.state.button_material_style = st.matching_button_material();
                                                 }
                                                 self.surface_style_applied = None;
+                                                self.sidebar_backdrop_tex = None;
+                                                self.sidebar_backdrop_key = None;
                                                 theme::apply_with_style(
                                                     ctx,
                                                     self.state.theme,
@@ -15309,6 +15430,29 @@ impl VaneApp {
                                             }
                                         }
                                     });
+                                    if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                                        ui.add_space(10.0);
+                                        let mut clear_lens = self.state.liquid_glass_clear_lens;
+                                        if toggle_row(
+                                            ui,
+                                            egui::Id::new("tg_lg_clear_lens"),
+                                            "Experimental: Clear Lens",
+                                            Some("Ultra-transparent high-refraction optical glass (experimental). Off uses Frosted Crystal in Light and Smoked Crystal in Dark."),
+                                            &mut clear_lens,
+                                        ) {
+                                            self.state.liquid_glass_clear_lens = clear_lens;
+                                            self.sidebar_backdrop_tex = None;
+                                            self.sidebar_backdrop_key = None;
+                                            self.surface_style_applied = None;
+                                            self.refresh_open_internal_tabs();
+                                            self.persist();
+                                            feedback_msg = Some(if clear_lens {
+                                                "Enabled Clear Lens (Experimental)".to_string()
+                                            } else {
+                                                "Switched to Crystal Liquid Glass".to_string()
+                                            });
+                                        }
+                                    }
                                 });
                                 card(ui, &mut |ui| {
                                     card_header(
@@ -15383,7 +15527,8 @@ impl VaneApp {
                                         &self.state.custom_handle_hex,
                                         preview_surface,
                                     )
-                                    .with_button_material(self.state.button_material_style);
+                                    .with_button_material(self.state.button_material_style)
+                                    .with_clear_lens(self.state.liquid_glass_clear_lens);
                                     let stage_h = 84.0_f32;
                                     let (stage_r, _) = ui.allocate_exact_size(egui::vec2(ui.available_width(), stage_h), egui::Sense::hover());
                                     theme::paint_window_ambient_backdrop(
@@ -20503,7 +20648,7 @@ impl VaneApp {
         let pop_x = pos.x.clamp(root_rect.min.x + 4.0, max_x).round();
         let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
 
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -20988,7 +21133,7 @@ impl VaneApp {
         let pop_x = pos.x.clamp(root_rect.min.x + 4.0, max_x).round();
         let pop_y = pos.y.clamp(root_rect.min.y + 4.0, max_y).round();
 
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -21459,7 +21604,11 @@ impl VaneApp {
                     }
                     ui.painter().rect_filled(pill_bar, top_h * 0.5, p.surface_elevated);
                     let qs_border = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-                        egui::Color32::from_rgba_unmultiplied(224, 247, 255, 190)
+                        if self.dark_mode() {
+                            egui::Color32::from_rgba_unmultiplied(224, 247, 255, 190)
+                        } else {
+                            egui::Color32::from_rgba_unmultiplied(255, 255, 255, 232)
+                        }
                     } else {
                         p.accent
                     };
@@ -21878,7 +22027,7 @@ impl VaneApp {
         let vp_rect = self.last_viewport_logical_rect;
         let pop_x = (root_origin.x + vp_rect.min.x + 10.0).round();
         let pop_y = (root_origin.y + vp_rect.max.y - pop_h - 10.0).round();
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -24451,7 +24600,7 @@ impl VaneApp {
         let pop_h = 440.0_f32;
         let pop_x = (root_origin.x + if self.state.sidebar_open { self.state.sidebar_width + 12.0 } else { 48.0 }).round();
         let pop_y = (root_origin.y + (root_h - pop_h - 60.0).max(36.0)).round();
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,
@@ -24989,7 +25138,7 @@ impl VaneApp {
         let max_y = (root_origin.y + root_h - pop_h - 8.0).max(root_origin.y + 8.0);
         let pop_x = raw_x.clamp(root_origin.x + 8.0, max_x).round();
         let pop_y = raw_y.clamp(root_origin.y + 8.0, max_y).round();
-        let dark = self.dark_mode() || self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
+        let dark = self.dark_mode();
         let border_rgb = theme::border_rgb_with_custom(
             self.state.theme,
             self.state.accent,

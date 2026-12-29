@@ -135,6 +135,7 @@ pub struct InternalPageData {
     pub shield_recent_blocks: Vec<(String, String, String, String)>,
     pub cef_extensions_restart_needed: bool,
     pub button_material_id: String,
+    pub liquid_glass_clear_lens: bool,
     pub captures: Vec<vane_core::CaptureEntry>,
 }
 
@@ -316,9 +317,10 @@ fn page_shell(title: &str, data: &InternalPageData, body_html: &str) -> String {
         "material_you" => "material_you",
         _ => "liquid_glass",
     };
+    let lens_attr = if data.liquid_glass_clear_lens { "clear" } else { "crystal" };
     format!(
         r#"<!DOCTYPE html>
-<html lang="en" data-theme="{theme_attr}" data-material="{mat_attr}">
+<html lang="en" data-theme="{theme_attr}" data-material="{mat_attr}" data-glass-lens="{lens_attr}">
 <head>
 <meta charset="utf-8">
 <meta name="viewport" content="width=device-width, initial-scale=1">
@@ -3512,7 +3514,7 @@ button.row:hover {{
   border-radius: 999px !important;
 }}
 
-/* Liquid Glass: clear fluid optical glass over dark aurora depth with continuous luminous meniscus */
+/* Liquid Glass: Frosted Crystal (Light), Smoked Crystal (Dark), and Clear Lens (Experimental) */
 html[data-material="liquid_glass"] .btn-primary,
 html[data-material="liquid_glass"] .btn-ghost,
 html[data-material="liquid_glass"] .chip,
@@ -3525,24 +3527,73 @@ html[data-material="liquid_glass"] .vane-go {{
   position: relative;
   overflow: hidden;
   border-radius: 999px !important;
-  -webkit-backdrop-filter: blur(18px) saturate(185%) brightness(1.06) !important;
-  backdrop-filter: blur(18px) saturate(185%) brightness(1.06) !important;
-  border: 1px solid rgba(255, 255, 255, 0.24) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.42) !important;
+  -webkit-backdrop-filter: blur(22px) saturate(190%) brightness(1.04) !important;
+  backdrop-filter: blur(22px) saturate(190%) brightness(1.04) !important;
   background-image:
-    radial-gradient(120% 85% at var(--mx, 30%) var(--my, 0%), rgba(255, 255, 255, 0.22), transparent 68%) !important;
+    radial-gradient(120% 85% at var(--mx, 30%) var(--my, 0%), rgba(255, 255, 255, 0.24), transparent 68%) !important;
+}}
+html[data-theme="light"][data-material="liquid_glass"] .btn-ghost,
+html[data-theme="light"][data-material="liquid_glass"] .chip,
+html[data-theme="light"][data-material="liquid_glass"] .seg-btn,
+html[data-theme="light"][data-material="liquid_glass"] .news-ctrl-btn,
+html[data-theme="light"][data-material="liquid_glass"] .news-region-btn,
+html[data-theme="light"][data-material="liquid_glass"] .nt-glance-chip,
+html[data-theme="light"][data-material="liquid_glass"] .customize-btn {{
+  background-color: rgba(255, 255, 255, 0.66) !important;
+  color: #0F172A !important;
+  border: 1px solid rgba(255, 255, 255, 0.76) !important;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 2px 6px -1px rgba(0, 0, 0, 0.08), inset 0 1px 0 rgba(255, 255, 255, 0.90) !important;
+}}
+html[data-theme="dark"][data-material="liquid_glass"] .btn-ghost,
+html[data-theme="dark"][data-material="liquid_glass"] .chip,
+html[data-theme="dark"][data-material="liquid_glass"] .seg-btn,
+html[data-theme="dark"][data-material="liquid_glass"] .news-ctrl-btn,
+html[data-theme="dark"][data-material="liquid_glass"] .news-region-btn,
+html[data-theme="dark"][data-material="liquid_glass"] .nt-glance-chip,
+html[data-theme="dark"][data-material="liquid_glass"] .customize-btn {{
+  background-color: rgba(255, 255, 255, 0.10) !important;
+  color: #F8FAFC !important;
+  border: 1px solid rgba(255, 255, 255, 0.18) !important;
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
+}}
+html[data-material="liquid_glass"] .btn-primary,
+html[data-material="liquid_glass"] .vane-go {{
+  background-color: #0A84FF !important;
+  color: #FFFFFF !important;
+  border: 1px solid rgba(255, 255, 255, 0.34) !important;
+  box-shadow: 0 2px 10px -2px rgba(10, 132, 255, 0.50), inset 0 1px 0 rgba(255, 255, 255, 0.42) !important;
 }}
 html[data-material="liquid_glass"] .group,
 html[data-material="liquid_glass"] .privacy-card,
 html[data-material="liquid_glass"] .cap-card {{
   position: relative;
   overflow: hidden;
-  background-color: rgba(16, 30, 48, 0.56) !important;
-  color: #F2F6FC !important;
-  border: 1px solid rgba(255, 255, 255, 0.22) !important;
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.24) !important;
-  -webkit-backdrop-filter: blur(22px) saturate(175%) brightness(1.05) !important;
-  backdrop-filter: blur(22px) saturate(175%) brightness(1.05) !important;
+}}
+html[data-theme="light"][data-material="liquid_glass"] .group,
+html[data-theme="light"][data-material="liquid_glass"] .privacy-card,
+html[data-theme="light"][data-material="liquid_glass"] .cap-card,
+html[data-theme="light"][data-material="liquid_glass"] .mg-brief-card,
+html[data-theme="light"][data-material="liquid_glass"] .recent-list,
+html[data-theme="light"][data-material="liquid_glass"] .fav-squircle {{
+  background-color: rgba(255, 255, 255, 0.80) !important;
+  color: #0F172A !important;
+  border: 1px solid rgba(255, 255, 255, 0.76) !important;
+  -webkit-backdrop-filter: blur(26px) saturate(190%) brightness(1.04) !important;
+  backdrop-filter: blur(26px) saturate(190%) brightness(1.04) !important;
+  box-shadow: 0 0 0 1px rgba(15, 23, 42, 0.06), 0 4px 12px -2px rgba(0, 0, 0, 0.10), 0 18px 36px -10px rgba(0, 0, 0, 0.16), inset 0 1px 0 rgba(255, 255, 255, 0.90) !important;
+}}
+html[data-theme="dark"][data-material="liquid_glass"] .group,
+html[data-theme="dark"][data-material="liquid_glass"] .privacy-card,
+html[data-theme="dark"][data-material="liquid_glass"] .cap-card,
+html[data-theme="dark"][data-material="liquid_glass"] .mg-brief-card,
+html[data-theme="dark"][data-material="liquid_glass"] .recent-list,
+html[data-theme="dark"][data-material="liquid_glass"] .fav-squircle {{
+  background-color: rgba(18, 22, 34, 0.68) !important;
+  color: #F8FAFC !important;
+  border: 1px solid rgba(255, 255, 255, 0.16) !important;
+  -webkit-backdrop-filter: blur(28px) saturate(185%) !important;
+  backdrop-filter: blur(28px) saturate(185%) !important;
+  box-shadow: 0 0 0 1px rgba(0, 0, 0, 0.42), 0 20px 44px -12px rgba(0, 0, 0, 0.52), inset 0 1px 0 rgba(255, 255, 255, 0.22) !important;
 }}
 html[data-material="liquid_glass"] .group::after,
 html[data-material="liquid_glass"] .privacy-card::after,
@@ -3569,13 +3620,31 @@ html[data-material="liquid_glass"] .lg-wave-active::before {{
     radial-gradient(ellipse var(--lg-rx, 1px) var(--lg-ry, 1px) at var(--lg-cx, 50%) var(--lg-cy, 50%),
       transparent 72%, rgba(158, 247, 237, 0.55) 86%, rgba(255, 255, 255, 0.82) 93%, rgba(255, 193, 177, 0.45) 100%, transparent 112%);
 }}
+/* Experimental Clear Lens: ultra-transparent high-refraction glass */
+html[data-theme="light"][data-material="liquid_glass"][data-glass-lens="clear"] .group,
+html[data-theme="light"][data-material="liquid_glass"][data-glass-lens="clear"] .privacy-card,
+html[data-theme="light"][data-material="liquid_glass"][data-glass-lens="clear"] .cap-card,
+html[data-theme="light"][data-material="liquid_glass"][data-glass-lens="clear"] .mg-brief-card,
+html[data-theme="light"][data-material="liquid_glass"][data-glass-lens="clear"] .recent-list {{
+  background-color: rgba(255, 255, 255, 0.24) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.42), 0 12px 32px -8px rgba(0, 0, 0, 0.22), inset 0 1.5px 0 rgba(255, 255, 255, 0.92), inset 1.5px 1.5px 5px rgba(158, 247, 237, 0.22), inset -1.5px -1.5px 5px rgba(255, 193, 177, 0.16) !important;
+}}
+html[data-theme="dark"][data-material="liquid_glass"][data-glass-lens="clear"] .group,
+html[data-theme="dark"][data-material="liquid_glass"][data-glass-lens="clear"] .privacy-card,
+html[data-theme="dark"][data-material="liquid_glass"][data-glass-lens="clear"] .cap-card,
+html[data-theme="dark"][data-material="liquid_glass"][data-glass-lens="clear"] .mg-brief-card,
+html[data-theme="dark"][data-material="liquid_glass"][data-glass-lens="clear"] .recent-list {{
+  background-color: rgba(18, 22, 34, 0.28) !important;
+  box-shadow: 0 0 0 1px rgba(255, 255, 255, 0.28), 0 18px 40px -10px rgba(0, 0, 0, 0.42), inset 0 1.5px 0 rgba(255, 255, 255, 0.48), inset 1.5px 1.5px 5px rgba(158, 247, 237, 0.22), inset -1.5px -1.5px 5px rgba(255, 193, 177, 0.16) !important;
+}}
 @media (prefers-reduced-motion: no-preference) {{
-  html[data-material="liquid_glass"] .customize-btn,
-  html[data-material="liquid_glass"] .nt-glance-chip,
-  html[data-material="liquid_glass"] .privacy-card,
-  html[data-material="liquid_glass"] .cap-card {{
-    backdrop-filter: blur(8px) saturate(185%) brightness(1.06) url(#vane-lg-refract) !important;
-    -webkit-backdrop-filter: blur(8px) saturate(185%) brightness(1.06) url(#vane-lg-refract) !important;
+  html[data-material="liquid_glass"][data-glass-lens="clear"] .customize-btn,
+  html[data-material="liquid_glass"][data-glass-lens="clear"] .nt-glance-chip,
+  html[data-material="liquid_glass"][data-glass-lens="clear"] .privacy-card,
+  html[data-material="liquid_glass"][data-glass-lens="clear"] .cap-card,
+  html[data-material="liquid_glass"][data-glass-lens="clear"] .mg-brief-card {{
+    backdrop-filter: blur(14px) saturate(220%) brightness(1.08) url(#vane-lg-refract) !important;
+    -webkit-backdrop-filter: blur(14px) saturate(220%) brightness(1.08) url(#vane-lg-refract) !important;
   }}
 }}
 
@@ -9004,6 +9073,7 @@ mod tests {
             ext_progress_state: String::new(),
             ext_progress_pct: 0,
             button_material_id: "liquid_glass".to_string(),
+            liquid_glass_clear_lens: false,
             captures: vec![vane_core::CaptureEntry {
                 id: "cap_sample".to_string(),
                 title: "Example Capture".to_string(),
@@ -9272,5 +9342,31 @@ mod tests {
         assert!(html.contains("--vane-lg-spec"), "expected directional Fresnel specular rim overlay");
         assert!(html.contains("--lg-fringe"), "expected elliptical press release wave fringe");
         assert!(html.contains("updatePlaybackRate"), "expected Web Animations playback-rate hover hook");
+    }
+
+    #[test]
+    fn liquid_glass_supports_frosted_light_smoked_dark_and_clear_lens() {
+        let mut light = sample_data();
+        light.dark_mode = false;
+        light.button_material_id = "liquid_glass".to_string();
+        light.liquid_glass_clear_lens = false;
+        let (_t1, light_html) = build_internal_page_html("vane://newtab", &light);
+        assert!(light_html.contains(r#"data-theme="light" data-material="liquid_glass" data-glass-lens="crystal""#));
+        assert!(light_html.contains("rgba(255, 255, 255, 0.80) !important"));
+
+        let mut dark = sample_data();
+        dark.dark_mode = true;
+        dark.button_material_id = "liquid_glass".to_string();
+        dark.liquid_glass_clear_lens = false;
+        let (_t2, dark_html) = build_internal_page_html("vane://newtab", &dark);
+        assert!(dark_html.contains(r#"data-theme="dark" data-material="liquid_glass" data-glass-lens="crystal""#));
+        assert!(dark_html.contains("rgba(18, 22, 34, 0.68) !important"));
+
+        let mut clear = sample_data();
+        clear.button_material_id = "liquid_glass".to_string();
+        clear.liquid_glass_clear_lens = true;
+        let (_t3, clear_html) = build_internal_page_html("vane://newtab", &clear);
+        assert!(clear_html.contains(r#"data-glass-lens="clear""#));
+        assert!(clear_html.contains(r#"html[data-material="liquid_glass"][data-glass-lens="clear"]"#));
     }
 }
