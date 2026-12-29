@@ -42,15 +42,13 @@ use vane_core::{
     WalletKind, ButtonMaterialStyle, CaptureEntry,
 };
 use vane_engine::{
-    apply_window_surface_style, capture_window_rect,
+    apply_window_surface_style, apply_window_surface_style_by_title, capture_window_rect,
     collect_runtime_process_stats, collect_valid_extension_dirs, configure_capsule_popup_region,
     configure_child_popup_frame,
     configure_fullscreen_window_frame, configure_native_window_frame,
     copy_png_base64_to_clipboard, copy_rgba_to_windows_clipboard, crop_captured_to_png_bytes,
-    decode_icon_png_rgba, desktop_fallback_rgb, desktop_primary_screen_bounds,
-    fetch_url_bytes_winhttp,
-    read_windows_clipboard_text, read_windows_desktop_wallpaper_bytes,
-    save_rgba_as_jpeg, save_rgba_as_pdf, save_rgba_as_png,
+    decode_icon_png_rgba, fetch_url_bytes_winhttp,
+    read_windows_clipboard_text, save_rgba_as_jpeg, save_rgba_as_pdf, save_rgba_as_png,
     vane_captures_dir, SitePolicyConfig,
     copy_image_file_to_clipboard,
     default_cef_runtime_dir, detect_vengine_status, encode_image_as_data_uri,
@@ -494,10 +492,7 @@ struct VaneApp {
     surface_style_applied: Option<(WindowSurfaceStyle, bool)>,
     ram_stats_rx: Option<std::sync::mpsc::Receiver<vane_engine::RuntimeProcessStats>>,
     acrylic_noise_tex: Option<egui::TextureHandle>,
-    desktop_wp_decoded: Option<(String, u32, u32, Vec<u8>)>,
-    desktop_glass_tex: Option<egui::TextureHandle>,
-    desktop_glass_tex_key: Option<(String, bool, bool)>,
-    desktop_wp_checked_at: Option<Instant>,
+    settings_surface_applied: Option<(WindowSurfaceStyle, bool)>,
     settings_ext_search: String,
     tab_last_used: HashMap<u64, Instant>,
     ext_progress_state: String,
@@ -1152,10 +1147,7 @@ impl VaneApp {
             surface_style_applied: None,
             ram_stats_rx: None,
             acrylic_noise_tex: None,
-            desktop_wp_decoded: None,
-            desktop_glass_tex: None,
-            desktop_glass_tex_key: None,
-            desktop_wp_checked_at: None,
+            settings_surface_applied: None,
             settings_ext_search: String::new(),
             tab_last_used: HashMap::new(),
             ext_progress_state: String::new(),
@@ -1374,80 +1366,6 @@ impl VaneApp {
             }
             Err(e) => self.set_notice(e, true),
         }
-    }
-
-    fn ensure_desktop_glass_texture(&mut self, ctx: &egui::Context) {
-        let should_poll = self
-            .desktop_wp_checked_at
-            .is_none_or(|t| t.elapsed() >= Duration::from_secs(30));
-        if should_poll {
-            self.desktop_wp_checked_at = Some(Instant::now());
-            if let Some((key, bytes)) = read_windows_desktop_wallpaper_bytes() {
-                let changed = self
-                    .desktop_wp_decoded
-                    .as_ref()
-                    .is_none_or(|(k, _, _, _)| k != &key);
-                if changed {
-                    if let Some(decoded) = vane_sdk::media::decode_desktop_wallpaper_rgba(&bytes, 640) {
-                        self.desktop_wp_decoded = Some((key, decoded.width, decoded.height, decoded.rgba));
-                    }
-                }
-            }
-        }
-        let wp_key = self
-            .desktop_wp_decoded
-            .as_ref()
-            .map(|(k, _, _, _)| k.clone())
-            .unwrap_or_else(|| "solid:fallback".to_string());
-        let dark = self.dark_mode();
-        let clear = self.state.liquid_glass_clear_lens;
-        let tex_key = (wp_key, dark, clear);
-        if self.desktop_glass_tex_key.as_ref() != Some(&tex_key) || self.desktop_glass_tex.is_none() {
-            let img = if let Some((_, w, h, ref rgba)) = self.desktop_wp_decoded {
-                glass_fx::build_desktop_glass_texture(rgba, w, h, dark, clear)
-            } else {
-                glass_fx::build_fallback_desktop_glass_texture(desktop_fallback_rgb(), dark, clear)
-            };
-            self.desktop_glass_tex = Some(ctx.load_texture(
-                "vane_desktop_glass",
-                img,
-                egui::TextureOptions::LINEAR,
-            ));
-            self.desktop_glass_tex_key = Some(tex_key);
-        }
-    }
-
-    fn paint_desktop_glass_rect(
-        painter: &egui::Painter,
-        tex_id: egui::TextureId,
-        rect: egui::Rect,
-        win_origin_logical: egui::Pos2,
-        ppp: f32,
-        dark: bool,
-        clear_lens: bool,
-    ) {
-        let (sx, sy, sw, sh) = desktop_primary_screen_bounds();
-        let sw = sw.max(1.0);
-        let sh = sh.max(1.0);
-        let u0 = (((win_origin_logical.x + rect.min.x) * ppp - sx) / sw).clamp(0.0, 0.99);
-        let v0 = (((win_origin_logical.y + rect.min.y) * ppp - sy) / sh).clamp(0.0, 0.99);
-        let u1 = (((win_origin_logical.x + rect.max.x) * ppp - sx) / sw).clamp(u0 + 0.01, 1.0);
-        let v1 = (((win_origin_logical.y + rect.max.y) * ppp - sy) / sh).clamp(v0 + 0.01, 1.0);
-        painter.image(
-            tex_id,
-            rect,
-            egui::Rect::from_min_max(egui::pos2(u0, v0), egui::pos2(u1, v1)),
-            egui::Color32::WHITE,
-        );
-        let top_lip_a = if dark {
-            if clear_lens { 96u8 } else { 56u8 }
-        } else {
-            235u8
-        };
-        painter.line_segment(
-            [rect.left_top() + egui::vec2(0.0, 0.5), rect.right_top() + egui::vec2(0.0, 0.5)],
-            egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, top_lip_a)),
-        );
     }
 
     fn set_settings_feedback(&mut self, msg: impl Into<String>) {
@@ -6256,6 +6174,14 @@ impl VaneApp {
 
 impl eframe::App for VaneApp {
     fn clear_color(&self, _visuals: &egui::Visuals) -> [f32; 4] {
+        if matches!(
+            self.state.window_surface_style,
+            WindowSurfaceStyle::LiquidGlass
+                | WindowSurfaceStyle::Transparent
+                | WindowSurfaceStyle::Glass
+        ) {
+            return [0.0, 0.0, 0.0, 0.0];
+        }
         theme::palette_with_style(
             self.state.theme,
             self.state.accent,
@@ -6371,7 +6297,13 @@ impl eframe::App for VaneApp {
             }
         }
         let cur_dark = self.dark_mode();
-        if self.canvas_brush_dark != Some(cur_dark) {
+        let is_translucent = matches!(
+            self.state.window_surface_style,
+            WindowSurfaceStyle::LiquidGlass
+                | WindowSurfaceStyle::Transparent
+                | WindowSurfaceStyle::Glass
+        );
+        if !is_translucent && self.canvas_brush_dark != Some(cur_dark) {
             set_window_canvas_brush(frame, cur_dark);
             self.canvas_brush_dark = Some(cur_dark);
         }
@@ -7186,59 +7118,99 @@ impl eframe::App for VaneApp {
         // Unified seamless left sidebar with invisible right-edge resize strip (zero panel seam)
         let margin_bottom: i8 = if is_maximized { 4 } else { 8 };
         let bg_painter = ctx.layer_painter(egui::LayerId::background());
-        bg_painter.rect_filled(screen, 0.0, p.frame_bg);
-        theme::paint_window_ambient_backdrop(&bg_painter, screen, p, self.state.window_surface_style);
-        if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
-            self.ensure_desktop_glass_texture(ctx);
-            if let Some(ref dg_tex) = self.desktop_glass_tex {
-                let win_origin = ctx
-                    .input(|i| i.viewport().inner_rect)
-                    .map(|r| r.min)
-                    .unwrap_or(egui::Pos2::ZERO);
-                let ppp = ctx.pixels_per_point().max(1.0);
-                let sb_rect = egui::Rect::from_min_max(
-                    screen.min,
-                    egui::pos2(screen.min.x + current_rail_w, screen.max.y),
-                );
-                Self::paint_desktop_glass_rect(
-                    &bg_painter,
-                    dg_tex.id(),
-                    sb_rect,
-                    win_origin,
-                    ppp,
-                    self.dark_mode(),
-                    self.state.liquid_glass_clear_lens,
-                );
-                // Dual right-edge separator keeps Frosted Crystal crisp even against 100% white websites.
-                if !self.dark_mode() {
-                    bg_painter.line_segment(
-                        [egui::pos2(sb_rect.max.x - 1.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 1.5, sb_rect.max.y)],
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
-                    );
-                    bg_painter.line_segment(
-                        [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 32)),
-                    );
-                } else {
-                    bg_painter.line_segment(
-                        [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
-                        egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
-                    );
+        let is_translucent_surface = matches!(
+            self.state.window_surface_style,
+            WindowSurfaceStyle::LiquidGlass
+                | WindowSurfaceStyle::Transparent
+                | WindowSurfaceStyle::Glass
+        );
+        if is_translucent_surface {
+            let sb_right = screen.min.x + current_rail_w;
+            let sb_rect = egui::Rect::from_min_max(screen.min, egui::pos2(sb_right, screen.max.y));
+            let web_rect = egui::Rect::from_min_max(egui::pos2(sb_right, screen.min.y), screen.max);
+            // Keep webpage host area 100% opaque while the sidebar lets real-time DWM Acrylic/Mica shine through.
+            bg_painter.rect_filled(web_rect, 0.0, p.canvas);
+            let dark = self.dark_mode();
+            let clear = self.state.liquid_glass_clear_lens;
+            let veil = match self.state.window_surface_style {
+                WindowSurfaceStyle::LiquidGlass if clear => {
+                    if dark {
+                        egui::Color32::from_rgba_unmultiplied(14, 18, 28, 36)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(255, 255, 255, 28)
+                    }
+                }
+                WindowSurfaceStyle::LiquidGlass => {
+                    if dark {
+                        egui::Color32::from_rgba_unmultiplied(14, 18, 28, 108)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(248, 250, 255, 118)
+                    }
+                }
+                WindowSurfaceStyle::Transparent => {
+                    if dark {
+                        egui::Color32::from_rgba_unmultiplied(18, 24, 34, 128)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(248, 251, 255, 128)
+                    }
+                }
+                _ => {
+                    if dark {
+                        egui::Color32::from_rgba_unmultiplied(20, 24, 34, 96)
+                    } else {
+                        egui::Color32::from_rgba_unmultiplied(246, 249, 254, 96)
+                    }
+                }
+            };
+            bg_painter.rect_filled(sb_rect, 0.0, veil);
+            if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
+                if self.acrylic_noise_tex.is_none() {
+                    let tile = glass_fx::build_acrylic_noise_tile();
+                    self.acrylic_noise_tex = Some(ctx.load_texture(
+                        "vane_acrylic_noise_64",
+                        tile,
+                        egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
+                    ));
+                }
+                if let Some(ref nt) = self.acrylic_noise_tex {
+                    theme::paint_acrylic_noise_overlay(&bg_painter, sb_rect, nt.id());
                 }
             }
-        }
-        if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
-            if self.acrylic_noise_tex.is_none() {
-                let tile = glass_fx::build_acrylic_noise_tile();
-                self.acrylic_noise_tex = Some(ctx.load_texture(
-                    "vane_acrylic_noise_64",
-                    tile,
-                    egui::TextureOptions { wrap_mode: egui::TextureWrapMode::Repeat, ..egui::TextureOptions::NEAREST },
-                ));
+            let top_lip = if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass && clear {
+                egui::Color32::from_rgba_unmultiplied(0x9E, 0xF7, 0xED, if dark { 112 } else { 180 })
+            } else if dark {
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 58)
+            } else {
+                egui::Color32::from_rgba_unmultiplied(255, 255, 255, 235)
+            };
+            bg_painter.line_segment(
+                [sb_rect.left_top() + egui::vec2(0.0, 0.5), sb_rect.right_top() + egui::vec2(0.0, 0.5)],
+                egui::Stroke::new(1.0_f32, top_lip),
+            );
+            if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass && clear {
+                bg_painter.line_segment(
+                    [egui::pos2(sb_rect.max.x - 1.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 1.5, sb_rect.max.y)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(0xFF, 0xC1, 0xB1, if dark { 78 } else { 120 })),
+                );
             }
-            if let Some(ref nt) = self.acrylic_noise_tex {
-                theme::paint_acrylic_noise_overlay(&bg_painter, screen, nt.id());
+            if !dark {
+                bg_painter.line_segment(
+                    [egui::pos2(sb_rect.max.x - 1.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 1.5, sb_rect.max.y)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 180)),
+                );
+                bg_painter.line_segment(
+                    [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(15, 23, 42, 34)),
+                );
+            } else {
+                bg_painter.line_segment(
+                    [egui::pos2(sb_rect.max.x - 0.5, sb_rect.min.y), egui::pos2(sb_rect.max.x - 0.5, sb_rect.max.y)],
+                    egui::Stroke::new(1.0_f32, egui::Color32::from_rgba_unmultiplied(255, 255, 255, 34)),
+                );
             }
+        } else {
+            bg_painter.rect_filled(screen, 0.0, p.frame_bg);
+            theme::paint_window_ambient_backdrop(&bg_painter, screen, p, self.state.window_surface_style);
         }
         if sidebar_visible {
             let active_w = self.state.sidebar_width.clamp(220.0, 360.0);
@@ -14780,7 +14752,7 @@ impl VaneApp {
         let builder = egui::ViewportBuilder::default()
             .with_title("Vane Settings")
             .with_decorations(false)
-            .with_transparent(false)
+            .with_transparent(true)
             .with_resizable(false)
             .with_taskbar(true)
             .with_active(true)
@@ -14794,7 +14766,18 @@ impl VaneApp {
             &self.state.custom_accent_hex,
         );
         ctx.show_viewport_immediate(vp_id, builder, |win_ctx, _class| {
-            configure_child_popup_frame(frame, "Vane Settings", dark, border_rgb);
+            let s_key = (self.state.window_surface_style, dark);
+            if self.settings_surface_applied != Some(s_key) {
+                configure_child_popup_frame(frame, "Vane Settings", dark, border_rgb);
+                apply_window_surface_style_by_title(
+                    frame,
+                    "Vane Settings",
+                    self.state.window_surface_style,
+                    dark,
+                    [p.accent.r(), p.accent.g(), p.accent.b()],
+                );
+                self.settings_surface_applied = Some(s_key);
+            }
             if win_ctx.input(|i| i.key_pressed(egui::Key::Escape)) {
                 close_win = true;
             }
@@ -14816,16 +14799,23 @@ impl VaneApp {
                 st.spacing.button_padding = egui::vec2(12.0, 6.0);
                 st.visuals.window_stroke = egui::Stroke::NONE;
             });
-            // Full-height frosted/tinted left category rail (harmonized with active surface style)
+            // Full-height frosted/tinted left category rail (harmonized with live DWM backdrop)
             let is_lg = self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass;
-            let rail_bg = if is_lg {
-                if dark {
-                    egui::Color32::from_rgb(0x12, 0x16, 0x22)
+            let is_s_translucent = matches!(
+                self.state.window_surface_style,
+                WindowSurfaceStyle::LiquidGlass
+                    | WindowSurfaceStyle::Transparent
+                    | WindowSurfaceStyle::Glass
+            );
+            let s_clear = is_lg && self.state.liquid_glass_clear_lens;
+            let rail_bg = if is_s_translucent {
+                if s_clear {
+                    if dark { egui::Color32::from_rgba_unmultiplied(14, 18, 28, 32) } else { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 32) }
+                } else if dark {
+                    egui::Color32::from_rgba_unmultiplied(14, 18, 28, 112)
                 } else {
-                    egui::Color32::from_rgb(0xEB, 0xF0, 0xF8)
+                    egui::Color32::from_rgba_unmultiplied(248, 250, 255, 112)
                 }
-            } else if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
-                if dark { egui::Color32::from_rgb(0x16, 0x1D, 0x2A) } else { egui::Color32::from_rgb(0xE1, 0xEB, 0xF5) }
             } else if dark {
                 egui::Color32::from_rgb(0x16, 0x19, 0x22)
             } else {
@@ -14997,11 +14987,13 @@ impl VaneApp {
                 .show_separator_line(false)
                 .frame(
                     egui::Frame::new()
-                        .fill(if is_lg {
-                            if dark {
-                                egui::Color32::from_rgb(0x14, 0x19, 0x26)
+                        .fill(if is_s_translucent {
+                            if s_clear {
+                                if dark { egui::Color32::from_rgba_unmultiplied(14, 18, 28, 36) } else { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 36) }
+                            } else if dark {
+                                egui::Color32::from_rgba_unmultiplied(14, 18, 28, 120)
                             } else {
-                                egui::Color32::from_rgba_unmultiplied(245, 248, 253, 226)
+                                egui::Color32::from_rgba_unmultiplied(248, 250, 255, 124)
                             }
                         } else if dark {
                             egui::Color32::from_rgb(0x15, 0x19, 0x23)
@@ -15056,11 +15048,13 @@ impl VaneApp {
                 });
 
             // Right content pane: Concept C subtle ambient canvas + frosted specular cards
-            let sf_bg = if is_lg {
-                if dark {
-                    egui::Color32::from_rgb(0x0E, 0x12, 0x1C)
+            let sf_bg = if is_s_translucent {
+                if s_clear {
+                    if dark { egui::Color32::from_rgba_unmultiplied(14, 18, 28, 38) } else { egui::Color32::from_rgba_unmultiplied(255, 255, 255, 38) }
+                } else if dark {
+                    egui::Color32::from_rgba_unmultiplied(14, 18, 28, 120)
                 } else {
-                    egui::Color32::from_rgb(0xF0, 0xF4, 0xFA)
+                    egui::Color32::from_rgba_unmultiplied(248, 250, 255, 124)
                 }
             } else if dark {
                 egui::Color32::from_rgb(0x0E, 0x11, 0x17)
@@ -15085,30 +15079,14 @@ impl VaneApp {
             egui::CentralPanel::default()
                 .frame(egui::Frame::new().fill(sf_bg).inner_margin(egui::Margin::ZERO))
                 .show(win_ctx, |ui| {
-                    // Unified GPU-shaded ambient light backdrop responding live to Window Surface style
                     let bg_r = ui.max_rect();
-                    theme::paint_window_ambient_backdrop(
-                        ui.painter(),
-                        bg_r,
-                        p,
-                        self.state.window_surface_style,
-                    );
-                    if is_lg {
-                        if let Some(ref dg_tex) = self.desktop_glass_tex {
-                            let s_origin = win_ctx
-                                .input(|i| i.viewport().inner_rect)
-                                .map(|r| r.min)
-                                .unwrap_or(egui::pos2(pos_x, pos_y));
-                            Self::paint_desktop_glass_rect(
-                                ui.painter(),
-                                dg_tex.id(),
-                                bg_r,
-                                s_origin,
-                                win_ctx.pixels_per_point().max(1.0),
-                                dark,
-                                self.state.liquid_glass_clear_lens,
-                            );
-                        }
+                    if !is_s_translucent {
+                        theme::paint_window_ambient_backdrop(
+                            ui.painter(),
+                            bg_r,
+                            p,
+                            self.state.window_surface_style,
+                        );
                     }
                     if self.state.window_surface_style == WindowSurfaceStyle::Transparent {
                         if self.acrylic_noise_tex.is_none() {
@@ -15498,7 +15476,7 @@ impl VaneApp {
                                                     self.state.button_material_style = st.matching_button_material();
                                                 }
                                                 self.surface_style_applied = None;
-                                                self.desktop_glass_tex_key = None;
+                                                self.settings_surface_applied = None;
                                                 theme::apply_with_style(
                                                     ctx,
                                                     self.state.theme,
@@ -15526,7 +15504,7 @@ impl VaneApp {
                                             &mut clear_lens,
                                         ) {
                                             self.state.liquid_glass_clear_lens = clear_lens;
-                                            self.desktop_glass_tex_key = None;
+                                            self.settings_surface_applied = None;
                                             self.surface_style_applied = None;
                                             self.refresh_open_internal_tabs();
                                             self.persist();
@@ -26382,7 +26360,7 @@ fn main() -> eframe::Result<()> {
             .with_title("Vane")
             .with_icon(Arc::new(theme::build_vane_icon()))
             .with_decorations(false)
-            .with_transparent(false)
+            .with_transparent(true)
             .with_resizable(true)
             .with_inner_size([1120.0, 700.0])
             .with_min_inner_size([780.0, 500.0]),

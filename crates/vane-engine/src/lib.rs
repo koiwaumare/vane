@@ -2827,7 +2827,136 @@ fn parse_ubol_extension_dashboard(json_body: &str) -> Option<String> {
     None
 }
 /// Applies native Windows 10/11 backdrop materials (`window-vibrancy` crate) safely
-/// on an opaque WGL host window without triggering `.with_transparent(true)` black boxes.
+/// Applies real-time native Windows 11 DWM backdrop materials (`DWMSBT_TRANSIENTWINDOW` / `DWMSBT_MAINWINDOW`)
+/// directly to an `HWND` with full-client `DwmExtendFrameIntoClientArea(-1)` when translucent.
+#[cfg(target_os = "windows")]
+unsafe fn apply_surface_backdrop_to_hwnd(
+    hwnd: windows_sys::Win32::Foundation::HWND,
+    style: WindowSurfaceStyle,
+    dark_mode: bool,
+    accent_rgb: [u8; 3],
+) -> bool {
+    use core::ffi::c_void;
+    use core::mem::size_of;
+    use windows_sys::Win32::Graphics::Dwm::{
+        DwmEnableBlurBehindWindow, DwmExtendFrameIntoClientArea, DwmSetWindowAttribute,
+        DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE, DWMWA_WINDOW_CORNER_PREFERENCE,
+        DWMWCP_ROUND, DWM_BB_ENABLE, DWM_BLURBEHIND,
+    };
+    use windows_sys::Win32::Graphics::Gdi::{GetStockObject, BLACK_BRUSH};
+    use windows_sys::Win32::UI::Controls::MARGINS;
+    use windows_sys::Win32::UI::WindowsAndMessaging::{
+        GetWindowLongPtrW, SetClassLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW,
+        GCLP_HBRBACKGROUND, GWL_EXSTYLE, LWA_ALPHA, WS_EX_LAYERED,
+    };
+
+    if hwnd.is_null() {
+        return false;
+    }
+
+    let corner: i32 = DWMWCP_ROUND;
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_WINDOW_CORNER_PREFERENCE as u32,
+        &corner as *const i32 as *const c_void,
+        size_of::<i32>() as u32,
+    );
+
+    let dark: i32 = if dark_mode { 1 } else { 0 };
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
+        &dark as *const i32 as *const c_void,
+        size_of::<i32>() as u32,
+    );
+
+    // Never apply whole-window WS_EX_LAYERED alpha fade (keeps text/icons razor crisp).
+    let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
+    if (ex & (WS_EX_LAYERED as isize)) != 0 {
+        let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
+        SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
+    }
+
+    let translucent = matches!(
+        style,
+        WindowSurfaceStyle::LiquidGlass | WindowSurfaceStyle::Transparent | WindowSurfaceStyle::Glass
+    );
+
+    if translucent {
+        // Clear winit's legacy Win7 blur-behind so it never conflicts with Win11 system backdrop.
+        let bb = DWM_BLURBEHIND {
+            dwFlags: DWM_BB_ENABLE,
+            fEnable: 0,
+            hRgnBlur: core::ptr::null_mut(),
+            fTransitionOnMaximized: 0,
+        };
+        let _ = DwmEnableBlurBehindWindow(hwnd, &bb);
+
+        // Alpha-0 black class brush prevents opaque white flashes during window resize.
+        let black_brush = GetStockObject(BLACK_BRUSH);
+        if !black_brush.is_null() {
+            let _ = SetClassLongPtrW(hwnd, GCLP_HBRBACKGROUND, black_brush as isize);
+        }
+
+        // Extend DWM glass frame across the entire client area so live apps behind alpha < 1 blur in real time.
+        let margins = MARGINS {
+            cxLeftWidth: -1,
+            cxRightWidth: -1,
+            cyTopHeight: -1,
+            cyBottomHeight: -1,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    } else {
+        let margins = MARGINS {
+            cxLeftWidth: 0,
+            cxRightWidth: 0,
+            cyTopHeight: 0,
+            cyBottomHeight: 0,
+        };
+        let _ = DwmExtendFrameIntoClientArea(hwnd, &margins);
+    }
+
+    // DWMWA_SYSTEMBACKDROP_TYPE = 38 (Win11 22H2+): 1=None, 2=Mica, 3=Acrylic (live real-time blur!)
+    let backdrop: i32 = match style {
+        WindowSurfaceStyle::Opaque | WindowSurfaceStyle::MaterialYou => 1,
+        WindowSurfaceStyle::Glass => 2,
+        WindowSurfaceStyle::Transparent | WindowSurfaceStyle::LiquidGlass => 3,
+    };
+    let hr = DwmSetWindowAttribute(
+        hwnd,
+        38,
+        &backdrop as *const i32 as *const c_void,
+        size_of::<i32>() as u32,
+    );
+
+    // Luminous top-lit frame border tuned per surface material
+    let b_rgb = match style {
+        WindowSurfaceStyle::LiquidGlass => {
+            if dark_mode { [66, 78, 102] } else { [224, 232, 244] }
+        }
+        WindowSurfaceStyle::Glass => {
+            if dark_mode { [96, 108, 128] } else { [218, 226, 238] }
+        }
+        WindowSurfaceStyle::MaterialYou => accent_rgb,
+        _ => {
+            if dark_mode { [56, 62, 74] } else { [204, 212, 226] }
+        }
+    };
+    let colorref: u32 = ((b_rgb[2] as u32) << 16)
+        | ((b_rgb[1] as u32) << 8)
+        | (b_rgb[0] as u32);
+    let _ = DwmSetWindowAttribute(
+        hwnd,
+        DWMWA_BORDER_COLOR as u32,
+        &colorref as *const u32 as *const c_void,
+        size_of::<u32>() as u32,
+    );
+
+    hr >= 0
+}
+
+/// Applies real-time Windows 11 DWM backdrop materials (`LiquidGlass` / `Acrylic` = live Acrylic,
+/// `Mica` = live Mica) to the root host window, with Windows 10 SWCA Acrylic fallback.
 pub fn apply_window_surface_style<W: HasWindowHandle>(
     parent: &W,
     style: WindowSurfaceStyle,
@@ -2836,21 +2965,8 @@ pub fn apply_window_surface_style<W: HasWindowHandle>(
 ) {
     #[cfg(target_os = "windows")]
     {
-        use core::ffi::c_void;
-        use core::mem::size_of;
         use raw_window_handle::RawWindowHandle;
         use windows_sys::Win32::Foundation::HWND;
-        use windows_sys::Win32::Graphics::Dwm::{
-            DwmSetWindowAttribute, DWMWA_BORDER_COLOR, DWMWA_USE_IMMERSIVE_DARK_MODE,
-        };
-        use windows_sys::Win32::UI::WindowsAndMessaging::{
-            GetWindowLongPtrW, SetLayeredWindowAttributes, SetWindowLongPtrW, GWL_EXSTYLE,
-            LWA_ALPHA, WS_EX_LAYERED,
-        };
-
-        let _ = window_vibrancy::clear_mica(parent);
-        let _ = window_vibrancy::clear_acrylic(parent);
-        let _ = window_vibrancy::clear_tabbed(parent);
 
         let Ok(handle) = parent.window_handle() else {
             return;
@@ -2863,80 +2979,81 @@ pub fn apply_window_surface_style<W: HasWindowHandle>(
             return;
         }
 
-        unsafe {
-            let dark: i32 = if dark_mode { 1 } else { 0 };
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_USE_IMMERSIVE_DARK_MODE as u32,
-                &dark as *const i32 as *const c_void,
-                size_of::<i32>() as u32,
-            );
-
-            // Never apply whole-window WS_EX_LAYERED alpha fade (keeps text/icons crisp in Windows Acrylic).
-            let ex = GetWindowLongPtrW(hwnd, GWL_EXSTYLE);
-            if (ex & (WS_EX_LAYERED as isize)) != 0 {
-                let _ = SetLayeredWindowAttributes(hwnd, 0, 255, LWA_ALPHA);
-                SetWindowLongPtrW(hwnd, GWL_EXSTYLE, ex & !(WS_EX_LAYERED as isize));
-            }
-
-            // DWMWA_SYSTEMBACKDROP_TYPE = 38 (Win11 22H2+): 1=None, 2=Mica, 3=Acrylic, 4=Tabbed
-            let backdrop: i32 = match style {
-                WindowSurfaceStyle::Opaque | WindowSurfaceStyle::MaterialYou => 1,
-                WindowSurfaceStyle::Glass => 2,
-                WindowSurfaceStyle::Transparent => 3,
-                WindowSurfaceStyle::LiquidGlass => 4,
-            };
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                38,
-                &backdrop as *const i32 as *const c_void,
-                size_of::<i32>() as u32,
-            );
-
-            // Luminous top-lit frame border tuned per surface material
-            let b_rgb = match style {
-                WindowSurfaceStyle::LiquidGlass => {
-                    if dark_mode { [66, 78, 102] } else { [224, 232, 244] }
+        let dwm_ok = unsafe { apply_surface_backdrop_to_hwnd(hwnd, style, dark_mode, accent_rgb) };
+        if !dwm_ok {
+            match style {
+                WindowSurfaceStyle::LiquidGlass | WindowSurfaceStyle::Transparent => {
+                    let tint = if dark_mode { (16, 20, 30, 120) } else { (246, 249, 254, 120) };
+                    let _ = window_vibrancy::apply_acrylic(parent, Some(tint));
                 }
                 WindowSurfaceStyle::Glass => {
-                    if dark_mode { [96, 108, 128] } else { [218, 226, 238] }
+                    let _ = window_vibrancy::apply_mica(parent, Some(dark_mode));
                 }
-                WindowSurfaceStyle::MaterialYou => accent_rgb,
-                _ => {
-                    if dark_mode { [56, 62, 74] } else { [204, 212, 226] }
+                WindowSurfaceStyle::Opaque | WindowSurfaceStyle::MaterialYou => {
+                    let _ = window_vibrancy::clear_acrylic(parent);
+                    let _ = window_vibrancy::clear_mica(parent);
                 }
-            };
-            let colorref: u32 = ((b_rgb[2] as u32) << 16)
-                | ((b_rgb[1] as u32) << 8)
-                | (b_rgb[0] as u32);
-            let _ = DwmSetWindowAttribute(
-                hwnd,
-                DWMWA_BORDER_COLOR as u32,
-                &colorref as *const u32 as *const c_void,
-                size_of::<u32>() as u32,
-            );
-        }
-
-        match style {
-            WindowSurfaceStyle::Glass => {
-                let _ = window_vibrancy::apply_mica(parent, Some(dark_mode));
             }
-            WindowSurfaceStyle::LiquidGlass => {
-                let _ = window_vibrancy::apply_tabbed(parent, Some(dark_mode));
-            }
-            WindowSurfaceStyle::Transparent => {
-                let tint = if dark_mode {
-                    (20, 24, 34, 180)
-                } else {
-                    (244, 247, 252, 180)
-                };
-                let _ = window_vibrancy::apply_acrylic(parent, Some(tint));
-            }
-            WindowSurfaceStyle::Opaque | WindowSurfaceStyle::MaterialYou => {}
         }
     }
     #[cfg(not(target_os = "windows"))]
     let _ = (parent, style, dark_mode, accent_rgb);
+}
+
+/// Applies real-time Windows 11 DWM backdrop materials to a secondary top-level window
+/// owned by the current process (e.g. `Vane Settings`).
+pub fn apply_window_surface_style_by_title<W: HasWindowHandle>(
+    parent: &W,
+    title: &str,
+    style: WindowSurfaceStyle,
+    dark_mode: bool,
+    accent_rgb: [u8; 3],
+) {
+    #[cfg(target_os = "windows")]
+    {
+        use windows_sys::Win32::Foundation::{BOOL, HWND, LPARAM};
+        use windows_sys::Win32::UI::WindowsAndMessaging::{
+            EnumWindows, GetWindowTextW, GetWindowThreadProcessId,
+        };
+
+        let _ = parent;
+        #[repr(C)]
+        struct EnumCtx<'a> {
+            target_pid: u32,
+            target_title: &'a [u16],
+            found: HWND,
+        }
+        unsafe extern "system" fn enum_cb(hwnd: HWND, lparam: LPARAM) -> BOOL {
+            let ctx = &mut *(lparam as *mut EnumCtx<'_>);
+            let mut pid: u32 = 0;
+            GetWindowThreadProcessId(hwnd, &mut pid);
+            if pid != ctx.target_pid {
+                return 1;
+            }
+            let mut buf = [0u16; 128];
+            let len = GetWindowTextW(hwnd, buf.as_mut_ptr(), buf.len() as i32);
+            if len > 0 && &buf[..len as usize] == ctx.target_title {
+                ctx.found = hwnd;
+                return 0;
+            }
+            1
+        }
+
+        let wide: Vec<u16> = title.encode_utf16().collect();
+        let mut ctx = EnumCtx {
+            target_pid: std::process::id(),
+            target_title: &wide,
+            found: core::ptr::null_mut(),
+        };
+        unsafe {
+            let _ = EnumWindows(Some(enum_cb), &mut ctx as *mut EnumCtx<'_> as LPARAM);
+            if !ctx.found.is_null() {
+                let _ = apply_surface_backdrop_to_hwnd(ctx.found, style, dark_mode, accent_rgb);
+            }
+        }
+    }
+    #[cfg(not(target_os = "windows"))]
+    let _ = (parent, title, style, dark_mode, accent_rgb);
 }
 
 /// Returns true only when WebView2 extensions may safely be enabled for a tab's `WebContext`.

@@ -490,6 +490,7 @@ pub fn build_glass_backdrop_rgba_ex(
 /// Builds a full-desktop blurred & saturated optical glass texture (`320×180`) from the Windows
 /// desktop wallpaper OUTSIDE the app so Liquid Glass stays colorful and consistent even on pure
 /// white-background websites. Veil opacities guarantee WCAG contrast over worst-case black/white desktops.
+#[allow(dead_code)]
 pub fn build_desktop_glass_texture(
     raw_rgba: &[u8],
     raw_w: u32,
@@ -570,6 +571,7 @@ pub fn build_desktop_glass_texture(
 }
 
 /// Synthesizes a calm desktop-tinted fallback glass texture when no OS wallpaper image file exists.
+#[allow(dead_code)]
 pub fn build_fallback_desktop_glass_texture(
     base_rgb: [u8; 3],
     dark: bool,
