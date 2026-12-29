@@ -163,13 +163,20 @@ fn html_escape(input: &str) -> String {
     out
 }
 
-/// Approved Concept B — Compass Cut SVG inside a crisp rounded porcelain squircle.
+/// Approved V. squircle logo — crisp white rim, soft ice-blue mist fill, ink V, cobalt dot.
 fn vane_logo_svg(size: u32) -> String {
     format!(
         r##"<svg width="{size}" height="{size}" viewBox="0 0 256 256" fill="none" xmlns="http://www.w3.org/2000/svg" aria-label="Vane logo">
-  <rect x="10" y="10" width="236" height="236" rx="54" fill="#FFFFFF" stroke="#CBD5E1" stroke-width="5"/>
-  <path fill="#151D33" d="M 52.00 62.00 L 91.65 62.00 L 128.00 124.96 L 137.91 107.79 L 167.65 124.96 L 128.00 193.64 Z"/>
-  <path fill="#2563EB" d="M 164.35 62.00 L 204.00 62.00 L 175.91 110.65 L 146.17 93.48 Z"/>
+  <defs>
+    <linearGradient id="vaneBg_{size}" x1="24" y1="24" x2="232" y2="232" gradientUnits="userSpaceOnUse">
+      <stop offset="0" stop-color="#FAFBFD"/>
+      <stop offset="1" stop-color="#EBF3FD"/>
+    </linearGradient>
+  </defs>
+  <rect x="10" y="10" width="236" height="236" rx="64" fill="#FFFFFF" stroke="#DEE6F2" stroke-width="4"/>
+  <rect x="22" y="22" width="212" height="212" rx="54" fill="url(#vaneBg_{size})"/>
+  <path d="M70 91L111 173L152 91" stroke="#111827" stroke-width="28" stroke-linecap="round" stroke-linejoin="round"/>
+  <circle cx="178" cy="164" r="17.5" fill="#0A84FF"/>
 </svg>"##
     )
 }
@@ -6256,7 +6263,7 @@ fn build_settings(data: &InternalPageData) -> (String, String) {
       {}
       <div>
         <h1 class="page-title">Settings</h1>
-        <p class="page-sub">Vane {vane_ver} · Made by koiwaumare · vEngine {}</p>
+        <p class="page-sub">Vane {vane_ver} · Built by KOI · vEngine {}</p>
       </div>
     </div>
   </div>

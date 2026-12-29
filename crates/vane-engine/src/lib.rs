@@ -1664,29 +1664,32 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
   ['pointerdown','keydown','click','touchstart'].forEach(function(evt){
     document.addEventListener(evt, resumeAudioCtx, { capture: true, passive: true });
   });
-  // vEngine Acoustics Studio Mastering DSP: 10-band EQ + 400% Headroom-Managed Preamp + Warm Body + 3.25kHz De-Harsh + Silky 8.5kHz Air + Bit-Exact Orthogonal Mid/Side Stage + Low-Level Binaural ITD Crossfeed + Short Dark-Wood Velvet Room IR + Clean Limiter (ZERO HRTF buzz, ZERO comb summing)
-  function buildImpulse(ctx, mode){
-    const key = mode === 'concert_hall' ? 'hall' : mode === 'live_stage' ? 'stage' : mode === 'acoustic_lounge' ? 'lounge' : 'cinema';
-    if(vaneImpulseCache[key]) return vaneImpulseCache[key];
+  // vEngine Acoustics Studio DSP: Low-latency interactive AudioContext + 10-band smooth-Q EQ (Q=0.72) + accurate cumulative headroom auto-gain + bit-exact zero-latency Mid/Side stereo stage + single transparent limiter + dynamically bypassed short velvet room convolver (ZERO comb delays, ZERO double-compressor latency, ZERO squeak)
+  function buildImpulse(ctx){
+    if(vaneImpulseCache.velvet) return vaneImpulseCache.velvet;
     const sr = ctx.sampleRate;
-    const dur = key === 'hall' ? 0.48 : key === 'stage' ? 0.36 : key === 'lounge' ? 0.24 : 0.30;
-    const decay = key === 'hall' ? 3.2 : key === 'stage' ? 3.6 : key === 'lounge' ? 4.2 : 3.8;
-    const damp = key === 'hall' ? 0.80 : key === 'stage' ? 0.78 : key === 'lounge' ? 0.84 : 0.80;
+    const dur = 0.16;
     const len = Math.floor(sr * dur);
     const buf = ctx.createBuffer(2, len, sr);
     for(let ch = 0; ch < 2; ch++){
       const d = buf.getChannelData(ch);
-      let lp1 = 0, lp2 = 0;
+      let lp1 = 0, lp2 = 0, peak = 0;
       for(let i = 0; i < len; i++){
         const t = i / len;
-        const fadeIn = Math.min(1, i / (sr * 0.012));
-        const raw = (Math.random() * 2 - 1) * Math.pow(1 - t, decay) * 0.22 * fadeIn;
-        lp1 = lp1 * damp + raw * (1 - damp);
-        lp2 = lp2 * damp + lp1 * (1 - damp);
+        const fadeIn = Math.min(1, i / (sr * 0.015));
+        const raw = (Math.random() * 2 - 1) * Math.pow(1 - t, 4.4) * 0.14 * fadeIn;
+        lp1 = lp1 * 0.86 + raw * 0.14;
+        lp2 = lp2 * 0.86 + lp1 * 0.14;
         d[i] = lp2;
+        const a = Math.abs(lp2);
+        if(a > peak) peak = a;
+      }
+      if(peak > 0.0001){
+        const sc = 0.18 / peak;
+        for(let i = 0; i < len; i++) d[i] *= sc;
       }
     }
-    vaneImpulseCache[key] = buf;
+    vaneImpulseCache.velvet = buf;
     return buf;
   }
   function ensureAudioChain(el){
@@ -1696,7 +1699,11 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       const AC = window.AudioContext || window.webkitAudioContext;
       if(!AC) return null;
       if(!vaneAudioCtx){
-        vaneAudioCtx = new AC();
+        try {
+          vaneAudioCtx = new AC({ latencyHint: 'interactive' });
+        } catch(_){
+          vaneAudioCtx = new AC();
+        }
         vaneAudioCtx.onstatechange = function(){
           if(vaneAudioCtx && vaneAudioCtx.state === 'running'){
             getFastMediaEls().forEach(function(m){
@@ -1721,27 +1728,26 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
         const f = vaneAudioCtx.createBiquadFilter();
         f.type = idx === 0 ? 'lowshelf' : (idx === SONIC_FREQS.length - 1 ? 'highshelf' : 'peaking');
         f.frequency.value = freq;
-        f.Q.value = 1.0;
+        f.Q.value = 0.72;
         f.gain.value = 0;
         return f;
       });
 
-      // Serial phase-coherent tone shaping (warmBody, serial subShelf, deHarsh, tweeterShelf)
-      const warmBody = vaneAudioCtx.createBiquadFilter(); warmBody.type = 'lowshelf'; warmBody.frequency.value = 140; warmBody.gain.value = 0;
-      const subShelf = vaneAudioCtx.createBiquadFilter(); subShelf.type = 'lowshelf'; subShelf.frequency.value = 85; subShelf.gain.value = 0;
-      const deHarsh = vaneAudioCtx.createBiquadFilter(); deHarsh.type = 'peaking'; deHarsh.frequency.value = 3250; deHarsh.Q.value = 1.2; deHarsh.gain.value = 0;
-      const tweeterShelf = vaneAudioCtx.createBiquadFilter(); tweeterShelf.type = 'highshelf'; tweeterShelf.frequency.value = 8500; tweeterShelf.gain.value = 0;
+      // Gentle phase-coherent tone shaping (warmBody, subShelf, deHarsh, tweeterShelf)
+      const warmBody = vaneAudioCtx.createBiquadFilter(); warmBody.type = 'lowshelf'; warmBody.frequency.value = 135; warmBody.gain.value = 0;
+      const subShelf = vaneAudioCtx.createBiquadFilter(); subShelf.type = 'lowshelf'; subShelf.frequency.value = 80; subShelf.gain.value = 0;
+      const deHarsh = vaneAudioCtx.createBiquadFilter(); deHarsh.type = 'peaking'; deHarsh.frequency.value = 3400; deHarsh.Q.value = 0.9; deHarsh.gain.value = 0;
+      const tweeterShelf = vaneAudioCtx.createBiquadFilter(); tweeterShelf.type = 'highshelf'; tweeterShelf.frequency.value = 9000; tweeterShelf.gain.value = 0;
 
-      // Bit-exact orthogonal zero-latency Mid/Side stereo stage
+      // Bit-exact orthogonal zero-latency Mid/Side stereo stage (unity at default, ZERO comb filtering)
       const split = vaneAudioCtx.createChannelSplitter(2);
       const midL = vaneAudioCtx.createGain(); midL.gain.value = 0.5;
       const midR = vaneAudioCtx.createGain(); midR.gain.value = 0.5;
-      const midPresence = vaneAudioCtx.createBiquadFilter(); midPresence.type = 'peaking'; midPresence.frequency.value = 1800; midPresence.Q.value = 0.85; midPresence.gain.value = 0;
+      const midPresence = vaneAudioCtx.createBiquadFilter(); midPresence.type = 'peaking'; midPresence.frequency.value = 1800; midPresence.Q.value = 0.75; midPresence.gain.value = 0;
       const midOut = vaneAudioCtx.createGain(); midOut.gain.value = 1.0;
 
       const sideL = vaneAudioCtx.createGain(); sideL.gain.value = 0.5;
       const sideR = vaneAudioCtx.createGain(); sideR.gain.value = -0.5;
-      const sideHp = vaneAudioCtx.createBiquadFilter(); sideHp.type = 'highpass'; sideHp.frequency.value = 135; sideHp.Q.value = 0.707;
       const sideOut = vaneAudioCtx.createGain(); sideOut.gain.value = 1.0;
       const sideInv = vaneAudioCtx.createGain(); sideInv.gain.value = -1.0;
 
@@ -1750,34 +1756,18 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       const msMerge = vaneAudioCtx.createChannelMerger(2);
       const msNorm = vaneAudioCtx.createGain(); msNorm.gain.value = 1.0;
 
-      // Low-level warm binaural ITD crossfeed (380us, 700Hz damped — headphone mode only, unity energy)
-      const dryBus = vaneAudioCtx.createGain(); dryBus.gain.value = 1.0;
-      const cfSplit = vaneAudioCtx.createChannelSplitter(2);
-      const delayL = vaneAudioCtx.createDelay(0.02); delayL.delayTime.value = 0.00038;
-      const delayR = vaneAudioCtx.createDelay(0.02); delayR.delayTime.value = 0.00038;
-      const cfLpL = vaneAudioCtx.createBiquadFilter(); cfLpL.type = 'lowpass'; cfLpL.frequency.value = 700; cfLpL.Q.value = 0.6;
-      const cfLpR = vaneAudioCtx.createBiquadFilter(); cfLpR.type = 'lowpass'; cfLpR.frequency.value = 700; cfLpR.Q.value = 0.6;
-      const haasMerge = vaneAudioCtx.createChannelMerger(2);
-      const haasWet = vaneAudioCtx.createGain(); haasWet.gain.value = 0.0;
-
-      // Lightweight short dark-wood velvet room convolver
+      // Single pre-normalized short velvet room convolver — DISCONNECTED by default for zero latency
       const conv = vaneAudioCtx.createConvolver();
-      conv.buffer = buildImpulse(vaneAudioCtx, 'live_stage');
+      conv.buffer = buildImpulse(vaneAudioCtx);
       const ambWet = vaneAudioCtx.createGain(); ambWet.gain.value = 0.0;
 
-      // Master L/R Balance + gentle glue compressor + true-peak safety limiter
+      // Master L/R Balance + single transparent true-peak safety limiter (low lookahead, zero pumping)
       const balance = vaneAudioCtx.createStereoPanner ? vaneAudioCtx.createStereoPanner() : vaneAudioCtx.createGain();
-      const glueComp = vaneAudioCtx.createDynamicsCompressor();
-      glueComp.threshold.value = -10.0;
-      glueComp.knee.value = 24;
-      glueComp.ratio.value = 2.0;
-      glueComp.attack.value = 0.015;
-      glueComp.release.value = 0.18;
       const limiter = vaneAudioCtx.createDynamicsCompressor();
-      limiter.threshold.value = -1.0;
-      limiter.knee.value = 4;
-      limiter.ratio.value = 12;
-      limiter.attack.value = 0.003;
+      limiter.threshold.value = -1.5;
+      limiter.knee.value = 8;
+      limiter.ratio.value = 6;
+      limiter.attack.value = 0.004;
       limiter.release.value = 0.12;
 
       const analyser = vaneAudioCtx.createAnalyser();
@@ -1804,8 +1794,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       midOut.connect(frTrim);
 
       split.connect(sideL, 0); split.connect(sideR, 1);
-      sideL.connect(sideHp); sideR.connect(sideHp);
-      sideHp.connect(sideOut);
+      sideL.connect(sideOut); sideR.connect(sideOut);
       sideOut.connect(flTrim);
       sideOut.connect(sideInv);
       sideInv.connect(frTrim);
@@ -1814,31 +1803,19 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       frTrim.connect(msMerge, 0, 1);
       msMerge.connect(msNorm);
 
-      // Dry + low-level binaural crossfeed (energy-normalized)
-      msNorm.connect(dryBus);
-      dryBus.connect(balance);
-
-      msNorm.connect(cfSplit);
-      cfSplit.connect(delayL, 0); cfSplit.connect(delayR, 1);
-      delayL.connect(cfLpL); delayR.connect(cfLpR);
-      cfLpL.connect(haasMerge, 0, 1); cfLpR.connect(haasMerge, 0, 0);
-      haasMerge.connect(haasWet);
-      haasWet.connect(balance);
-
-      // Subtle short room ambience
-      msNorm.connect(conv);
+      // Direct zero-latency path
+      msNorm.connect(balance);
       conv.connect(ambWet);
       ambWet.connect(balance);
 
-      balance.connect(glueComp);
-      glueComp.connect(limiter);
+      balance.connect(limiter);
       limiter.connect(analyser);
       analyser.connect(vaneAudioCtx.destination);
 
       const chain = {
         gain, subsonicHp, bands, warmBody, subShelf, deHarsh, tweeterShelf,
         midPresence, midOut, sideOut, flTrim, frTrim, msNorm,
-        dryBus, haasWet, conv, ambWet, balance, glueComp, limiter, lastMode: ''
+        conv, ambWet, balance, limiter, convConnected: false
       };
       vaneNodeMap.set(el, chain);
       return chain;
@@ -1847,13 +1824,13 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     }
   }
   function presetEqFor(mode){
-    if(mode === 'spatial_3d') return [2.5, 2.0, 0.8, -0.8, 0.0, 0.8, 1.5, 2.0, 2.2, 1.8];
-    if(mode === 'concert_hall') return [2.0, 1.6, 0.8, 0.2, 0.0, 0.8, 1.4, 1.8, 2.0, 1.5];
-    if(mode === 'studio_clarity') return [-1.2, -0.8, -0.4, 0.0, 1.0, 2.0, 2.6, 2.2, 1.6, 1.2];
-    if(mode === 'live_stage') return [2.4, 1.8, 0.6, -0.6, 0.6, 1.4, 2.0, 2.2, 2.2, 1.6];
-    if(mode === 'bass_boost') return [4.5, 3.8, 2.2, 0.8, 0.0, -0.5, 0.3, 0.8, 1.0, 0.8];
-    if(mode === 'acoustic_lounge') return [1.6, 1.2, 0.8, 0.8, 0.6, 1.2, 1.6, 1.2, 0.8, 0.6];
-    if(mode === 'night_mode') return [-1.5, 0.0, 0.8, 1.4, 1.8, 1.8, 1.0, 0.0, -0.8, -1.5];
+    if(mode === 'spatial_3d') return [1.8, 1.4, 0.4, -0.6, 0.0, 0.6, 1.0, 1.4, 1.6, 1.2];
+    if(mode === 'concert_hall') return [1.6, 1.2, 0.5, 0.0, 0.0, 0.5, 0.9, 1.2, 1.2, 0.8];
+    if(mode === 'studio_clarity') return [-1.0, -0.6, -0.2, 0.0, 0.8, 1.6, 2.0, 1.6, 1.0, 0.6];
+    if(mode === 'live_stage') return [1.8, 1.2, 0.4, -0.5, 0.5, 1.1, 1.5, 1.6, 1.4, 1.0];
+    if(mode === 'bass_boost') return [3.5, 3.0, 1.8, 0.5, 0.0, -0.4, 0.2, 0.6, 0.8, 0.5];
+    if(mode === 'acoustic_lounge') return [1.2, 1.0, 0.6, 0.5, 0.4, 0.9, 1.1, 0.8, 0.5, 0.3];
+    if(mode === 'night_mode') return [-1.5, -0.5, 0.6, 1.2, 1.6, 1.6, 0.8, 0.0, -0.8, -1.4];
     return [0,0,0,0,0,0,0,0,0,0];
   }
   function applyAudioEnhanceToEl(el){
@@ -1868,7 +1845,6 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     const subBass = Math.max(-12, Math.min(12, Number(vaneAudioCfg.subBass ?? 0)));
     const lrBal = Math.max(-100, Math.min(100, Number(vaneAudioCfg.lrBalance ?? 0)));
     const surroundMask = Number.isFinite(Number(vaneAudioCfg.surroundMask)) ? (Number(vaneAudioCfg.surroundMask) & 63) : 63;
-    const headphoneMode = vaneAudioCfg.headphoneMode !== false;
     const chFL = (surroundMask & 1) !== 0 ? 1.0 : 0.0;
     const chFR = (surroundMask & 2) !== 0 ? 1.0 : 0.0;
     const chC  = (surroundMask & 4) !== 0 ? 1.0 : 0.0;
@@ -1881,7 +1857,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     if(!chain || !vaneAudioCtx) return;
     resumeAudioCtx();
     const now = vaneAudioCtx.currentTime;
-    const smooth = 0.06;
+    const smooth = 0.04;
     if(isFlat){
       chain.gain.gain.setTargetAtTime(1.0, now, smooth);
       chain.bands.forEach(function(b){ b.gain.setTargetAtTime(0.0, now, smooth); });
@@ -1895,59 +1871,60 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
       chain.flTrim.gain.setTargetAtTime(1.0, now, smooth);
       chain.frTrim.gain.setTargetAtTime(1.0, now, smooth);
       chain.msNorm.gain.setTargetAtTime(1.0, now, smooth);
-      chain.dryBus.gain.setTargetAtTime(1.0, now, smooth);
-      chain.haasWet.gain.setTargetAtTime(0.0, now, smooth);
       chain.ambWet.gain.setTargetAtTime(0.0, now, smooth);
-      chain.glueComp.threshold.setTargetAtTime(-10.0, now, smooth);
-      chain.limiter.threshold.setTargetAtTime(-1.0, now, smooth);
+      if(chain.convConnected){
+        try { chain.msNorm.disconnect(chain.conv); } catch(_){}
+        chain.convConnected = false;
+      }
+      chain.limiter.threshold.setTargetAtTime(-1.5, now, smooth);
       if(chain.balance && chain.balance.pan){ chain.balance.pan.setTargetAtTime(0.0, now, smooth); }
       return;
     }
 
     const eqVals = (hasCustomEq || mode === 'custom') && customEq ? customEq : presetEqFor(mode);
-    let maxEqPos = 0.0;
+    let maxPos = 0.0;
+    let sumPos = 0.0;
     chain.bands.forEach(function(b, i){
-      const g = Math.max(-10, Math.min(8, Number(eqVals[i]) || 0));
-      if(g > maxEqPos) maxEqPos = g;
+      const g = Math.max(-9, Math.min(6, Number(eqVals[i]) || 0));
+      if(g > 0){
+        sumPos += g;
+        if(g > maxPos) maxPos = g;
+      }
       b.gain.setTargetAtTime(g, now, smooth);
     });
-    const clampedAir = Math.max(-6, Math.min(6, tweeterAir));
-    const subGainDb = chSUB === 0 ? -4.5 : Math.max(-6, Math.min(4.5, subBass * 0.55));
-    const bodyGain = (mode === 'off') ? 0.0 : (mode === 'bass_boost' ? 1.2 : 0.8);
-    const dhGain = ((mode === 'off') ? 0.0 : -1.2) - (boost > 180 ? Math.min(1.2, (boost - 180.0) * 0.005) : 0.0);
+    const clampedAir = Math.max(-5, Math.min(5, tweeterAir * 0.6));
+    const subGainDb = chSUB === 0 ? -4.5 : Math.max(-5, Math.min(4.0, subBass * 0.45));
+    const bodyGain = (mode === 'off') ? 0.0 : (mode === 'bass_boost' ? 0.8 : 0.4);
+    const dhGain = ((mode === 'off') ? 0.0 : -0.8) - (boost > 180 ? Math.min(1.0, (boost - 180.0) * 0.004) : 0.0);
 
     chain.warmBody.gain.setTargetAtTime(bodyGain, now, smooth);
     chain.subShelf.gain.setTargetAtTime(subGainDb, now, smooth);
     chain.deHarsh.gain.setTargetAtTime(dhGain, now, smooth);
     chain.tweeterShelf.gain.setTargetAtTime(clampedAir, now, smooth);
 
-    // Automatic headroom compensation so positive EQ/Bass/Sub peaks never clip into buzz
-    const peakDb = Math.max(0.0, maxEqPos * 0.55) + Math.max(0.0, subGainDb * 0.35) + Math.max(0.0, clampedAir * 0.25) + bodyGain * 0.3;
-    const headroomComp = Math.pow(10, -Math.min(5.0, peakDb) / 20.0);
-    chain.gain.gain.setTargetAtTime((boost / 100.0) * headroomComp, now, 0.05);
+    // Accurate cumulative headroom compensation so overlapping EQ peaks never clip or squeak
+    const peakDb = maxPos + Math.max(0.0, (sumPos - maxPos) * 0.28) + Math.max(0.0, subGainDb * 0.5) + Math.max(0.0, clampedAir * 0.4) + Math.max(0.0, bodyGain * 0.4);
+    const headroomComp = Math.pow(10, -Math.min(12.0, peakDb) / 20.0);
+    chain.gain.gain.setTargetAtTime((boost / 100.0) * headroomComp, now, 0.04);
 
     if(chain.balance && chain.balance.pan){
       chain.balance.pan.setTargetAtTime(lrBal / 100.0, now, smooth);
     }
-    if(chain.lastMode !== mode){
-      chain.conv.buffer = buildImpulse(vaneAudioCtx, mode);
-      chain.lastMode = mode;
-    }
 
-    let presetWidth = 1.0, wet = 0.0, ambBase = 0.0, vocPres = 0.0;
-    chain.glueComp.threshold.setTargetAtTime(-10.0, now, smooth);
-    if(mode === 'spatial_3d'){ presetWidth = 1.28; wet = 0.08; ambBase = 0.09; vocPres = 0.7; }
-    else if(mode === 'concert_hall'){ presetWidth = 1.32; wet = 0.09; ambBase = 0.14; vocPres = 0.6; }
-    else if(mode === 'live_stage'){ presetWidth = 1.25; wet = 0.07; ambBase = 0.11; vocPres = 0.9; }
-    else if(mode === 'acoustic_lounge'){ presetWidth = 1.12; wet = 0.05; ambBase = 0.07; vocPres = 0.5; }
-    else if(mode === 'studio_clarity'){ presetWidth = 1.06; wet = 0.03; ambBase = 0.0; vocPres = 1.0; }
-    else if(mode === 'bass_boost'){ presetWidth = 1.05; wet = 0.0; ambBase = 0.0; }
-    else if(mode === 'night_mode'){ presetWidth = 1.0; wet = 0.0; ambBase = 0.0; chain.glueComp.threshold.setTargetAtTime(-18.0, now, smooth); vocPres = 0.8; }
+    let presetWidth = 1.0, ambBase = 0.0, vocPres = 0.0;
+    chain.limiter.threshold.setTargetAtTime(-1.5, now, smooth);
+    if(mode === 'spatial_3d'){ presetWidth = 1.24; ambBase = 0.06; vocPres = 0.5; }
+    else if(mode === 'concert_hall'){ presetWidth = 1.28; ambBase = 0.10; vocPres = 0.4; }
+    else if(mode === 'live_stage'){ presetWidth = 1.20; ambBase = 0.08; vocPres = 0.6; }
+    else if(mode === 'acoustic_lounge'){ presetWidth = 1.10; ambBase = 0.05; vocPres = 0.4; }
+    else if(mode === 'studio_clarity'){ presetWidth = 1.05; ambBase = 0.0; vocPres = 0.8; }
+    else if(mode === 'bass_boost'){ presetWidth = 1.04; ambBase = 0.0; }
+    else if(mode === 'night_mode'){ presetWidth = 1.0; ambBase = 0.0; chain.limiter.threshold.setTargetAtTime(-8.0, now, smooth); vocPres = 0.6; }
 
     const userWidth = widthPct / 100.0;
-    const depthFocus = 0.92 + (stageDepth / 100.0) * 0.16;
+    const depthFocus = 0.94 + (stageDepth / 100.0) * 0.12;
     const midG = chC * depthFocus;
-    const sideG = Math.max(0.0, Math.min(1.45, presetWidth * userWidth));
+    const sideG = Math.max(0.0, Math.min(1.4, presetWidth * userWidth));
     const normG = 1.0 / Math.max(1.0, Math.sqrt(0.5 * (midG * midG + sideG * sideG)));
 
     chain.midPresence.gain.setTargetAtTime(vocPres, now, smooth);
@@ -1957,12 +1934,20 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
     chain.frTrim.gain.setTargetAtTime(chFR, now, smooth);
     chain.msNorm.gain.setTargetAtTime(normG, now, smooth);
 
-    const effWet = headphoneMode ? Math.max(0.0, Math.min(0.10, wet)) : 0.0;
     const rearMask = (chSL + chSR) * 0.5;
-    const effAmb = Math.max(0.0, Math.min(0.16, Math.max(ambBase, ambPct / 100.0 * 0.16) * rearMask));
-    chain.dryBus.gain.setTargetAtTime(1.0 - effWet, now, smooth);
-    chain.haasWet.gain.setTargetAtTime(effWet, now, smooth);
-    chain.ambWet.gain.setTargetAtTime(effAmb, now, smooth);
+    const effAmb = Math.max(0.0, Math.min(0.14, Math.max(ambBase, ambPct / 100.0 * 0.14) * rearMask));
+    if(effAmb > 0.002){
+      if(!chain.convConnected){
+        try { chain.msNorm.connect(chain.conv); chain.convConnected = true; } catch(_){}
+      }
+      chain.ambWet.gain.setTargetAtTime(effAmb, now, smooth);
+    } else {
+      chain.ambWet.gain.setTargetAtTime(0.0, now, smooth);
+      if(chain.convConnected){
+        try { chain.msNorm.disconnect(chain.conv); } catch(_){}
+        chain.convConnected = false;
+      }
+    }
   }
   window.__vaneSetAudioEnhance = function(boostPct, mode){
     vaneAudioCfg.boost = Number(boostPct) || 100;
@@ -2003,7 +1988,7 @@ const MEDIA_BRIDGE_JS: &str = r#"(function(){
         headphoneMode: obj.headphoneMode !== false
       };
       resumeAudioCtx();
-      getAllMediaEls().forEach(applyAudioEnhanceToEl);
+      getFastMediaEls().forEach(applyAudioEnhanceToEl);
       broadcastSonicToIframes(vaneAudioCfg);
     } catch(_){}
   };
@@ -5977,21 +5962,23 @@ mod tests {
     }
 
     #[test]
-    fn acoustics_dsp_uses_warm_deharsh_and_itd_crossfeed_not_comb_haas() {
+    fn acoustics_dsp_uses_low_latency_smooth_q_and_no_comb_delay() {
+        assert!(MEDIA_BRIDGE_JS.contains("latencyHint: 'interactive'"));
+        assert!(MEDIA_BRIDGE_JS.contains("f.Q.value = 0.72"));
         assert!(MEDIA_BRIDGE_JS.contains("deHarsh"));
-        assert!(MEDIA_BRIDGE_JS.contains("0.00038"));
         assert!(MEDIA_BRIDGE_JS.contains("subsonicHp"));
-        assert!(MEDIA_BRIDGE_JS.contains("glueComp.knee.value = 24"));
-        assert!(MEDIA_BRIDGE_JS.contains("limiter.threshold.value = -1.0"));
+        assert!(MEDIA_BRIDGE_JS.contains("limiter.threshold.value = -1.5"));
         assert!(MEDIA_BRIDGE_JS.contains("warmBody"));
         assert!(!MEDIA_BRIDGE_JS.contains("delayR.delayTime.value = 0.016"));
+        assert!(!MEDIA_BRIDGE_JS.contains("0.00038"));
     }
 
     #[test]
-    fn acoustics_dsp_has_true_ms_stereo_inverter_and_dual_crossfeed() {
+    fn acoustics_dsp_has_true_ms_dynamic_convolver_and_fast_dom_lookup() {
         assert!(MEDIA_BRIDGE_JS.contains("sideInv"));
-        assert!(MEDIA_BRIDGE_JS.contains("cfLpL"));
-        assert!(MEDIA_BRIDGE_JS.contains("cfLpR"));
+        assert!(MEDIA_BRIDGE_JS.contains("headroomComp"));
+        assert!(MEDIA_BRIDGE_JS.contains("convConnected"));
+        assert!(MEDIA_BRIDGE_JS.contains("getFastMediaEls"));
         assert!(MEDIA_BRIDGE_JS.contains("hasCustomEq"));
         assert!(MEDIA_BRIDGE_JS.contains("canAttachMediaEl"));
         assert!(MEDIA_BRIDGE_JS.contains("__vaneInitialSonic"));

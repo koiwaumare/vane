@@ -1719,22 +1719,6 @@ pub fn apply_with_style(
     });
 }
 
-fn point_in_quad(px: f32, py: f32, q: [(f32, f32); 4]) -> bool {
-    let mut pos = false;
-    let mut neg = false;
-    for i in 0..4 {
-        let (x1, y1) = q[i];
-        let (x2, y2) = q[(i + 1) % 4];
-        let c = (x2 - x1) * (py - y1) - (y2 - y1) * (px - x1);
-        if c > 0.0 {
-            pos = true;
-        } else if c < 0.0 {
-            neg = true;
-        }
-    }
-    !(pos && neg)
-}
-
 fn blend_rgba(dst: &mut [f32; 4], rgb: [f32; 3], a: f32) {
     let alpha = a.clamp(0.0, 1.0);
     if alpha <= 0.0 {
@@ -1750,38 +1734,30 @@ fn blend_rgba(dst: &mut [f32; 4], rgb: [f32; 3], a: f32) {
     dst[3] = out_a;
 }
 
-/// Approved Concept B — Compass Cut inside a Pure Porcelain rounded squircle (4x4 supersampled).
+/// Approved V. squircle mark (4x4 supersampled SDF) for window & taskbar icons.
 pub fn build_vane_icon() -> egui::IconData {
     let size = 64usize;
     let mut rgba = vec![0u8; size * size * 4];
 
-    let bg_white = [1.0_f32, 1.0, 1.0];
-    let rim_col = [0xCB as f32 / 255.0, 0xD5 as f32 / 255.0, 0xE1 as f32 / 255.0];
-    let slate = [0x15 as f32 / 255.0, 0x1D as f32 / 255.0, 0x33 as f32 / 255.0];
-    let cobalt = [0x25 as f32 / 255.0, 0x63 as f32 / 255.0, 0xEB as f32 / 255.0];
+    let rim_white = [1.0_f32, 1.0, 1.0];
+    let rim_line = [0xDE as f32 / 255.0, 0xE6 as f32 / 255.0, 0xF2 as f32 / 255.0];
+    let ink = [0x11 as f32 / 255.0, 0x18 as f32 / 255.0, 0x27 as f32 / 255.0];
+    let dot_blue = [0x0A as f32 / 255.0, 0x84 as f32 / 255.0, 0xFF as f32 / 255.0];
 
-    let quad_left = [
-        (52.00 / 256.0, 62.00 / 256.0),
-        (91.65 / 256.0, 62.00 / 256.0),
-        (147.83 / 256.0, 159.29 / 256.0),
-        (128.00 / 256.0, 193.64 / 256.0),
-    ];
-    let quad_stub = [
-        (128.00 / 256.0, 124.96 / 256.0),
-        (137.91 / 256.0, 107.79 / 256.0),
-        (167.65 / 256.0, 124.96 / 256.0),
-        (147.83 / 256.0, 159.29 / 256.0),
-    ];
-    let quad_fin = [
-        (164.35 / 256.0, 62.00 / 256.0),
-        (204.00 / 256.0, 62.00 / 256.0),
-        (175.91 / 256.0, 110.65 / 256.0),
-        (146.17 / 256.0, 93.48 / 256.0),
-    ];
+    let seg_dist = |px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32| -> f32 {
+        let vx = bx - ax;
+        let vy = by - ay;
+        let len2 = vx * vx + vy * vy;
+        let t = (((px - ax) * vx + (py - ay) * vy) / len2).clamp(0.0, 1.0);
+        (px - (ax + t * vx)).hypot(py - (ay + t * vy))
+    };
 
-    let margin = 0.039_f32;
-    let corner = 0.215_f32;
-    let rim_w = 1.6_f32 / size as f32;
+    let margin = 0.032_f32;
+    let corner = 0.255_f32;
+    let border_w = 0.055_f32;
+    let rim_w = 0.020_f32;
+    let v_rad = 0.056_f32;
+    let d_rad = 0.068_f32;
     let samples = [0.125_f32, 0.375, 0.625, 0.875];
     for y in 0..size {
         for x in 0..size {
@@ -1796,15 +1772,27 @@ pub fn build_vane_icon() -> egui::IconData {
                     let mut col = [0.0_f32; 4];
 
                     if sq <= 0.0 {
-                        blend_rgba(&mut col, bg_white, 1.0);
+                        let g = ((nx + ny) * 0.5).clamp(0.0, 1.0);
+                        let inner_rgb = [
+                            (0xFA as f32 * (1.0 - g) + 0xEB as f32 * g) / 255.0,
+                            (0xFB as f32 * (1.0 - g) + 0xF3 as f32 * g) / 255.0,
+                            (0xFD as f32 * (1.0 - g) + 0xFD as f32 * g) / 255.0,
+                        ];
+                        if sq > -border_w {
+                            blend_rgba(&mut col, rim_white, 1.0);
+                        } else {
+                            blend_rgba(&mut col, inner_rgb, 1.0);
+                        }
                         if sq > -rim_w {
-                            blend_rgba(&mut col, rim_col, 0.92);
+                            blend_rgba(&mut col, rim_line, 0.82);
                         }
-                        if point_in_quad(nx, ny, quad_left) || point_in_quad(nx, ny, quad_stub) {
-                            blend_rgba(&mut col, slate, 1.0);
+                        let dv = seg_dist(nx, ny, 0.275, 0.355, 0.435, 0.675)
+                            .min(seg_dist(nx, ny, 0.435, 0.675, 0.595, 0.355));
+                        if dv <= v_rad {
+                            blend_rgba(&mut col, ink, 1.0);
                         }
-                        if point_in_quad(nx, ny, quad_fin) {
-                            blend_rgba(&mut col, cobalt, 1.0);
+                        if (nx - 0.695).hypot(ny - 0.640) <= d_rad {
+                            blend_rgba(&mut col, dot_blue, 1.0);
                         }
                     }
 

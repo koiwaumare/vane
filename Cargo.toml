@@ -6,10 +6,11 @@ members = [
     "crates/vane-engine",
     "crates/vane-app",
     "crates/vane-worker",
+    "crates/vane-setup",
 ]
 
 [workspace.package]
-version = "1.6.62"
+version = "1.0.0"
 edition = "2021"
 license = "MIT"
 

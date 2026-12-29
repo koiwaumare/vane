@@ -18,7 +18,10 @@ fn main() {
 
     let sizes: &[u32] = &[16, 24, 32, 48, 64, 256];
     let ico_bytes = build_ico_bytes(sizes);
-    fs::write(&ico_path, ico_bytes).expect("failed to write vane.ico");
+    fs::write(&ico_path, &ico_bytes).expect("failed to write vane.ico");
+    let assets_dir = PathBuf::from("assets");
+    let _ = fs::create_dir_all(&assets_dir);
+    let _ = fs::write(assets_dir.join("vane.ico"), &ico_bytes);
 
     let manifest_xml = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
 <assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0" xmlns:asmv3="urn:schemas-microsoft-com:asm.v3">
@@ -58,11 +61,11 @@ BEGIN
     BEGIN
         BLOCK "040904B0"
         BEGIN
-            VALUE "CompanyName", "Vane\0"
+            VALUE "CompanyName", "KOI\0"
             VALUE "FileDescription", "Vane Browser\0"
             VALUE "FileVersion", "{v_maj}.{v_min}.{v_pat}.0\0"
             VALUE "InternalName", "Vane\0"
-            VALUE "LegalCopyright", "Copyright (c) 2026 Vane\0"
+            VALUE "LegalCopyright", "Copyright (c) 2026 KOI\0"
             VALUE "OriginalFilename", "Vane.exe\0"
             VALUE "ProductName", "Vane\0"
             VALUE "ProductVersion", "{v_maj}.{v_min}.{v_pat}\0"
@@ -112,24 +115,12 @@ fn find_rc_exe() -> Option<PathBuf> {
     None
 }
 
-fn cross(ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
-    ax * by - ay * bx
-}
-
-fn point_in_quad(px: f32, py: f32, q: [(f32, f32); 4]) -> bool {
-    let mut pos = false;
-    let mut neg = false;
-    for i in 0..4 {
-        let (x1, y1) = q[i];
-        let (x2, y2) = q[(i + 1) % 4];
-        let c = cross(x2 - x1, y2 - y1, px - x1, py - y1);
-        if c > 0.0 {
-            pos = true;
-        } else if c < 0.0 {
-            neg = true;
-        }
-    }
-    !(pos && neg)
+fn seg_dist(px: f32, py: f32, ax: f32, ay: f32, bx: f32, by: f32) -> f32 {
+    let vx = bx - ax;
+    let vy = by - ay;
+    let len2 = vx * vx + vy * vy;
+    let t = (((px - ax) * vx + (py - ay) * vy) / len2).clamp(0.0, 1.0);
+    (px - (ax + t * vx)).hypot(py - (ay + t * vy))
 }
 
 fn blend(dst: &mut [f32; 4], rgb: [f32; 3], a: f32) {
@@ -147,36 +138,16 @@ fn blend(dst: &mut [f32; 4], rgb: [f32; 3], a: f32) {
     dst[3] = out_a;
 }
 
-/// Renders the approved Concept B — Compass Cut inside a crisp Pure Porcelain squircle
-/// so Task Manager (light) and Taskbar/Volume Mixer (dark) both show a razor-sharp mark.
+/// Renders the approved V. squircle mark (crisp white rim, soft ice-blue mist fill,
+/// rounded-cap ink V, and cobalt-blue dot) for Taskbar, Explorer, and Task Manager.
 fn render_icon_rgba(size: u32) -> Vec<u8> {
     let s = size as usize;
     let mut rgba = vec![0u8; s * s * 4];
 
-    let bg_white = [1.0_f32, 1.0, 1.0];
-    let rim_col = [0xCB as f32 / 255.0, 0xD5 as f32 / 255.0, 0xE1 as f32 / 255.0];
-    let slate = [0x15 as f32 / 255.0, 0x1D as f32 / 255.0, 0x33 as f32 / 255.0];
-    let cobalt = [0x25 as f32 / 255.0, 0x63 as f32 / 255.0, 0xEB as f32 / 255.0];
-
-    // Exact convex decomposition of Concept B — Compass Cut mapped to [0, 1] inside the squircle
-    let quad_left = [
-        (52.00 / 256.0, 62.00 / 256.0),
-        (91.65 / 256.0, 62.00 / 256.0),
-        (147.83 / 256.0, 159.29 / 256.0),
-        (128.00 / 256.0, 193.64 / 256.0),
-    ];
-    let quad_stub = [
-        (128.00 / 256.0, 124.96 / 256.0),
-        (137.91 / 256.0, 107.79 / 256.0),
-        (167.65 / 256.0, 124.96 / 256.0),
-        (147.83 / 256.0, 159.29 / 256.0),
-    ];
-    let quad_fin = [
-        (164.35 / 256.0, 62.00 / 256.0),
-        (204.00 / 256.0, 62.00 / 256.0),
-        (175.91 / 256.0, 110.65 / 256.0),
-        (146.17 / 256.0, 93.48 / 256.0),
-    ];
+    let rim_white = [1.0_f32, 1.0, 1.0];
+    let rim_line = [0xDE as f32 / 255.0, 0xE6 as f32 / 255.0, 0xF2 as f32 / 255.0];
+    let ink = [0x11 as f32 / 255.0, 0x18 as f32 / 255.0, 0x27 as f32 / 255.0];
+    let dot_blue = [0x0A as f32 / 255.0, 0x84 as f32 / 255.0, 0xFF as f32 / 255.0];
 
     let samples: &[f32] = if size >= 128 {
         &[0.25, 0.75]
@@ -184,9 +155,12 @@ fn render_icon_rgba(size: u32) -> Vec<u8> {
         &[0.125, 0.375, 0.625, 0.875]
     };
     let sample_count = (samples.len() * samples.len()) as f32;
-    let margin = if size <= 24 { 0.02_f32 } else { 0.039_f32 };
-    let corner = 0.215_f32;
+    let margin = if size <= 24 { 0.02_f32 } else { 0.032_f32 };
+    let corner = 0.255_f32;
+    let border_w = 0.055_f32;
     let rim_w = (1.6 / size as f32).max(0.018);
+    let v_rad = 0.056_f32;
+    let d_rad = 0.068_f32;
 
     for y in 0..s {
         for x in 0..s {
@@ -201,15 +175,27 @@ fn render_icon_rgba(size: u32) -> Vec<u8> {
 
                     let mut col = [0.0_f32; 4];
                     if sq <= 0.0 {
-                        blend(&mut col, bg_white, 1.0);
+                        let g = ((nx + ny) * 0.5).clamp(0.0, 1.0);
+                        let inner_rgb = [
+                            (0xFA as f32 * (1.0 - g) + 0xEB as f32 * g) / 255.0,
+                            (0xFB as f32 * (1.0 - g) + 0xF3 as f32 * g) / 255.0,
+                            (0xFD as f32 * (1.0 - g) + 0xFD as f32 * g) / 255.0,
+                        ];
+                        if sq > -border_w {
+                            blend(&mut col, rim_white, 1.0);
+                        } else {
+                            blend(&mut col, inner_rgb, 1.0);
+                        }
                         if sq > -rim_w {
-                            blend(&mut col, rim_col, 0.92);
+                            blend(&mut col, rim_line, 0.85);
                         }
-                        if point_in_quad(nx, ny, quad_left) || point_in_quad(nx, ny, quad_stub) {
-                            blend(&mut col, slate, 1.0);
+                        let dv = seg_dist(nx, ny, 0.275, 0.355, 0.435, 0.675)
+                            .min(seg_dist(nx, ny, 0.435, 0.675, 0.595, 0.355));
+                        if dv <= v_rad {
+                            blend(&mut col, ink, 1.0);
                         }
-                        if point_in_quad(nx, ny, quad_fin) {
-                            blend(&mut col, cobalt, 1.0);
+                        if (nx - 0.695).hypot(ny - 0.640) <= d_rad {
+                            blend(&mut col, dot_blue, 1.0);
                         }
                     }
                     for c in 0..4 {

@@ -470,13 +470,13 @@ impl AudioSpatialMode {
     pub fn preset_eq_bands(self) -> Option<[f32; 10]> {
         match self {
             AudioSpatialMode::Off => Some([0.0; 10]),
-            AudioSpatialMode::Spatial3D => Some([6.5, 5.5, 2.5, -1.5, -0.5, 1.5, 3.5, 5.0, 6.0, 6.5]),
-            AudioSpatialMode::ConcertHall => Some([4.5, 3.5, 2.0, 0.5, 0.0, 1.5, 3.0, 4.5, 5.5, 5.0]),
-            AudioSpatialMode::StudioClarity => Some([-2.5, -1.5, -1.0, 0.0, 2.0, 4.5, 6.0, 5.5, 4.5, 3.5]),
-            AudioSpatialMode::LiveStage => Some([5.5, 4.0, 1.5, -1.0, 1.0, 3.0, 4.5, 5.5, 6.0, 5.0]),
-            AudioSpatialMode::BassBoost => Some([10.5, 9.5, 6.5, 3.0, 0.0, -1.0, 0.5, 1.5, 2.5, 2.0]),
-            AudioSpatialMode::AcousticLounge => Some([3.0, 2.5, 1.5, 2.0, 1.5, 2.5, 3.5, 2.5, 2.0, 1.5]),
-            AudioSpatialMode::NightMode => Some([-2.0, 0.0, 1.5, 2.5, 3.5, 3.5, 2.0, 0.0, -1.5, -2.5]),
+            AudioSpatialMode::Spatial3D => Some([1.8, 1.4, 0.4, -0.6, 0.0, 0.6, 1.0, 1.4, 1.6, 1.2]),
+            AudioSpatialMode::ConcertHall => Some([1.6, 1.2, 0.5, 0.0, 0.0, 0.5, 0.9, 1.2, 1.2, 0.8]),
+            AudioSpatialMode::StudioClarity => Some([-1.0, -0.6, -0.2, 0.0, 0.8, 1.6, 2.0, 1.6, 1.0, 0.6]),
+            AudioSpatialMode::LiveStage => Some([1.8, 1.2, 0.4, -0.5, 0.5, 1.1, 1.5, 1.6, 1.4, 1.0]),
+            AudioSpatialMode::BassBoost => Some([3.5, 3.0, 1.8, 0.5, 0.0, -0.4, 0.2, 0.6, 0.8, 0.5]),
+            AudioSpatialMode::AcousticLounge => Some([1.2, 1.0, 0.6, 0.5, 0.4, 0.9, 1.1, 0.8, 0.5, 0.3]),
+            AudioSpatialMode::NightMode => Some([-1.5, -0.5, 0.6, 1.2, 1.6, 1.6, 0.8, 0.0, -0.8, -1.4]),
             AudioSpatialMode::Custom => None,
         }
     }

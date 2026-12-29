@@ -10,7 +10,7 @@
 
 <p align="center">
   <a href="https://github.com/koiwaumare/vane/actions/workflows/ci.yml"><img src="https://github.com/koiwaumare/vane/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
-  <a href="https://github.com/koiwaumare/vane/releases/latest"><img src="https://img.shields.io/badge/version-1.6.46-2563EB" alt="Version 1.6.46" /></a>
+  <a href="https://github.com/koiwaumare/vane/releases/latest"><img src="https://img.shields.io/badge/version-1.0.0-0A84FF" alt="Version 1.0.0" /></a>
   <img src="https://img.shields.io/badge/rust-2021-151D33" alt="Rust 2021" />
   <img src="https://img.shields.io/badge/platform-Windows%2010%2F11%20x64-0F172A" alt="Windows 10/11 x64" />
   <a href="LICENSE"><img src="https://img.shields.io/badge/license-MIT-16A34A" alt="MIT License" /></a>
@@ -53,12 +53,12 @@ See [`DESIGN.md`](DESIGN.md), [`PRODUCT.md`](PRODUCT.md), and [`docs/VANE_SDK.md
 
 ## Download & Verify
 
-Prebuilt Windows x64 portable archives are published on [GitHub Releases](https://github.com/koiwaumare/vane/releases/latest) alongside `SHA256SUMS.txt`.
+Download **`VaneSetup-1.0.0.exe`** from [GitHub Releases](https://github.com/koiwaumare/vane/releases/latest) alongside `SHA256SUMS.txt`.
 
 Verify your download in PowerShell:
 
 ```powershell
-Get-FileHash .\Vane-v1.6.46-win64-portable.zip -Algorithm SHA256
+Get-FileHash .\VaneSetup-1.0.0.exe -Algorithm SHA256
 Get-Content .\SHA256SUMS.txt
 ```
 
@@ -117,5 +117,5 @@ cargo build --release -p vane-app --features wgpu-glass
 ---
 
 <p align="center">
-  Made by <strong>koiwaumare</strong>
+  Built by <strong>KOI</strong>
 </p>

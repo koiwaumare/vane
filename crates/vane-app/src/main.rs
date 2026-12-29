@@ -15586,11 +15586,13 @@ impl VaneApp {
                                         }),
                                         Some((
                                             if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass && self.state.liquid_glass_clear_lens {
-                                                "Clear Lens"
+                                                "Clear Lens · Experimental"
+                                            } else if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
+                                                "Experimental"
                                             } else {
                                                 self.state.window_surface_style.label()
                                             },
-                                            if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass && self.state.liquid_glass_clear_lens {
+                                            if self.state.window_surface_style == WindowSurfaceStyle::LiquidGlass {
                                                 widgets::SemanticTone::Experimental
                                             } else {
                                                 widgets::SemanticTone::Accent
@@ -18479,7 +18481,7 @@ impl VaneApp {
                                                 ui.horizontal(|ui| {
                                                     ui.spacing_mut().item_spacing.x = 8.0;
                                                     ui.label(egui::RichText::new("Vane Browser").size(ts.title).strong().color(p.ink));
-                                                    widgets::vane_semantic_badge(ui, &format!("v{cur_ver} · koiwaumare"), widgets::SemanticTone::Accent, p);
+                                                    widgets::vane_semantic_badge(ui, &format!("v{cur_ver} · KOI"), widgets::SemanticTone::Accent, p);
                                                 });
                                                 ui.label(
                                                     egui::RichText::new("A calm, fast, privacy-first desktop browser crafted in Rust.")

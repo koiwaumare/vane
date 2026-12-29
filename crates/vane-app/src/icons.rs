@@ -58,40 +58,34 @@ pub fn draw_vane_logo(ui: &mut egui::Ui, size: f32, p: Palette) -> egui::Respons
 pub fn paint_vane_logo(painter: &egui::Painter, c: Pos2, size: f32, _p: Palette) {
     let pt = |nx: f32, ny: f32| Pos2::new(c.x + (nx - 0.5) * size, c.y + (ny - 0.5) * size);
     let bg = Rect::from_center_size(c, Vec2::splat(size));
-    let corner = (size * 0.22).max(3.5);
+    let corner = (size * 0.26).max(4.0);
+    // Crisp white die-cut outer tile + soft ice-blue inner mist wash
     painter.rect_filled(bg, corner, Color32::WHITE);
+    let inner = bg.shrink((size * 0.05).max(1.0));
+    let inner_r = (corner * 0.84).max(3.0);
+    painter.rect_filled(inner, inner_r, Color32::from_rgb(0xF1, 0xF6, 0xFD));
     painter.rect_stroke(
         bg,
         corner,
-        Stroke::new((size * 0.035).max(0.8), Color32::from_rgb(0xCB, 0xD5, 0xE1)),
+        Stroke::new((size * 0.032).max(0.8), Color32::from_rgb(0xDE, 0xE6, 0xF2)),
         egui::StrokeKind::Inside,
     );
 
-    let slate = Color32::from_rgb(0x15, 0x1D, 0x33);
-    let cobalt = Color32::from_rgb(0x25, 0x63, 0xEB);
+    let ink = Color32::from_rgb(0x11, 0x18, 0x27);
+    let blue_dot = Color32::from_rgb(0x0A, 0x84, 0xFF);
+    let stroke_w = (size * 0.112).max(1.8);
+    let cap_r = stroke_w * 0.5;
 
-    let left_arm = vec![
-        pt(52.00 / 256.0, 62.00 / 256.0),
-        pt(91.65 / 256.0, 62.00 / 256.0),
-        pt(147.83 / 256.0, 159.29 / 256.0),
-        pt(128.00 / 256.0, 193.64 / 256.0),
-    ];
-    let right_stub = vec![
-        pt(128.00 / 256.0, 124.96 / 256.0),
-        pt(137.91 / 256.0, 107.79 / 256.0),
-        pt(167.65 / 256.0, 124.96 / 256.0),
-        pt(147.83 / 256.0, 159.29 / 256.0),
-    ];
-    let compass_fin = vec![
-        pt(164.35 / 256.0, 62.00 / 256.0),
-        pt(204.00 / 256.0, 62.00 / 256.0),
-        pt(175.91 / 256.0, 110.65 / 256.0),
-        pt(146.17 / 256.0, 93.48 / 256.0),
-    ];
+    let p_left = pt(0.275, 0.355);
+    let p_mid = pt(0.435, 0.675);
+    let p_right = pt(0.595, 0.355);
+    painter.line_segment([p_left, p_mid], Stroke::new(stroke_w, ink));
+    painter.line_segment([p_mid, p_right], Stroke::new(stroke_w, ink));
+    painter.circle_filled(p_left, cap_r, ink);
+    painter.circle_filled(p_mid, cap_r, ink);
+    painter.circle_filled(p_right, cap_r, ink);
 
-    painter.add(Shape::convex_polygon(left_arm, slate, Stroke::NONE));
-    painter.add(Shape::convex_polygon(right_stub, slate, Stroke::NONE));
-    painter.add(Shape::convex_polygon(compass_fin, cobalt, Stroke::NONE));
+    painter.circle_filled(pt(0.695, 0.640), (size * 0.068).max(1.1), blue_dot);
 }
 
 /// Compact logo-only site emblem for pinned favorites tiles and the new tab page.
