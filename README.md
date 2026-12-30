@@ -9,6 +9,7 @@
 </p>
 
 <p align="center">
+  <a href="https://vane.vaneos.workers.dev"><img src="https://img.shields.io/badge/website-vane.vaneos.workers.dev-0A74FF" alt="Website" /></a>
   <a href="https://github.com/koiwaumare/vane/actions/workflows/ci.yml"><img src="https://github.com/koiwaumare/vane/actions/workflows/ci.yml/badge.svg" alt="CI" /></a>
   <a href="https://github.com/koiwaumare/vane/releases/latest"><img src="https://img.shields.io/badge/version-1.0.1-0A84FF" alt="Version 1.0.1" /></a>
   <img src="https://img.shields.io/badge/rust-2021-151D33" alt="Rust 2021" />
@@ -54,7 +55,7 @@ See [`DESIGN.md`](DESIGN.md), [`PRODUCT.md`](PRODUCT.md), and [`docs/VANE_SDK.md
 
 ## Download & Verify
 
-Download **`Vane-v1.0.1-win64-setup.zip`** from [GitHub Releases](https://github.com/koiwaumare/vane/releases/latest) alongside `SHA256SUMS.txt`.
+Visit the **[Vane Website](https://vane.vaneos.workers.dev)** or download **`Vane-v1.0.1-win64-setup.zip`** directly from [GitHub Releases](https://github.com/koiwaumare/vane/releases/latest) alongside `SHA256SUMS.txt`.
 
 Extract the archive and run **`VaneSetup-1.0.1.exe`** to install Vane.
 
